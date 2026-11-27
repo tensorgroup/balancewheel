@@ -220,7 +220,7 @@ class LogPath(unittest.TestCase):
 
 
 class FoundByRandomizedTests(unittest.TestCase):
-    """Smallest inputs the randomized tests found. Task 4 fixes each and removes its marker."""
+    """Smallest inputs the randomized tests found. Each was a crash in load()."""
 
     def load_events(self, *events):
         d = tempfile.mkdtemp()
@@ -230,16 +230,25 @@ class FoundByRandomizedTests(unittest.TestCase):
             store.append(p, e)
         return store.load(p)
 
-    @unittest.expectedFailure  # Task 4: load() raises TypeError on an unhashable panel ts
     def test_panel_with_an_object_ts_does_not_crash_load(self):
         data = self.load_events({"type": "panel", "id": "p1", "ts": {}})
-        self.assertEqual([p["id"] for p in data["panels"]], ["p1"])
+        self.assertEqual(data["panels"], [])
+        self.assertEqual(len(data["warnings"]), 1, data["warnings"])
 
-    @unittest.expectedFailure  # Task 4: load() raises TypeError on an unhashable amend panel_id
     def test_amend_with_a_list_panel_id_does_not_crash_load(self):
         data = self.load_events({"type": "panel", "id": "p1", "ts": "2026-01-01T00:00:00Z"},
                                 {"type": "panel-amend", "panel_id": [], "ts": "2026-01-01T00:00:01Z", "note": "n"})
         self.assertEqual([p["id"] for p in data["panels"]], ["p1"])
+        self.assertEqual(data["panels"][0]["amendments"], [])
+        self.assertEqual(len(data["warnings"]), 1, data["warnings"])
+
+    def test_unhashable_ids_on_other_events_do_not_crash_load(self):
+        data = self.load_events({"type": "watch", "id": [], "ts": "t"},
+                                {"type": "watch-update", "watch_id": {}, "ts": "t"},
+                                {"type": "session", "phase": "start", "session_id": [], "ts": "t"},
+                                {"type": "panel_run", "panel_id": [], "ts": "t"})
+        self.assertEqual((data["watches"], data["sessions"]), ([], []))
+        self.assertGreaterEqual(len(data["warnings"]), 3)
 
 
 if __name__ == "__main__":

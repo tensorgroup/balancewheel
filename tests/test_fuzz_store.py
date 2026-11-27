@@ -121,8 +121,6 @@ class FuzzStore(fuzzing.FuzzCase):
     def test_store_survives_corruption(self):
         self.each(gen, self.check)
 
-    # Task 4 removes this marker once load() stops raising on unhashable ts / panel_id values.
-    @unittest.expectedFailure
     def test_store_survives_swapped_types(self):
         self.each(lambda rng: gen(rng, swap=True), self.check)
 

@@ -131,6 +131,7 @@ not against the prose.
 
 ### Fixed
 
+- **The metrics store skips a record whose fields have the wrong type** (`metrics/store.py`). A panel whose `ts` was an object or list, or a `panel-amend` whose `panel_id` or `panel_ts` was one, made `load()` raise `TypeError`. It now skips that record with one warning, as it does for an unparseable line. The same holds for a watch, watch-update, session, or panel_run event whose id is a list or object. Found by the seeded randomized tests.
 - **The config loader refuses a duplicate key** (`metrics/config.py`). A config with the same key twice in one object (top level or nested) loaded before, with the last value winning in silence. It now fails with `duplicate key '<name>'`, and `metrics/log.py config` exits 2. Remove the repeated key to load again.
 - **`bw pack export` reads more real packs and refuses more broken ones** (`packs/export.py`, `bin/bw`).
   A policy with `<` and `>` passes (`x<y and z>w`, `List<String>`); only a whole token such as

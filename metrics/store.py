@@ -162,12 +162,24 @@ def _normalise_watch(e):
     }
 
 
+def _is_key(v):
+    """A value usable as a lookup key: a string, or absent (None)."""
+    return v is None or isinstance(v, str)
+
+
+def _hashable(v):
+    return not isinstance(v, (list, dict))
+
+
 def load(path):
     events, warnings = read_events(path)
     usage = [e for e in events if e.get("type") == "usage"]
     panel_events = [e for e in events if e.get("type") == "panel"]
     by_id, by_ts, order = {}, {}, []
     for e in panel_events:
+        if not _is_key(e.get("ts")):
+            warnings.append(f"panel with a {type(e.get('ts')).__name__} ts skipped; ts must be a string")
+            continue
         p = _normalise_panel(e)
         if p["id"] in by_id:
             warnings.append(f"duplicate panel id {p['id']}; amendments will attach to the last one")
@@ -181,6 +193,9 @@ def load(path):
     for e in events:
         if e.get("type") != "panel-amend":
             continue
+        if not (_is_key(e.get("panel_id")) and _is_key(e.get("panel_ts"))):
+            warnings.append(f"panel-amend at {e.get('ts')!r} skipped; panel_id and panel_ts must be strings")
+            continue
         p = by_id.get(e.get("panel_id")) or by_ts.get(e.get("panel_ts"))
         if p is None:
             warnings.append(f"panel-amend at {e.get('ts')} targets an unknown panel")
@@ -189,10 +204,20 @@ def load(path):
             if k in e:
                 p[k] = _normalise_counts(e[k]) if k == "findings" else e[k]
         p["amendments"].append({"ts": e.get("ts"), "note": e.get("note", "")})
-    watches = [_normalise_watch(e) for e in events if e.get("type") == "watch"]
+    watches = []
+    for e in events:
+        if e.get("type") != "watch":
+            continue
+        if not _hashable(e.get("id")):
+            warnings.append("watch with a non-string id skipped")
+            continue
+        watches.append(_normalise_watch(e))
     w_by_id = {w["id"]: w for w in watches}
     for e in events:
         if e.get("type") != "watch-update":
+            continue
+        if not _hashable(e.get("watch_id")):
+            warnings.append("watch-update with a non-string watch_id skipped")
             continue
         w = w_by_id.get(e.get("watch_id"))
         if w is None:
@@ -206,6 +231,9 @@ def load(path):
         if e.get("type") != "session":
             continue
         sid = e.get("session_id")
+        if not _hashable(sid):
+            warnings.append("session event with a non-string session_id skipped")
+            continue
         if e.get("phase") == "start":
             s = {k: e.get(k) for k in ("session_id", "project", "worktree", "lead", "runtime", "model", "resolved", "plan",
                                    "autonomy", "guard_version")}
@@ -225,7 +253,7 @@ def load(path):
     answers = [e for e in events if e.get("type") == "answer"]
     panel_runs, run_ids = [], set()
     for e in events:  # a crash between append and mark can repeat a panel's event: keep the first
-        if e.get("type") != "panel_run" or (e.get("panel_id") is not None and e.get("panel_id") in run_ids):
+        if e.get("type") != "panel_run" or not _hashable(e.get("panel_id")) or (e.get("panel_id") is not None and e.get("panel_id") in run_ids):
             continue
         panel_runs.append(e)
         run_ids.add(e.get("panel_id"))
