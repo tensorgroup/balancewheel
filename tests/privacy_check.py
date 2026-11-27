@@ -129,9 +129,11 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.hash is not None:
         term = args.hash.lower()
-        if len([t for t in TOKEN_SPLIT.split(term) if t]) != 1:
-            print("refused: a term must be one token (letters and digits only); "
-                  "this one would never match", file=sys.stderr)
+        # The scan matches whole tokens, so a separator anywhere (a space, a dot, a trailing newline) means
+        # the digest of the term as given would never match. Refuse it rather than strip it in silence.
+        if not re.fullmatch(r"[^\W_]+", term):
+            print("refused: a term must be one token (letters and digits only, no leading or trailing "
+                  "separator); this one would never match", file=sys.stderr)
             return 2
         print(sha256(term))
         return 0

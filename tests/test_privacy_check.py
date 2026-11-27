@@ -79,7 +79,7 @@ class PrivacyCheckTests(unittest.TestCase):
         self.assertEqual(rules("x = secretproj_cfg", terms={sha("secretproj")}), ["private-term"])
 
     def test_hash_refuses_multi_token_term(self):
-        for term in ("acme corp", "realcorp.io", "   ", ""):
+        for term in ("acme corp", "realcorp.io", "   ", "", "secretproj.", " acme ", "_acme", "acme\n", ".acme"):
             out = io.StringIO()
             with redirect_stdout(out):
                 code = privacy_check.main(["--hash", term])
