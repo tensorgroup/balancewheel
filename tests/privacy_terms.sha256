@@ -1,0 +1,2 @@
+# One SHA-256 hex digest per line of a lowercase private term. Never add a plain term.
+# Add one with: python3 tests/privacy_check.py --hash TERM

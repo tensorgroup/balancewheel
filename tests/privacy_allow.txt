@@ -1,0 +1,26 @@
+# <path>  <rule>  <sha256 of the stripped line>  # reason
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  cedbb1c2e1342aa87d767b46091221351243f073a39e04bcc860e57480ec954d  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  e5163c6712c4633cc2696c1f926fee0698a42547bc4d97cee211388dbf8cc4a5  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  93702a34ec1096c84e7212f5fa80efdf4993fb95b5db542c7739ecf3d98e4adf  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  2dedfb1648ee8913256f4b5934658f471d87488096cd905d578e0bb25c1d6272  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  dc07295b5f5969091d34e3a8b2a6c85b0bbd813552159105af8aa1e063b60871  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  982695a7daf4f1ae8e66cd37a05e4d08d25cd34485d5f9bf1d06d152b70591ed  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  2820f564331f9989f2c771412d9a54dbf38d695582a86ca441b14de9da10ad5a  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  2e6447d638db21aa72d38b34a279eeed0dfcc9b28fe3f41b35526ebe5a4f46f3  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  321d80c867a64b1a3fc3e4799560c90bd6d8270e072d477dd3a560c299020431  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-11-22-plan-5-seats.md  home-path  b32a1f15cbb9524768ecf5984258d9cb36ee5e6521cd1b6bfd5909ba78e6273e  # grep pattern in a verification step, not a path
+docs/superpowers/plans/2026-11-22-plan-6-panel.md  home-path  b32a1f15cbb9524768ecf5984258d9cb36ee5e6521cd1b6bfd5909ba78e6273e  # grep pattern in a verification step, not a path
+docs/superpowers/specs/2026-10-24-profiles-lead-rotation-cockpit-design.md  temp-path  d8988dee441d9e3d12826c281eb4c8516fe677daaa217d8b5c8e773fbb57f8d5  # placeholder temp path with angle-bracket parts
+lead/guard/judge.py  home-path  4be4ece29db48f6b6d2e4895561d93cc795cebdc93c72aaf3078e4cb6a1e565d  # prefix-match example using a synthetic name and a longer name
+tests/test_guard_judge.py  home-path  3f1c5c0e78df47aacd8d1340bd84ca3de02e99a376b8248dc96beeea5eccde4b  # synthetic non-ASCII home names
+tests/test_guard_judge.py  home-path  b185c53b43a4a2d5382c219415491bed67a51025f8871a87d068b32e328a1246  # synthetic non-ASCII home names
+tests/test_guard_judge.py  home-path  fe171498fb64efcaf42605071ad3322950c6a0583d9dce93f69bc502c9b0a8c0  # synthetic non-ASCII home names
+tests/test_guard_judge.py  home-path  f5755e34a5ed7f0fa69a6427bd4ac82cf5fd738e8fa47f6f57b31dee2dfaa59f  # synthetic non-ASCII home names
+tests/test_guard_judge.py  home-path  7e4204e0b440ae6500064c8c0bcd08580c0060a8ccd552bc4b317f9d8b55507d  # synthetic non-ASCII home names
+tests/test_guard_lexer.py  home-path  5f7359b8beebcd9c327f47617d7d7dbdae7814ef4de08b14034f74b6de964458  # synthetic short home name
+tests/test_guard_lexer.py  home-path  ff934948dc2b61fc9ca17ef8d227340eafc6d5c509e0015a590bca0fb71cc4e4  # synthetic short home name
+tests/test_guard_lexer.py  home-path  d48a376b8ffcec568071090971251d3509d1752d9f646ce8d332982baa7db3ab  # synthetic short home name
+tests/test_triage.py  email  f825360a491f8a7193a9d819d60ac41e84cf3075295e62a4ca408e35cecfba95  # short synthetic address for a scrub test
+tests/test_triage.py  email  83fdc9695acdfe662b4c7acccb332c47fbc42d076307aff07b043601a56cf717  # short synthetic address for a scrub test
+tests/test_triage.py  email  57bd286291fafe55875261db9c1291dc42af388c1a0261dfbcca0fc38ccbc52e  # short synthetic address for a scrub test
+tests/test_triage.py  email  69b109ac46301de83605109d48e23b03540f107c3e31b9f318714642a8a9bde7  # short synthetic address for a scrub test

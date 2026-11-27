@@ -48,17 +48,17 @@ Revised 2026-11-27 after a four-seat plan review (one seat absent). Rulings that
 - Produces: `privacy_check.scan(paths: list, read, terms: set, allow: set) -> list` of `Hit(path, line_no, rule, line_hash)`; `main(argv) -> int` returns 1 on any hit or any unused allow entry, else 0; `python3 tests/privacy_check.py --hash TERM` prints the digest of one term, so a maintainer can add a term without committing it.
 
 - [ ] **Step 1: Write failing tests** in `tests/test_privacy_check.py`, using an in-memory `read`:
-  - `test_flags_home_path`: `/Users/carol/x`, `"/Users/carol"` at end of a string, `/home/carol/`, `C:\Users\carol\` → rule `home-path` each.
-  - `test_flags_temp_path`: `/var/folders/ab/xyz/T/`, `/private/var/folders/ab/`, `/root/` → rule `temp-path` or `home-path`.
+  - `test_flags_home_path`: a Unix home path with a user name that is not synthetic, the same at the end of a quoted string, a `/home/` path, and a Windows `Users` path → rule `home-path` each. The test builds each string from parts, so the file holds no leak-shaped literal.
+  - `test_flags_temp_path`: a macOS per-user temp path, its `/private` form, and a root-user path → rule `temp-path` or `home-path`.
   - `test_allows_synthetic_homes`: `/synthetic/home/.ssh/`, `/Users/<name>/`, `~/.config/balancewheel`, `$HOME/x`, and the synthetic user names `alice`, `bob`, `user`, `runner` (`/Users/bob/`, `/home/user/`) → no hits.
-  - `test_flags_email`: `carol@realcorp.io` → rule `email`.
+  - `test_flags_email`: an address at a non-reserved domain → rule `email`.
   - `test_allows_reserved_email`: `x@example.com`, `x@example.org`, `x@example.net`, `t@example.invalid`, `x@y.example`, `x@a.test`, `1+u@users.noreply.github.com` → no hits.
   - `test_flags_private_term`: terms `{sha256("secretproj")}` and a line `see SecretProj/run.py` → rule `private-term` (tokens split on non-word characters, compared lowercase).
   - `test_flags_log_shape`: outside `tests/`, a line `{"ts": 1732700000, "type": "panel", "panel_id": "p1"}` → rule `log-shape`; the same line under `tests/fixtures/` → no hit.
   - `test_allow_entry_is_bound_to_content`: an allow entry for a line hides it; change the line → hit again; an allow entry that matches nothing → `main` returns 1 and names it.
   - `test_nul_bytes`: a text file with one NUL is still scanned line by line (decode with `errors="replace"`); a file whose first 8 KB has more than 30% non-text bytes is skipped as binary.
 - [ ] **Step 2: Run** `python3 -m unittest tests.test_privacy_check -v` → FAIL.
-- [ ] **Step 3: Implement** `scan` with the rules above. `home-path`: `(?<![\w./-])/(Users|home)/([^/\s<>"'`]+)` and `C:\\Users\\([^\\\s]+)`, minus the synthetic names. `temp-path`: `/(private/)?var/folders/` and `(?<![\w./-])/root/`. `email`: `[\w.+-]+@([\w-]+\.)+[\w-]+`, minus `example.com`, `example.org`, `example.net`, any `.example`, `.invalid`, `.test`, `.localhost` domain, and `users.noreply.github.com`. `log-shape`: a JSON object line with a `"ts"` key and one of `"panel_id"`, `"session_id"`, `"seat"`, in a file outside `tests/`. `private-term`: token digests in `terms`.
+- [ ] **Step 3: Implement** `scan` with the rules above. `home-path`: a Unix home-path pattern (`Users` or `home` after a slash, then a name) and the Windows `Users` pattern, minus the synthetic names. `temp-path`: the macOS per-user temp directory and the root-user directory. `email`: `[\w.+-]+@([\w-]+\.)+[\w-]+`, minus `example.com`, `example.org`, `example.net`, any `.example`, `.invalid`, `.test`, `.localhost` domain, and `users.noreply.github.com`. `log-shape`: a JSON object line with a `"ts"` key and one of `"panel_id"`, `"session_id"`, `"seat"`, in a file outside `tests/`. `private-term`: token digests in `terms`.
 - [ ] **Step 4: Run** the tests → PASS. Then run `python3 tests/privacy_check.py` on the repo. Every hit is a real leak (fix it in this task) or a reviewed false positive (an allow entry with a reason). Report each hit and its decision. The plan file and this test file must pass without allow entries (use the synthetic names).
 - [ ] **Step 5: Ask nothing about terms.** Leave `tests/privacy_terms.sha256` with a header comment and no digests. The maintainer adds digests with `--hash`. Report this in the task report.
 - [ ] **Step 6: Write** `ci.yml`:

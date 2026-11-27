@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Scan tracked files for text that must not land in a public repo.
+
+Rules: home-path, temp-path, email, log-shape, private-term.
+Private terms are stored only as SHA-256 digests of the lowercase term in
+tests/privacy_terms.sha256. Add one with:  python3 tests/privacy_check.py --hash TERM
+Reviewed false positives live in tests/privacy_allow.txt, bound to the exact
+line by its hash. An allow entry that matches nothing fails the check.
+"""
+import argparse
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from collections import namedtuple
+
+Hit = namedtuple("Hit", "path line_no rule line_hash")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+SYNTHETIC_NAMES = {"alice", "bob", "user", "runner"}
+RESERVED_DOMAINS = {"example.com", "example.org", "example.net", "users.noreply.github.com"}
+RESERVED_SUFFIXES = (".example", ".invalid", ".test", ".localhost")
+
+HOME_UNIX = re.compile(r"(?<![\w./-])/(?:Users|home)/([^/\s<>\"'`]+)")
+HOME_WIN = re.compile(r"C:\\Users\\([^\\\s]+)")
+TEMP_VAR = re.compile(r"/(?:private/)?var/folders/")
+TEMP_ROOT = re.compile(r"(?<![\w./-])/" + "root" + r"/")
+EMAIL = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[\w-]+)")
+LOG_TS = re.compile(r"^\s*\{.*\"ts\"\s*:")
+LOG_KEY = re.compile(r"\"(?:panel_id|session_id|seat)\"\s*:")
+TOKEN_SPLIT = re.compile(r"\W+")
+
+
+def sha256(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def is_binary(data):
+    head = data[:8192]
+    if not head:
+        return False
+    odd = sum(1 for b in head if b < 32 and b not in (9, 10, 13) or b == 127)
+    return odd * 100 > len(head) * 30
+
+
+def line_rules(line, path, terms):
+    found = []
+    homes = [m.group(1) for m in HOME_UNIX.finditer(line)] + [m.group(1) for m in HOME_WIN.finditer(line)]
+    if any(h.lower() not in SYNTHETIC_NAMES for h in homes):
+        found.append("home-path")
+    if TEMP_VAR.search(line) or TEMP_ROOT.search(line):
+        found.append("temp-path")
+    for m in EMAIL.finditer(line):
+        domain = m.group(1).lower()
+        if domain in RESERVED_DOMAINS or domain.endswith(RESERVED_SUFFIXES):
+            continue
+        found.append("email")
+        break
+    if not path.startswith("tests/") and LOG_TS.search(line) and LOG_KEY.search(line):
+        found.append("log-shape")
+    if terms and any(sha256(t) in terms for t in TOKEN_SPLIT.split(line.lower()) if t):
+        found.append("private-term")
+    return found
+
+
+def scan(paths, read, terms, allow):
+    """Return Hit(path, line_no, rule, line_hash) for every unallowed finding."""
+    hits = []
+    for path in paths:
+        if terms and any(sha256(t) in terms for t in TOKEN_SPLIT.split(path.lower()) if t):
+            h = Hit(path, 0, "private-term", sha256(path))
+            if (h.path, h.rule, h.line_hash) not in allow:
+                hits.append(h)
+        data = read(path)
+        if is_binary(data):
+            continue
+        text = data.decode("utf-8", errors="replace")
+        for n, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            for rule in line_rules(line, path, terms):
+                key = (path, rule, sha256(stripped))
+                if key not in allow:
+                    hits.append(Hit(path, n, rule, key[2]))
+    return hits
+
+
+def load_terms(path):
+    terms = set()
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                tok = raw.split("#", 1)[0].strip().lower()
+                if tok:
+                    terms.add(tok)
+    return terms
+
+
+def load_allow(path):
+    allow = set()
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                body = raw.split("#", 1)[0].split()
+                if len(body) == 3:
+                    allow.add(tuple(body))
+    return allow
+
+
+def tracked_files():
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True,
+                         stdout=subprocess.PIPE).stdout
+    return [p for p in out.decode("utf-8").split("\0") if p]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--hash", metavar="TERM", help="print the digest of one term and exit")
+    ap.add_argument("--files", nargs="*", help="scan these paths instead of git ls-files")
+    ap.add_argument("--allow", default=os.path.join(HERE, "privacy_allow.txt"))
+    ap.add_argument("--terms", default=os.path.join(HERE, "privacy_terms.sha256"))
+    args = ap.parse_args(argv)
+    if args.hash is not None:
+        print(sha256(args.hash.lower()))
+        return 0
+    terms = load_terms(args.terms)
+    allow = load_allow(args.allow)
+    paths = args.files if args.files is not None else tracked_files()
+
+    def read(p):
+        full = p if os.path.isabs(p) else os.path.join(ROOT, p)
+        if os.path.islink(full) or not os.path.isfile(full):
+            return b""
+        with open(full, "rb") as f:
+            return f.read()
+
+    all_hits = scan(paths, read, terms, set())
+    used = {(h.path, h.rule, h.line_hash) for h in all_hits}
+    hits = [h for h in all_hits if (h.path, h.rule, h.line_hash) not in allow]
+    unused = sorted(allow - used)
+    for h in hits:
+        print("%s:%d: %s (line hash %s)" % (h.path, h.line_no, h.rule, h.line_hash))
+    for p, r, d in unused:
+        print("unused allow entry: %s %s %s" % (p, r, d))
+    return 1 if hits or unused else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
