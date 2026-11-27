@@ -98,20 +98,56 @@ class PrivacyCheckTests(unittest.TestCase):
         self.assertEqual(scan_text(line, allow=allow), [])
         self.assertEqual(len(scan_text(USERS + "carol/y", allow=allow)), 1)
 
+    def run_main(self, files, allow_text=""):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        allow, terms = os.path.join(d, "allow.txt"), os.path.join(d, "terms.sha256")
+        with open(allow, "w") as f:
+            f.write(allow_text)
+        open(terms, "w").close()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = privacy_check.main(["--files", *files, "--allow", allow, "--terms", terms])
+        return code, out.getvalue()
+
     def test_unused_allow_entry_fails_main(self):
+        code, out = self.run_main(["tests/test_privacy_check.py"],
+                                  "tests/test_privacy_check.py  home-path  " + "0" * 64 + "  # stale\n")
+        self.assertEqual(code, 1)
+        self.assertIn("unused allow entry: tests/test_privacy_check.py", out)
+
+    def test_with_files_an_entry_for_an_unscanned_path_is_not_stale(self):
+        code, out = self.run_main(["tests/test_privacy_check.py"], "docs/x.md  home-path  " + "0" * 64 + "  # other file\n")
+        self.assertEqual((code, out), (0, ""))
+
+    def test_without_files_an_entry_for_a_file_gone_from_the_repo_is_stale(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            allow = os.path.join(d, "allow.txt")
+            allow, terms = os.path.join(d, "allow.txt"), os.path.join(d, "terms.sha256")
             with open(allow, "w") as f:
-                f.write("docs/x.md  home-path  " + "0" * 64 + "  # stale\n")
-            terms = os.path.join(d, "terms.sha256")
+                f.write("docs/gone-from-the-repo.md  home-path  " + "0" * 64 + "  # stale\n")
             open(terms, "w").close()
             out = io.StringIO()
             with redirect_stdout(out):
-                code = privacy_check.main(
-                    ["--files", "tests/test_privacy_check.py", "--allow", allow, "--terms", terms])
-            self.assertEqual(code, 1)
-            self.assertIn("docs/x.md", out.getvalue())
+                code = privacy_check.main(["--allow", allow, "--terms", terms])
+        self.assertEqual(code, 1)
+        self.assertIn("unused allow entry: docs/gone-from-the-repo.md", out.getvalue())
+
+    def test_a_symlink_is_scanned_by_its_target_text(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        link = os.path.join(d, "link")
+        os.symlink(USERS + "carol/notes", link)  # the target need not exist; git commits the text
+        code, out = self.run_main([link])
+        self.assertEqual(code, 1)
+        self.assertIn("home-path", out)
+        os.remove(link)
+        os.symlink(os.path.join(d, "big"), link)
+        with open(os.path.join(d, "big"), "w") as f:
+            f.write(USERS + "carol/x\n")  # the link is not followed: only its own text counts
+        self.assertEqual(privacy_check.read_path(link), os.fsencode(os.path.join(d, "big")))
 
     def test_nul_bytes(self):
         data = ("fine line\n" + USERS + "carol/x\x00tail\nok\n").encode()

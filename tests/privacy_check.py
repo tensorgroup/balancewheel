@@ -114,6 +114,17 @@ def load_allow(path):
     return allow
 
 
+def read_path(p):
+    """The bytes git commits for a path: a file's content, or a symlink's target text (never followed)."""
+    full = p if os.path.isabs(p) else os.path.join(ROOT, p)
+    if os.path.islink(full):
+        return os.fsencode(os.readlink(full))
+    if not os.path.isfile(full):
+        return b""
+    with open(full, "rb") as f:
+        return f.read()
+
+
 def tracked_files():
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True,
                          stdout=subprocess.PIPE).stdout
@@ -141,17 +152,12 @@ def main(argv=None):
     allow = load_allow(args.allow)
     paths = args.files if args.files is not None else tracked_files()
 
-    def read(p):
-        full = p if os.path.isabs(p) else os.path.join(ROOT, p)
-        if os.path.islink(full) or not os.path.isfile(full):
-            return b""
-        with open(full, "rb") as f:
-            return f.read()
-
-    all_hits = scan(paths, read, terms, set())
+    all_hits = scan(paths, read_path, terms, set())
     used = {(h.path, h.rule, h.line_hash) for h in all_hits}
     hits = [h for h in all_hits if (h.path, h.rule, h.line_hash) not in allow]
-    unused = sorted(allow - used)
+    # With --files, an entry for a path not scanned this run is not stale. Without it, every entry
+    # counts, so one for a file that is gone from the repo still fails the check.
+    unused = sorted(e for e in allow - used if args.files is None or e[0] in set(paths))
     for h in hits:
         print("%s:%d: %s (line hash %s)" % (h.path, h.line_no, h.rule, h.line_hash))
     for p, r, d in unused:
