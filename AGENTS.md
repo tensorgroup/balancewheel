@@ -48,6 +48,15 @@ never paste real logs, real seat output, or real panel records into this repo. A
 coverage for behavioral changes, and cover the legacy/malformed shapes too: the store folds
 amendments and repairs truncated appends, so its edge cases are the ones that bite.
 
+- `tests/test_fuzz_*.py` feed seeded random input to the store, the config loader, `panel/merge.py`,
+  and the guard. `BW_FUZZ_SEED` replays a run. `BW_FUZZ_ITERATIONS` sets its length (default 300).
+  A failing seed becomes a fixed regression test.
+- CI pins `BW_FUZZ_SEED=20261127` on pull requests and pushes, so a PR fails only on what it changed.
+  A weekly job runs a new seed with `BW_FUZZ_ITERATIONS=5000` and opens an issue on failure.
+- `python3 tests/privacy_check.py` fails on home paths, temp paths, real emails, log-shaped lines,
+  and private terms. It stores terms only as SHA-256 digests (`tests/privacy_terms.sha256`); add one
+  with `--hash TERM`. An allow entry in `tests/privacy_allow.txt` is bound to path, rule, and line hash.
+
 ## Commit & Pull Request Guidelines
 
 Work on a branch in its own worktree and land it by pull request against `main`; that is

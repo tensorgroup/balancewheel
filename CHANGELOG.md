@@ -13,6 +13,12 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (CI and tests)
+
+- **CI** (`.github/workflows/ci.yml`): the suite on Ubuntu and macOS with Python 3.9 and the newest, a `privacy` job, and a weekly `fuzz-weekly` job (new random seed, `BW_FUZZ_ITERATIONS=5000`) that opens an issue on failure. Pull requests and pushes pin `BW_FUZZ_SEED=20261127`.
+- **Seeded randomized tests** (`tests/test_fuzz_*.py`, `tests/fuzzing.py`) for the store, the config loader, `panel/merge.py`, and the guard. `BW_FUZZ_SEED` replays a run; `BW_FUZZ_ITERATIONS` (default 300) sets its length.
+- **The privacy check** (`tests/privacy_check.py`): home-path, temp-path, email, log-shape, and private-term rules. Private terms are stored only as SHA-256 digests in `tests/privacy_terms.sha256`; `--hash TERM` makes one. Allow entries in `tests/privacy_allow.txt` are bound to path, rule, and line hash.
+
 ### Added (schema 3)
 
 - **`bw pack export --to <dir> [--dry-run]` (`packs/export.py`).** It rewrites the `# bw:catalog:begin` / `# bw:catalog:end` block of esc's `model-seats` `pack.yaml` and its version (minor on a status, model, or membership change; patch on numbers only). It refuses a wrong name, a dirty file, a `pack.yaml` git does not track (untracked or ignored), and missing markers. It saves esc's changelog bullet to `state_dir/packs/` and logs a `pack_export` event. It reads every log in `improve.panel_logs`.
@@ -131,9 +137,8 @@ not against the prose.
 
 ### Fixed
 
-- **Security: the guard asks on any NUL byte in a shell command** (`lead/guard/rules.py`). Bash drops NUL bytes from script input, so under stdin transport `rm -rf \x00/` runs as `rm -rf /`, and `cat \x00~/.ssh/id_rsa` reads a secret. Before, the lexer saw a different word and the guard allowed both. Now `_shell` returns `ask` with rule `ask:nul-byte`, source `rule`, before the lexer runs, so the judge cannot lift it. This replaces the earlier `gray:glob` special case for a NUL in a glob.
+- **Security: the guard asks on any NUL byte in a shell command** (`lead/guard/rules.py`). Bash drops NUL bytes from script input, so under stdin transport `rm -rf \x00/` runs as `rm -rf /`, and `cat \x00~/.ssh/id_rsa` reads a secret. Before, the lexer saw a different word and the guard allowed both. Now `_shell` returns `ask` with rule `ask:nul-byte`, source `rule`, before the lexer runs, so the judge cannot lift it. This also covers a NUL in a glob word, which made `decide()` raise `ValueError` from `glob` (`ls \x00/*` now gives `ask:nul-byte`). Found by the seeded randomized tests.
 - **The config loader refuses a wrong type in one line** (`metrics/config.py`). A list or object where a name or an enum value belongs (`runtime`, `effort`, `tier`, a plan, lead, or profile name, `autonomy`, a guard or triage mode, `depth`, `router`, and more) raised `TypeError`, and `metrics/log.py config` printed a Traceback. Every such check now tests the type first, so the result is a one-line `ConfigError` and exit 2. A key or seat name with a newline or control character is now shown with `repr` in the message, so an error stays on one line. Found by the seeded randomized tests.
-- **The guard asks on a glob word that holds a NUL byte** (`lead/guard/rules.py`). `ls \x00/*` made `decide()` raise `ValueError` from `glob`. It now gives `ask` with rule `gray:glob`. Under the broker and hook the raise already failed closed, so this was noise, not a bypass. Found by the seeded randomized tests.
 - **The metrics store skips a record whose fields have the wrong type** (`metrics/store.py`). A panel whose `ts` was an object or list, or a `panel-amend` whose `panel_id` or `panel_ts` was one, made `load()` raise `TypeError`. It now skips that record with one warning, as it does for an unparseable line. A number `ts` (epoch seconds from other setups) is still kept. A panel whose `disputes` is not a list (`5` made `list()` raise) is skipped the same way, and a panel_run with a list or object `panel_id` now warns too. The same holds for a watch, watch-update, session, or panel_run event whose id is a list or object. Found by the seeded randomized tests.
 - **The config loader refuses a duplicate key** (`metrics/config.py`). A config with the same key twice in one object (top level or nested) loaded before, with the last value winning in silence. It now fails with `duplicate key '<name>'`, and `metrics/log.py config` exits 2. Remove the repeated key to load again.
 - **`bw pack export` reads more real packs and refuses more broken ones** (`packs/export.py`, `bin/bw`).

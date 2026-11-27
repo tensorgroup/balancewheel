@@ -1,8 +1,9 @@
 # AI-maintained Balancewheel: skills first, CI, and randomized tests
 
 Written 2026-11-27. Status: design, waiting for approval. Revised the same day
-after a builder check and a five-seat design review; the "Review changes"
-section at the end lists what changed. Companion design for OpenEscapement:
+after a builder check and a five-seat design review, and again after phase 1
+was built (the privacy check stores hashes; the CI seed is pinned); the
+"Review changes" section at the end lists what changed. Companion design for OpenEscapement:
 `docs/superpowers/specs/2026-11-27-ai-maintained-esc-design.md` in that repo.
 
 ## Intent
@@ -78,15 +79,22 @@ of skipping. The `sandbox-exec` tests run on macOS only; that is expected.
 Pin every action by commit SHA. `permissions: contents: read`. The attack
 scripts in `tests/attack/` spend model quota and stay out of CI.
 
-Add a `privacy` job: a script in `tests/` that fails on real-looking logs,
-seat output, private home paths, or references to the private reference
-implementation in tracked files.
+Add a `privacy` job: `tests/privacy_check.py` fails on real-looking logs,
+seat output, home and temp paths, real email addresses, and private terms in
+tracked files. It never stores a private term: `tests/privacy_terms.sha256`
+holds SHA-256 digests of lowercase terms, and `--hash TERM` makes one. A
+reviewed false positive goes in `tests/privacy_allow.txt`, bound to its path,
+rule, and line hash.
 
 ### 2. Randomized tests
 
 Python's standard library has no fuzzer. Add `tests/test_fuzz_*.py` with
-seeded `random` input. CI uses a new seed on each run and prints it.
-`BW_FUZZ_SEED` replays a seed, and `BW_FUZZ_ITERATIONS` makes a run longer.
+seeded `random` input. The pull-request and push job pins `BW_FUZZ_SEED=20261127`, so a PR fails
+only on what it changed. A weekly scheduled job runs a new random seed with
+`BW_FUZZ_ITERATIONS=5000` and opens an issue on failure. Without
+`BW_FUZZ_SEED`, a run picks a seed and prints it on failure.
+`BW_FUZZ_SEED` replays a seed, and `BW_FUZZ_ITERATIONS` (default 300) sets the
+length of a run.
 A failing seed becomes a fixed regression test. All input is generated.
 
 | Target | Properties |
@@ -231,3 +239,18 @@ Each phase is one branch and one pull request.
   rotates.
 - A CI privacy check, duplicate-key refusal, and the exporter change are
   added.
+
+Changes after phase 1 was built (2026-11-27):
+
+- The pull-request and push job pins the seed (20261127). A weekly job runs a
+  random seed with 5000 iterations.
+- The privacy check stores private terms as SHA-256 hashes, not as text.
+- The randomized tests found and fixed these bugs:
+  - The config loader raised `TypeError` on a wrong-typed value; it now gives one line and exit 2.
+  - The config loader kept the last of two duplicate keys in silence; it now refuses them.
+  - The store raised `TypeError` on a record with a wrong-typed `ts` or id; it now skips it with one warning.
+  - The store raised `TypeError` on a panel whose `disputes` is not a list; it now skips it.
+  - The guard raised `ValueError` on a NUL byte in a glob.
+  - The guard allowed `rm -rf \x00/` and `cat \x00~/.ssh/id_rsa`, which bash runs
+    without the NUL byte. This gap existed before this branch. Any NUL byte now
+    gives `ask:nul-byte`, which the judge cannot lift.
