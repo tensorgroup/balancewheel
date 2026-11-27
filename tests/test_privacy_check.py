@@ -60,6 +60,17 @@ class PrivacyCheckTests(unittest.TestCase):
         self.assertEqual(rules("see SecretProj/run.py", terms={sha("secretproj")}), ["private-term"])
         self.assertEqual(rules("see other/run.py", terms={sha("secretproj")}), [])
 
+    def test_private_term_inside_underscore_name(self):
+        self.assertEqual(rules("x = secretproj_cfg", terms={sha("secretproj")}), ["private-term"])
+
+    def test_hash_refuses_multi_token_term(self):
+        for term in ("acme corp", "realcorp.io", "   ", ""):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = privacy_check.main(["--hash", term])
+            self.assertEqual(code, 2, term)
+            self.assertNotIn(sha(term.lower()), out.getvalue())
+
     def test_flags_log_shape(self):
         line = '{"ts": 1732700000, "type": "panel", "panel_id": "p1"}'
         self.assertEqual(rules(line, path="metrics/x.json"), ["log-shape"])

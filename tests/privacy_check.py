@@ -31,7 +31,7 @@ TEMP_ROOT = re.compile(r"(?<![\w./-])/" + "root" + r"/")
 EMAIL = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[\w-]+)")
 LOG_TS = re.compile(r"^\s*\{.*\"ts\"\s*:")
 LOG_KEY = re.compile(r"\"(?:panel_id|session_id|seat)\"\s*:")
-TOKEN_SPLIT = re.compile(r"\W+")
+TOKEN_SPLIT = re.compile(r"[\W_]+")
 
 
 def sha256(text):
@@ -123,7 +123,12 @@ def main(argv=None):
     ap.add_argument("--terms", default=os.path.join(HERE, "privacy_terms.sha256"))
     args = ap.parse_args(argv)
     if args.hash is not None:
-        print(sha256(args.hash.lower()))
+        term = args.hash.lower()
+        if len([t for t in TOKEN_SPLIT.split(term) if t]) != 1:
+            print("refused: a term must be one token (letters and digits only); "
+                  "this one would never match", file=sys.stderr)
+            return 2
+        print(sha256(term))
         return 0
     terms = load_terms(args.terms)
     allow = load_allow(args.allow)
