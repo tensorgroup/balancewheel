@@ -106,6 +106,49 @@ class LoadConfig(unittest.TestCase):
                 cfg.load_config(str(p))
             self.assertRegex(str(e.exception), r"line \d+ column \d+")
 
+    def _raw_with(self, old, new):
+        raw = FIXTURE.read_text()
+        self.assertEqual(raw.count(old), 1)
+        return raw.replace(old, new)
+
+    def test_duplicate_top_level_key(self):
+        # the fixture has no "tools" key, so "state_dir" stands in
+        raw = self._raw_with('"state_dir": "/work/state/balancewheel"',
+                             '"state_dir": "/work/a", "state_dir": "/work/state/balancewheel"')
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "config.json"; p.write_text(raw)
+            with self.assertRaises(cfg.ConfigError) as e:
+                cfg.load_config(str(p))
+            self.assertIn("state_dir", str(e.exception))
+            self.assertIn("duplicate key", str(e.exception))
+
+    def test_duplicate_nested_key(self):
+        raw = self._raw_with('"runtime": "codex",', '"runtime": "codex", "runtime": "pi",')
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "config.json"; p.write_text(raw)
+            with self.assertRaises(cfg.ConfigError) as e:
+                cfg.load_config(str(p))
+            self.assertIn("runtime", str(e.exception))
+            self.assertIn("duplicate key", str(e.exception))
+
+    def test_log_config_duplicate_exits_2(self):
+        import subprocess
+        log_py = str(HERE.parent / "metrics" / "log.py")
+
+        def run_log(path):
+            return subprocess.run([sys.executable, log_py, "config"], capture_output=True, text=True,
+                                  env=dict(os.environ, BALANCEWHEEL_CONFIG=str(path)))
+        raw = self._raw_with('"runtime": "codex",', '"runtime": "codex", "runtime": "pi",')
+        with tempfile.TemporaryDirectory() as tmp:
+            good = Path(tmp) / "good.json"; good.write_text(FIXTURE.read_text())
+            bad = Path(tmp) / "bad.json"; bad.write_text(raw)
+            self.assertEqual(run_log(good).returncode, 0)
+            r = run_log(bad)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("duplicate key", r.stderr)
+            self.assertEqual(len(r.stderr.strip().splitlines()), 1)
+            self.assertNotIn("Traceback", r.stderr)
+
     def test_example_config_is_valid(self):
         c = cfg.load_config(str(HERE.parent / "balancewheel.example.json"))
         self.assertGreaterEqual(len(c["seats"]), 3)

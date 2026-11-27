@@ -131,6 +131,7 @@ not against the prose.
 
 ### Fixed
 
+- **The config loader refuses a duplicate key** (`metrics/config.py`). A config with the same key twice in one object (top level or nested) loaded before, with the last value winning in silence. It now fails with `duplicate key '<name>'`, and `metrics/log.py config` exits 2. Remove the repeated key to load again.
 - **`bw pack export` reads more real packs and refuses more broken ones** (`packs/export.py`, `bin/bw`).
   A policy with `<` and `>` passes (`x<y and z>w`, `List<String>`); only a whole token such as
   `<seat policy>` or `TODO` is a placeholder. A ts may be a number in one log and a string in another. A

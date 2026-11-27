@@ -442,6 +442,15 @@ def _resolve_canvas(obj, plans, tools, version):
     return "orca" if uses else "terminal"
 
 
+def _no_dupes(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ConfigError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
 def load_config(path=None):
     p = config_path(path)
     try:
@@ -449,7 +458,7 @@ def load_config(path=None):
     except OSError as e:
         raise ConfigError(f"{p}: {e.strerror or e}") from e
     try:
-        obj = json.loads(raw)
+        obj = json.loads(raw, object_pairs_hook=_no_dupes)
     except json.JSONDecodeError as e:
         raise ConfigError(f"{p}: invalid JSON at line {e.lineno} column {e.colno}: {e.msg}") from e
     _expect(isinstance(obj, dict), "top level must be an object")
