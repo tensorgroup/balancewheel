@@ -177,6 +177,9 @@ def load(path):
         if not _hashable(e.get("ts")):
             warnings.append(f"panel with a {type(e.get('ts')).__name__} ts skipped; ts must be a string or number")
             continue
+        if e.get("disputes") is not None and not isinstance(e.get("disputes"), list):
+            warnings.append(f"panel with a {type(e.get('disputes')).__name__} disputes skipped; disputes must be a list")
+            continue
         p = _normalise_panel(e)
         if p["id"] in by_id:
             warnings.append(f"duplicate panel id {p['id']}; amendments will attach to the last one")
@@ -250,7 +253,12 @@ def load(path):
     answers = [e for e in events if e.get("type") == "answer"]
     panel_runs, run_ids = [], set()
     for e in events:  # a crash between append and mark can repeat a panel's event: keep the first
-        if e.get("type") != "panel_run" or not _hashable(e.get("panel_id")) or (e.get("panel_id") is not None and e.get("panel_id") in run_ids):
+        if e.get("type") != "panel_run":
+            continue
+        if not _hashable(e.get("panel_id")):
+            warnings.append("panel_run with a list or object panel_id skipped")
+            continue
+        if e.get("panel_id") is not None and e.get("panel_id") in run_ids:
             continue
         panel_runs.append(e)
         run_ids.add(e.get("panel_id"))

@@ -34,7 +34,10 @@ def make_records(rng, count):
             recs.append({"type": "panel", "id": pid, "ts": stamp(i), "target": fuzzing.junk_text(rng, 8),
                          "kind": rng.choice(("code", "plan", "design")), "seats": seats,
                          "findings": {"alpha": {"total": rng.randint(0, 5), "confirmed": 1}},
-                         "findings_detail": [{"seat": "alpha", "severity": "minor", "title": f"t{i}"}]})
+                         "findings_detail": [{"seat": "alpha", "severity": "minor", "title": f"t{i}"}],
+                         "disputes": [{"seat": "alpha", "title": f"d{i}"}], "absent": {"beta": "timeout"},
+                         "tier": "standard", "rounds": 2, "immediate_agreement": True, "findings_raw": 4,
+                         "findings_after_triage": 3, "notes": f"note {i}", "moderator": {"model": "m"}})
         elif kind == "usage":
             recs.append({"type": "usage", "ts": stamp(i), "seat": "alpha", "n": i})
         else:

@@ -255,7 +255,23 @@ class FoundByRandomizedTests(unittest.TestCase):
                                 {"type": "session", "phase": "start", "session_id": [], "ts": "t"},
                                 {"type": "panel_run", "panel_id": [], "ts": "t"})
         self.assertEqual((data["watches"], data["sessions"]), ([], []))
-        self.assertGreaterEqual(len(data["warnings"]), 3)
+        self.assertEqual(data["panel_runs"], [])
+        self.assertEqual(len(data["warnings"]), 4, data["warnings"])
+
+    def test_a_panel_with_a_non_list_disputes_is_skipped_with_one_warning(self):
+        for bad in (5, "abc", {"a": 1}, True):
+            data = self.load_events({"type": "panel", "id": "p", "ts": "t", "disputes": bad})
+            self.assertEqual(data["panels"], [], bad)
+            self.assertEqual(len(data["warnings"]), 1, bad)
+        data = self.load_events({"type": "panel", "id": "p", "ts": "t", "disputes": None})
+        self.assertEqual(data["panels"][0]["disputes"], [])
+
+    def test_every_other_panel_field_survives_any_type(self):
+        for field in ("absent", "kind", "seats", "tier", "rounds", "immediate_agreement", "findings", "findings_raw",
+                      "findings_after_triage", "findings_detail", "notes", "moderator", "target", "id"):
+            for bad in (5, "x", [], {}, [1], {"a": []}, True, 1.5):
+                data = self.load_events({"type": "panel", "id": "p", "ts": "t", field: bad})
+                self.assertEqual(len(data["panels"]), 1, (field, bad))
 
 
 if __name__ == "__main__":
