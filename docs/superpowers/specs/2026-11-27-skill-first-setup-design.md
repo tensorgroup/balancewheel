@@ -249,7 +249,9 @@ Changes after phase 1 was built (2026-11-27):
   - The config loader raised `TypeError` on a wrong-typed value; it now gives one line and exit 2.
   - The config loader kept the last of two duplicate keys in silence; it now refuses them.
   - The store raised `TypeError` on a record with a wrong-typed `ts` or id; it now skips it with one warning.
-  - The store raised `TypeError` on a panel whose `disputes` is not a list; it now skips it.
+  - The store raised `TypeError` on a panel whose `disputes` is a true number or
+    boolean; it now skips that panel. A string or object `disputes` reads as none,
+    with one warning.
   - The guard raised `ValueError` on a NUL byte in a glob.
   - The guard allowed `rm -rf \x00/` and `cat \x00~/.ssh/id_rsa`, which bash runs
     without the NUL byte. This gap existed before this branch. The guard now

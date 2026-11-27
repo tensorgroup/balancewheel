@@ -177,9 +177,13 @@ def load(path):
         if not _hashable(e.get("ts")):
             warnings.append(f"panel with a {type(e.get('ts')).__name__} ts skipped; ts must be a string or number")
             continue
-        if e.get("disputes") is not None and not isinstance(e.get("disputes"), list):
-            warnings.append(f"panel with a {type(e.get('disputes')).__name__} disputes skipped; disputes must be a list")
+        disputes = e.get("disputes")
+        if disputes and isinstance(disputes, (int, float)):  # list() cannot take it, so the panel is unusable
+            warnings.append(f"panel with a {type(disputes).__name__} disputes skipped; disputes must be a list")
             continue
+        if disputes and not isinstance(disputes, list):  # a string or object would split into its characters or keys
+            warnings.append(f"panel {e.get('id')!r}: a {type(disputes).__name__} disputes read as none; it must be a list")
+            e = dict(e, disputes=[])
         p = _normalise_panel(e)
         if p["id"] in by_id:
             warnings.append(f"duplicate panel id {p['id']}; amendments will attach to the last one")
@@ -193,10 +197,16 @@ def load(path):
     for e in events:
         if e.get("type") != "panel-amend":
             continue
-        if not (_hashable(e.get("panel_id")) and _hashable(e.get("panel_ts"))):
+        # Test only the key the lookup uses: panel_id first, panel_ts as the fallback.
+        pid, pts = e.get("panel_id"), e.get("panel_ts")
+        p = by_id.get(pid) if _hashable(pid) else None
+        if p is None and (not _hashable(pts) or (pts is None and not _hashable(pid))):
             warnings.append(f"panel-amend at {e.get('ts')!r} skipped; panel_id and panel_ts must be strings or numbers")
             continue
-        p = by_id.get(e.get("panel_id")) or by_ts.get(e.get("panel_ts"))
+        if p is None:
+            if not _hashable(pid):
+                warnings.append(f"panel-amend at {e.get('ts')!r}: a {type(pid).__name__} panel_id ignored; using panel_ts")
+            p = by_ts.get(pts)
         if p is None:
             warnings.append(f"panel-amend at {e.get('ts')} targets an unknown panel")
             continue

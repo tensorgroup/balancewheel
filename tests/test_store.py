@@ -259,12 +259,43 @@ class FoundByRandomizedTests(unittest.TestCase):
         self.assertEqual(len(data["warnings"]), 4, data["warnings"])
 
     def test_a_panel_with_a_non_list_disputes_is_skipped_with_one_warning(self):
-        for bad in (5, "abc", {"a": 1}, True):
+        # Only a truthy value list() cannot take crashed before: drop that panel.
+        for bad in (5, True, 1.5):
             data = self.load_events({"type": "panel", "id": "p", "ts": "t", "disputes": bad})
             self.assertEqual(data["panels"], [], bad)
             self.assertEqual(len(data["warnings"]), 1, bad)
-        data = self.load_events({"type": "panel", "id": "p", "ts": "t", "disputes": None})
-        self.assertEqual(data["panels"][0]["disputes"], [])
+
+    def test_a_falsy_non_list_disputes_keeps_the_panel_with_no_disputes(self):
+        for falsy in (None, 0, "", {}, False, []):
+            data = self.load_events({"type": "panel", "id": "p", "ts": "t", "disputes": falsy})
+            self.assertEqual([p["disputes"] for p in data["panels"]], [[]], falsy)
+            self.assertEqual(data["warnings"], [], falsy)
+
+    def test_a_string_or_object_disputes_keeps_the_panel_with_one_warning(self):
+        for bad in ("abc", {"a": 1}):
+            data = self.load_events({"type": "panel", "id": "p", "ts": "t", "disputes": bad})
+            self.assertEqual([p["disputes"] for p in data["panels"]], [[]], bad)
+            self.assertEqual(len(data["warnings"]), 1, bad)
+
+    def test_an_amend_with_a_good_panel_id_attaches_whatever_its_panel_ts(self):
+        for bad in ([], {}, [1]):
+            data = self.load_events({"type": "panel", "id": "p1", "ts": "2026-01-01T00:00:00Z"},
+                                    {"type": "panel-amend", "panel_id": "p1", "panel_ts": bad, "ts": "t", "note": "n"})
+            self.assertEqual(len(data["panels"][0]["amendments"]), 1, bad)
+            self.assertEqual(data["warnings"], [], bad)
+
+    def test_an_amend_with_a_bad_panel_id_falls_back_to_its_panel_ts(self):
+        data = self.load_events({"type": "panel", "id": "p1", "ts": "2026-01-01T00:00:00Z"},
+                                {"type": "panel-amend", "panel_id": [], "panel_ts": "2026-01-01T00:00:00Z", "ts": "t",
+                                 "note": "n"})
+        self.assertEqual(len(data["panels"][0]["amendments"]), 1)
+        self.assertEqual(len(data["warnings"]), 1, data["warnings"])
+
+    def test_an_amend_with_an_unknown_panel_id_and_a_bad_panel_ts_is_skipped(self):
+        data = self.load_events({"type": "panel", "id": "p1", "ts": "2026-01-01T00:00:00Z"},
+                                {"type": "panel-amend", "panel_id": "nope", "panel_ts": {}, "ts": "t", "note": "n"})
+        self.assertEqual(data["panels"][0]["amendments"], [])
+        self.assertEqual(len(data["warnings"]), 1, data["warnings"])
 
     def test_every_other_panel_field_survives_any_type(self):
         for field in ("absent", "kind", "seats", "tier", "rounds", "immediate_agreement", "findings", "findings_raw",
