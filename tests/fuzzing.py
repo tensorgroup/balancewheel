@@ -4,6 +4,7 @@ BW_FUZZ_SEED replays a run. BW_FUZZ_ITERATIONS (default 300) sets its length. Wi
 picks a new one; every failure message carries it. All data is generated.
 """
 import copy
+import functools
 import os
 import random
 import traceback
@@ -27,7 +28,34 @@ def iterations():
     return int(raw) if raw else DEFAULT_ITERATIONS
 
 
+def _short_tb():
+    return " | ".join(traceback.format_exc().strip().splitlines()[-3:])
+
+
+def _with_seed(method):
+    """Make any failure or error from a test carry the seed, wherever it was raised."""
+    @functools.wraps(method)
+    def run(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except unittest.SkipTest:
+            raise
+        except self.failureException as exc:
+            if f"seed={seed()}" in str(exc):
+                raise
+            self.fail(f"seed={seed()} why={exc}")
+        except Exception:
+            self.fail(f"seed={seed()} why={_short_tb()}")
+    return run
+
+
 class FuzzCase(unittest.TestCase):
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        for name, value in list(vars(cls).items()):
+            if name.startswith("test") and callable(value):
+                setattr(cls, name, _with_seed(value))
+
     def setUp(self):
         self.rng = random.Random(seed())
 
@@ -36,16 +64,18 @@ class FuzzCase(unittest.TestCase):
             input_repr = input_repr[:3000] + "...(cut)"
         self.fail(f"seed={seed()} input={input_repr} why={why}")
 
-    def each(self, gen, check):
-        for _ in range(iterations()):
-            value = gen(self.rng)
+    def each(self, gen, check, runs=None):
+        for _ in range(iterations() if runs is None else runs):
+            try:
+                value = gen(self.rng)
+            except Exception:
+                self.fail_with("<the generator raised>", _short_tb())
             try:
                 check(value)
             except self.failureException:
                 raise
             except Exception:
-                tb = traceback.format_exc().strip().splitlines()
-                self.fail_with(repr(value), " | ".join(tb[-3:]))
+                self.fail_with(repr(value), _short_tb())
 
 
 _POOL = (list("abcxyzABC019 _-./:=,@#%^*()[]<>?!~") + ["'", '"', "\\", "$", "{", "}", ";", "&&", "|", "\n", "\x00",

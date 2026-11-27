@@ -72,8 +72,7 @@ class FuzzConfig(fuzzing.FuzzCase):
 
     def test_cli_exits_0_or_2_with_one_line(self):
         # 20 files only, as specified.
-        for _ in range(SUBPROCESS_RUNS):
-            self.check_cli(gen(self.rng))
+        self.each(gen, self.check_cli, runs=SUBPROCESS_RUNS)
 
     def test_fixed_outcomes(self):
         self.assertEqual(run_cli(FIXTURE).returncode, 0)
