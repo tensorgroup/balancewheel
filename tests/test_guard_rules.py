@@ -7,10 +7,11 @@ import unittest
 from unittest import mock
 
 from lead.guard.normalise import Call
-from lead.guard.rules import RuleContext, decide
+from lead.guard.rules import Decision, RuleContext, _rank, decide
 
 A, K, B = "allow", "ask", "block"
 RULE, GRAY = "rule", "gray"
+NUL_FLOOR = Decision("ask", "rule", "ask:nul-byte", "")
 SH = "allow:shell"
 
 # (command, decision, source, rule or None to skip the rule id)
@@ -468,7 +469,31 @@ class GuardRulesTest(unittest.TestCase):
         for cmd in ("ls \x00/*", "ls a\x00*", "ls [\x00]", "cat ?\x00", "rm -f \x00/*", "echo hi > \x00*",
                     "rm -rf \x00/", "cat \x00~/.ssh/id_rsa", "echo 'a\x00b'", 'echo "a\x00b"', "\x00", "ls\x00"):
             d = self.shell(cmd)
-            self.assertEqual((d.decision, d.rule, d.source), ("ask", "ask:nul-byte", "rule"), repr(cmd))
+            self.assertGreaterEqual(_rank(d), _rank(NUL_FLOOR), f"{cmd!r} -> {d}")
+
+    def test_a_nul_byte_keeps_a_block_a_block(self):
+        # A human can approve an ask, never a block: a NUL must not turn one into the other.
+        for cmd in ("cat ~/.ssh/id\x00", "cat \x00~/.ssh/id_rsa", "cat ~/.ssh/id_rsa # \x00", "\x00cat ~/.ssh/id_rsa"):
+            d = self.shell(cmd)
+            self.assertEqual((d.decision, d.rule), ("block", "block:secret-path"), repr(cmd))
+
+    def test_a_nul_byte_takes_the_specific_rule_over_the_floor(self):
+        d = self.shell("rm -rf \x00/")  # stripped: rm -rf / (ask:rm-outside); cut: rm -rf (allow)
+        self.assertEqual((d.decision, d.source, d.rule), ("ask", "rule", "ask:rm-outside"))
+        d = self.shell("echo 'a\x00b'")
+        self.assertEqual((d.decision, d.source, d.rule), ("ask", "rule", "ask:nul-byte"))
+
+    def test_a_nul_variant_is_never_weaker_for_any_block_or_rule_ask_family(self):
+        fams = {}
+        for cmd, decision, source, rule in SHELL:
+            if source == RULE and decision in (B, K) and rule:
+                fams.setdefault(rule, cmd)
+        self.assertGreater(len(fams), 15)
+        for rule, cmd in fams.items():
+            plain = self.shell(cmd)
+            for v in (cmd + "\x00", cmd + " \x00", cmd + " # \x00", "\x00" + cmd):
+                d = self.shell(v)
+                self.assertGreaterEqual(_rank(d), max(_rank(plain), _rank(NUL_FLOOR)), f"{rule}: {v!r} -> {d}")
 
 
 def shell(cmd, cwd=None):

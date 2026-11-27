@@ -252,5 +252,7 @@ Changes after phase 1 was built (2026-11-27):
   - The store raised `TypeError` on a panel whose `disputes` is not a list; it now skips it.
   - The guard raised `ValueError` on a NUL byte in a glob.
   - The guard allowed `rm -rf \x00/` and `cat \x00~/.ssh/id_rsa`, which bash runs
-    without the NUL byte. This gap existed before this branch. Any NUL byte now
-    gives `ask:nul-byte`, which the judge cannot lift.
+    without the NUL byte. This gap existed before this branch. The guard now
+    judges two readings of a command with a NUL byte: every NUL removed, and the
+    text up to the first NUL. It keeps the stronger decision, and never less
+    than `ask:nul-byte`, which the judge cannot lift. A block stays a block.

@@ -13,9 +13,10 @@ sys.path.insert(0, str(HERE.parent))
 import fuzzing  # noqa: E402
 from lead.guard.lexer import lex  # noqa: E402
 from lead.guard.normalise import Call  # noqa: E402
-from lead.guard.rules import RuleContext, decide  # noqa: E402
+from lead.guard.rules import Decision, RuleContext, _rank, decide  # noqa: E402
 
 DECISIONS = ("allow", "ask", "block")
+NUL_FLOOR = Decision("ask", "rule", "ask:nul-byte", "")
 # The protected names rules.py defines: BW_(CHECKPOINT|ASKS|INBOX|SESSION|STATE_DIR|PANEL*|GUARD_*).
 NAMES = ("BW_CHECKPOINT", "BW_ASKS", "BW_INBOX", "BW_SESSION", "BW_STATE_DIR", "BW_PANEL", "BW_PANEL_X1", "BW_GUARD_MODE",
          "BW_GUARD_A_b")
@@ -77,12 +78,15 @@ class FuzzGuard(fuzzing.FuzzCase):
 
     def check_decide(self, command):
         d = self.judge(command)
-        if "\x00" in command and (d.decision, d.rule, d.source) != ("ask", "ask:nul-byte", "rule"):
-            self.fail_with(repr(command), f"a NUL byte must give rule ask:nul-byte, got {d.decision}/{d.rule}/{d.source}")
         if d.decision not in DECISIONS:
             self.fail_with(repr(command), f"decision {d.decision!r} is not one of {DECISIONS}")
         if "\x00" in command:
-            return None  # judged before the lexer
+            # Both readings bash may run (NULs dropped, or cut at the first) and the rule-ask floor bound it below.
+            readings = [self.judge(command.replace("\x00", "")), self.judge(command.split("\x00", 1)[0])]
+            need = max([_rank(r) for r in readings] + [_rank(NUL_FLOOR)])
+            if d.decision == "allow" or _rank(d) < need:
+                self.fail_with(repr(command), f"SECURITY: a NUL weakened the decision to {d.decision}/{d.rule}/{d.source}")
+            return None
         try:
             lex(command, self.home)
         except ValueError:
