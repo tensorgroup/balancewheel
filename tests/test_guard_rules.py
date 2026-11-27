@@ -463,6 +463,11 @@ class GuardRulesTest(unittest.TestCase):
         self.assertEqual((d.decision, d.source, d.rule), ("ask", "gray", "gray:mcp"))
         self.assertEqual(self.other("bogus").source, "gray")
 
+    @unittest.expectedFailure  # Task 4: found by the randomized tests; decide() raises ValueError (embedded null byte) from glob
+    def test_nul_byte_before_a_glob_does_not_raise(self):
+        d = self.shell("ls \x00/*")
+        self.assertIn(d.decision, ("allow", "ask", "block"))
+
 
 def shell(cmd, cwd=None):
     return Call("pi", "bash", "shell", cmd, (), None, None, cwd, None)

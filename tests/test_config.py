@@ -154,5 +154,53 @@ class LoadConfig(unittest.TestCase):
         self.assertGreaterEqual(len(c["seats"]), 3)
 
 
+class FoundByRandomizedTests(unittest.TestCase):
+    """Smallest inputs the randomized tests found. Task 4 fixes each and removes its marker."""
+
+    def seat_config(self, tmp, **seat):
+        obj = load_fixture()
+        obj["seats"]["alpha"].update(seat)
+        return write(tmp, obj)
+
+    @unittest.expectedFailure  # Task 4: TypeError (unhashable list) in the runtime check
+    def test_list_runtime_is_a_config_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(cfg.ConfigError):
+                cfg.load_config(self.seat_config(tmp, runtime=[]))
+
+    @unittest.expectedFailure  # Task 4: TypeError (unhashable list) in the effort check
+    def test_list_effort_is_a_config_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(cfg.ConfigError):
+                cfg.load_config(self.seat_config(tmp, effort=[]))
+
+    @unittest.expectedFailure  # Task 4: an unknown key with a newline splits the message over two lines
+    def test_unknown_key_with_a_newline_gives_a_one_line_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(cfg.ConfigError) as cm:
+                cfg.load_config(self.seat_config(tmp, **{"mo\ndel": 1}))
+        self.assertNotIn("\n", str(cm.exception))
+
+    @unittest.expectedFailure  # Task 4: a seat name with a newline splits the message over two lines
+    def test_bad_seat_name_with_a_newline_gives_a_one_line_message(self):
+        obj = load_fixture()
+        obj["seats"]["al\npha"] = obj["seats"].pop("alpha")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(cfg.ConfigError) as cm:
+                cfg.load_config(write(tmp, obj))
+        self.assertNotIn("\n", str(cm.exception))
+
+    @unittest.expectedFailure  # Task 4: the CLI prints a Traceback and exits 1 for a list runtime
+    def test_cli_list_runtime_exits_2_with_one_line(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            p = self.seat_config(tmp, runtime=[])
+            r = subprocess.run([sys.executable, str(HERE.parent / "metrics" / "log.py"), "config"],
+                               env=dict(os.environ, BALANCEWHEEL_CONFIG=p), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(len(r.stderr.strip().split("\n")), 1, r.stderr)
+        self.assertTrue(r.stderr.startswith("config error:"), r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

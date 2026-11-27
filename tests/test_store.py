@@ -219,5 +219,28 @@ class LogPath(unittest.TestCase):
         self.assertEqual(store.log_path({"metrics_log": "/elsewhere"}), "/elsewhere")
 
 
+class FoundByRandomizedTests(unittest.TestCase):
+    """Smallest inputs the randomized tests found. Task 4 fixes each and removes its marker."""
+
+    def load_events(self, *events):
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, ignore_errors=True)
+        p = os.path.join(d, "m.jsonl")
+        for e in events:
+            store.append(p, e)
+        return store.load(p)
+
+    @unittest.expectedFailure  # Task 4: load() raises TypeError on an unhashable panel ts
+    def test_panel_with_an_object_ts_does_not_crash_load(self):
+        data = self.load_events({"type": "panel", "id": "p1", "ts": {}})
+        self.assertEqual([p["id"] for p in data["panels"]], ["p1"])
+
+    @unittest.expectedFailure  # Task 4: load() raises TypeError on an unhashable amend panel_id
+    def test_amend_with_a_list_panel_id_does_not_crash_load(self):
+        data = self.load_events({"type": "panel", "id": "p1", "ts": "2026-01-01T00:00:00Z"},
+                                {"type": "panel-amend", "panel_id": [], "ts": "2026-01-01T00:00:01Z", "note": "n"})
+        self.assertEqual([p["id"] for p in data["panels"]], ["p1"])
+
+
 if __name__ == "__main__":
     unittest.main()
