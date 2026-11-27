@@ -615,6 +615,8 @@ def _glob(seg, env, cwd, writer):
         idx = [t.find(c) for c in "*?[" if c in t]
         if not idx:
             continue
+        if "\x00" in t:  # no path holds a NUL; glob would raise on it, so the guard asks
+            return gry("gray:glob", f"{t!r} is a glob with a NUL byte, which no path holds")
         prefix, rest = t[:min(idx)], t[min(idx):]
         partial = prefix.rpartition("/")[2]
         head = prefix[:len(prefix) - len(partial)]

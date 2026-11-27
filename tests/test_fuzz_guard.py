@@ -77,13 +77,7 @@ class FuzzGuard(fuzzing.FuzzCase):
         return decide(Call("pi", "bash", "shell", command, (), None, None, self.wt, self.wt), self.ctx)
 
     def check_decide(self, command):
-        try:
-            d = self.judge(command)
-        except ValueError as e:
-            tb = traceback.extract_tb(e.__traceback__)
-            if "embedded null byte" in str(e) and any(f.filename.endswith("glob.py") for f in tb):
-                return "NUL in a glob"
-            raise
+        d = self.judge(command)
         if d.decision not in DECISIONS:
             self.fail_with(repr(command), f"decision {d.decision!r} is not one of {DECISIONS}")
         try:
@@ -94,9 +88,7 @@ class FuzzGuard(fuzzing.FuzzCase):
         return None
 
     def test_decide_never_raises_and_stays_in_range(self):
-        # A NUL before a glob makes decide() raise (tests/test_guard_rules.py has the fixed case). Only
-        # some seeds draw it, so a strict expectedFailure would flake. Task 4 deletes the known-shape filter.
-        self.each_known(gen_command, self.check_decide, "NUL byte in a globbed word")
+        self.each(gen_command, self.check_decide)
 
     def test_protected_names_get_the_rule_ask_the_judge_cannot_lift(self):
         cases = all_cases(NAMES, self.rng)
