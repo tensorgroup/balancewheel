@@ -242,6 +242,13 @@ class FoundByRandomizedTests(unittest.TestCase):
         self.assertEqual(data["panels"][0]["amendments"], [])
         self.assertEqual(len(data["warnings"]), 1, data["warnings"])
 
+    def test_a_number_ts_is_kept(self):
+        data = self.load_events({"type": "panel", "ts": 1793577600},
+                                {"type": "panel-amend", "panel_ts": 1793577600, "ts": "t", "note": "n"})
+        self.assertEqual(len(data["panels"]), 1)
+        self.assertEqual(len(data["panels"][0]["amendments"]), 1)
+        self.assertEqual(data["warnings"], [])
+
     def test_unhashable_ids_on_other_events_do_not_crash_load(self):
         data = self.load_events({"type": "watch", "id": [], "ts": "t"},
                                 {"type": "watch-update", "watch_id": {}, "ts": "t"},

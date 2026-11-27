@@ -45,7 +45,8 @@ def legacy_watch_id(ts, kind, target):
 def panel_id_for(event):
     raw_id = event.get("id")
     if raw_id is None or raw_id == "":
-        return _sha8(event.get("ts", ""))
+        ts = event.get("ts")
+        return _sha8(ts if isinstance(ts, str) else "" if ts is None else str(ts))
     return raw_id if isinstance(raw_id, str) else str(raw_id)
 
 
@@ -162,12 +163,8 @@ def _normalise_watch(e):
     }
 
 
-def _is_key(v):
-    """A value usable as a lookup key: a string, or absent (None)."""
-    return v is None or isinstance(v, str)
-
-
 def _hashable(v):
+    """A value usable as a lookup key. Numbers are kept: logs from other setups carry epoch-second ts."""
     return not isinstance(v, (list, dict))
 
 
@@ -177,8 +174,8 @@ def load(path):
     panel_events = [e for e in events if e.get("type") == "panel"]
     by_id, by_ts, order = {}, {}, []
     for e in panel_events:
-        if not _is_key(e.get("ts")):
-            warnings.append(f"panel with a {type(e.get('ts')).__name__} ts skipped; ts must be a string")
+        if not _hashable(e.get("ts")):
+            warnings.append(f"panel with a {type(e.get('ts')).__name__} ts skipped; ts must be a string or number")
             continue
         p = _normalise_panel(e)
         if p["id"] in by_id:
@@ -193,8 +190,8 @@ def load(path):
     for e in events:
         if e.get("type") != "panel-amend":
             continue
-        if not (_is_key(e.get("panel_id")) and _is_key(e.get("panel_ts"))):
-            warnings.append(f"panel-amend at {e.get('ts')!r} skipped; panel_id and panel_ts must be strings")
+        if not (_hashable(e.get("panel_id")) and _hashable(e.get("panel_ts"))):
+            warnings.append(f"panel-amend at {e.get('ts')!r} skipped; panel_id and panel_ts must be strings or numbers")
             continue
         p = by_id.get(e.get("panel_id")) or by_ts.get(e.get("panel_ts"))
         if p is None:
@@ -209,7 +206,7 @@ def load(path):
         if e.get("type") != "watch":
             continue
         if not _hashable(e.get("id")):
-            warnings.append("watch with a non-string id skipped")
+            warnings.append("watch with a list or object id skipped")
             continue
         watches.append(_normalise_watch(e))
     w_by_id = {w["id"]: w for w in watches}
@@ -217,7 +214,7 @@ def load(path):
         if e.get("type") != "watch-update":
             continue
         if not _hashable(e.get("watch_id")):
-            warnings.append("watch-update with a non-string watch_id skipped")
+            warnings.append("watch-update with a list or object watch_id skipped")
             continue
         w = w_by_id.get(e.get("watch_id"))
         if w is None:
@@ -232,7 +229,7 @@ def load(path):
             continue
         sid = e.get("session_id")
         if not _hashable(sid):
-            warnings.append("session event with a non-string session_id skipped")
+            warnings.append("session event with a list or object session_id skipped")
             continue
         if e.get("phase") == "start":
             s = {k: e.get(k) for k in ("session_id", "project", "worktree", "lead", "runtime", "model", "resolved", "plan",
