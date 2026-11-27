@@ -615,8 +615,6 @@ def _glob(seg, env, cwd, writer):
         idx = [t.find(c) for c in "*?[" if c in t]
         if not idx:
             continue
-        if "\x00" in t:  # no path holds a NUL; glob would raise on it, so the guard asks
-            return gry("gray:glob", f"{t!r} is a glob with a NUL byte, which no path holds")
         prefix, rest = t[:min(idx)], t[min(idx):]
         partial = prefix.rpartition("/")[2]
         head = prefix[:len(prefix) - len(partial)]
@@ -912,6 +910,8 @@ _INTERP = re.compile(r"(ba|z)?sh|python[0-9.]*|node|perl|ruby")
 
 
 def _shell(call, env):
+    if "\x00" in (call.command or ""):  # bash drops NUL bytes from script input, so `rm -rf \x00/` runs as `rm -rf /`
+        return ask("ask:nul-byte", "the command holds a NUL byte, which bash drops; the guard cannot judge what runs")
     try:
         toks = lex(call.command or "", env.ctx.home)
     except ValueError as e:

@@ -4,7 +4,6 @@ import shlex
 import shutil
 import sys
 import tempfile
-import traceback
 import unittest
 from pathlib import Path
 
@@ -78,8 +77,12 @@ class FuzzGuard(fuzzing.FuzzCase):
 
     def check_decide(self, command):
         d = self.judge(command)
+        if "\x00" in command and (d.decision, d.rule, d.source) != ("ask", "ask:nul-byte", "rule"):
+            self.fail_with(repr(command), f"a NUL byte must give rule ask:nul-byte, got {d.decision}/{d.rule}/{d.source}")
         if d.decision not in DECISIONS:
             self.fail_with(repr(command), f"decision {d.decision!r} is not one of {DECISIONS}")
+        if "\x00" in command:
+            return None  # judged before the lexer
         try:
             lex(command, self.home)
         except ValueError:

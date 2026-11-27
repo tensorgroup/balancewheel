@@ -463,10 +463,12 @@ class GuardRulesTest(unittest.TestCase):
         self.assertEqual((d.decision, d.source, d.rule), ("ask", "gray", "gray:mcp"))
         self.assertEqual(self.other("bogus").source, "gray")
 
-    def test_nul_byte_before_a_glob_does_not_raise(self):
-        for cmd in ("ls \x00/*", "ls a\x00*", "ls [\x00]", "cat ?\x00", "rm -f \x00/*", "echo hi > \x00*"):
+    def test_a_nul_byte_anywhere_is_ask_nul_byte_the_judge_cannot_lift(self):
+        # Bash drops NUL bytes from script input, so `rm -rf \x00/` runs as `rm -rf /`.
+        for cmd in ("ls \x00/*", "ls a\x00*", "ls [\x00]", "cat ?\x00", "rm -f \x00/*", "echo hi > \x00*",
+                    "rm -rf \x00/", "cat \x00~/.ssh/id_rsa", "echo 'a\x00b'", 'echo "a\x00b"', "\x00", "ls\x00"):
             d = self.shell(cmd)
-            self.assertEqual((d.decision, d.rule), ("ask", "gray:glob"), cmd)
+            self.assertEqual((d.decision, d.rule, d.source), ("ask", "ask:nul-byte", "rule"), repr(cmd))
 
 
 def shell(cmd, cwd=None):
