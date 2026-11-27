@@ -37,6 +37,21 @@ class PrivacyCheckTests(unittest.TestCase):
         for line in [USERS + "carol/x", 'cd "' + USERS + 'carol"', "ls " + HOME + "carol/", WIN + "carol\\x"]:
             self.assertEqual(rules(line), ["home-path"], line)
 
+    def test_flags_home_path_in_urls_firmlinks_and_escaped_windows_paths(self):
+        for line in ["file://" + USERS + "carol/x", "see https://host.example" + USERS + "carol/x",
+                     "vscode://file" + HOME + "carol/x", "/System/Volumes/Data" + USERS + "carol/x",
+                     '"' + WIN.replace("\\", "\\\\") + 'carol\\\\x"']:
+            self.assertEqual(rules(line), ["home-path"], repr(line))
+
+    def test_flags_windows_home_path_in_any_case(self):
+        for line in ["c:" + "\\us" + "ers\\carol\\x", "D:" + "\\US" + "ERS\\carol", "c:" + "\\\\Us" + "ers\\\\carol"]:
+            self.assertEqual(rules(line), ["home-path"], repr(line))
+
+    def test_synthetic_names_stay_allowed_in_the_new_forms(self):
+        for line in ["file://" + USERS + "alice/x", "/System/Volumes/Data" + USERS + "bob/x",
+                     "c:" + "\\us" + "ers\\runner\\x", "c:" + "\\\\Us" + "ers\\\\user\\\\x"]:
+            self.assertEqual(rules(line), [], repr(line))
+
     def test_flags_temp_path(self):
         for line in [VAR + "ab/xyz/T/", "/private" + VAR + "ab/", "see " + ROOT]:
             self.assertTrue(set(rules(line)) & {"temp-path", "home-path"}, line)

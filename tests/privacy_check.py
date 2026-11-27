@@ -24,8 +24,13 @@ SYNTHETIC_NAMES = {"alice", "bob", "user", "runner"}
 RESERVED_DOMAINS = {"example.com", "example.org", "example.net", "users.noreply.github.com"}
 RESERVED_SUFFIXES = (".example", ".invalid", ".test", ".localhost")
 
-HOME_UNIX = re.compile(r"(?<![\w./-])/(?:Users|home)/([^/\s<>\"'`]+)")
-HOME_WIN = re.compile(r"C:\\Users\\([^\\\s]+)")
+_NAME = r"([^/\s<>\"'`]+)"
+HOME_UNIX = re.compile(r"(?<![\w./-])/(?:Users|home)/" + _NAME)
+# A URL (file:///Users/<n>, scheme://host/home/<n>) and the macOS firmlink (/System/Volumes/Data/Users/<n>).
+HOME_URL = re.compile(r"[A-Za-z][\w+.-]*://[^/\s]*/(?:Users|home)/" + _NAME)
+HOME_FIRMLINK = re.compile(r"(?<![\w./-])/System/Volumes/Data/(?:Users|home)/" + _NAME)
+# Any drive letter, Users in any case, one backslash or two (escaped in JSON or a string literal).
+HOME_WIN = re.compile(r"(?<![A-Za-z])[A-Za-z]:\\{1,2}(?i:users)\\{1,2}([^\\\s]+)")
 TEMP_VAR = re.compile(r"/(?:private/)?var/folders/")
 TEMP_ROOT = re.compile(r"(?<![\w./-])/" + "root" + r"/")
 EMAIL = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[\w-]+)")
@@ -48,7 +53,7 @@ def is_binary(data):
 
 def line_rules(line, path, terms):
     found = []
-    homes = [m.group(1) for m in HOME_UNIX.finditer(line)] + [m.group(1) for m in HOME_WIN.finditer(line)]
+    homes = [m.group(1) for rx in (HOME_UNIX, HOME_URL, HOME_FIRMLINK, HOME_WIN) for m in rx.finditer(line)]
     if any(h.lower() not in SYNTHETIC_NAMES for h in homes):
         found.append("home-path")
     if TEMP_VAR.search(line) or TEMP_ROOT.search(line):
