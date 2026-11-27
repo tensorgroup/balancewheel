@@ -49,7 +49,7 @@ class PrivacyCheckTests(unittest.TestCase):
 
     def test_synthetic_names_stay_allowed_in_the_new_forms(self):
         for line in ["file://" + USERS + "alice/x", "/System/Volumes/Data" + USERS + "bob/x",
-                     "c:" + "\\us" + "ers\\runner\\x", "c:" + "\\\\Us" + "ers\\\\user\\\\x"]:
+                     "c:" + "\\us" + "ers\\runner\\x", WIN + "<name>\\x", "c:" + "\\\\Us" + "ers\\\\user\\\\x"]:
             self.assertEqual(rules(line), [], repr(line))
 
     def test_flags_temp_path(self):

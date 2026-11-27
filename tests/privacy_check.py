@@ -30,7 +30,7 @@ HOME_UNIX = re.compile(r"(?<![\w./-])/(?:Users|home)/" + _NAME)
 HOME_URL = re.compile(r"[A-Za-z][\w+.-]*://[^/\s]*/(?:Users|home)/" + _NAME)
 HOME_FIRMLINK = re.compile(r"(?<![\w./-])/System/Volumes/Data/(?:Users|home)/" + _NAME)
 # Any drive letter, Users in any case, one backslash or two (escaped in JSON or a string literal).
-HOME_WIN = re.compile(r"(?<![A-Za-z])[A-Za-z]:\\{1,2}(?i:users)\\{1,2}([^\\\s]+)")
+HOME_WIN = re.compile(r"[A-Za-z]:\\{1,2}(?i:users)\\{1,2}([^\\\s<>\"'`]+)")
 TEMP_VAR = re.compile(r"/(?:private/)?var/folders/")
 TEMP_ROOT = re.compile(r"(?<![\w./-])/" + "root" + r"/")
 EMAIL = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[\w-]+)")
