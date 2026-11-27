@@ -93,21 +93,34 @@ def _is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
 
 
+def _k(key):
+    """A config key or name as it appears in a message: plain when it is printable, repr'd when not,
+    so a newline or control character in a key never splits the one-line message."""
+    if isinstance(key, str) and key.isprintable():
+        return key
+    return repr(key)
+
+
+def _in(value, allowed):
+    """`value in allowed` for a value that came from the file: a wrong type is not a member, and is never hashed."""
+    return isinstance(value, str) and value in allowed
+
+
 def _expect(cond, msg):
     if not cond:
         raise ConfigError(msg)
 
 
 def _validate_seat(name, seat, version=1):
-    kp = f"seats.{name}"
+    kp = f"seats.{_k(name)}"
     _expect(isinstance(name, str) and SEAT_NAME.fullmatch(name), f"{kp}: seat name must match [a-z0-9-]+")
     _expect(name not in RESERVED_SEAT_NAMES, f"{kp}: name is reserved for bw seat {name}")
     _expect(isinstance(seat, dict), f"{kp}: must be an object")
     unknown = sorted(set(seat) - SEAT_KEYS - (V2_SEAT_KEYS if version >= 2 else set()))
     if unknown:  # not via _expect: an f-string would index an empty list eagerly
-        raise ConfigError(f"{kp}.{unknown[0]}: unknown key")
+        raise ConfigError(f"{kp}.{_k(unknown[0])}: unknown key")
     rt = seat.get("runtime")
-    _expect(rt in RUNTIMES, f"{kp}.runtime: must be one of {sorted(RUNTIMES)}, got {rt!r}")
+    _expect(_in(rt, RUNTIMES), f"{kp}.runtime: must be one of {sorted(RUNTIMES)}, got {rt!r}")
     _expect(isinstance(seat.get("model"), str) and seat["model"], f"{kp}.model: required string")
     roles = seat.get("roles", [])
     _expect(isinstance(roles, list) and all(isinstance(r, str) for r in roles), f"{kp}.roles: must be a list of strings")
@@ -116,9 +129,9 @@ def _validate_seat(name, seat, version=1):
         raise ConfigError(f"{kp}.roles: unknown role {bad[0]!r}; valid: {sorted(ROLES)}")
     effort = seat.get("effort")
     if effort is not None:
-        _expect(rt in EFFORT_LEVELS,
+        _expect(_in(rt, EFFORT_LEVELS),
                 f"{kp}.effort: not accepted for runtime {rt!r} (agy encodes effort in the model id; claude-code has no effort knob)")
-        _expect(effort in EFFORT_LEVELS[rt], f"{kp}.effort: {effort!r} not valid for {rt}; valid: {sorted(EFFORT_LEVELS[rt])}")
+        _expect(_in(effort, EFFORT_LEVELS[rt]), f"{kp}.effort: {effort!r} not valid for {rt}; valid: {sorted(EFFORT_LEVELS[rt])}")
     args = seat.get("args", [])
     _expect(isinstance(args, list) and all(isinstance(a, str) for a in args), f"{kp}.args: must be a list of strings")
     provider = seat.get("provider", {})
@@ -128,7 +141,7 @@ def _validate_seat(name, seat, version=1):
     enabled = seat.get("enabled", True)
     _expect(isinstance(enabled, bool), f"{kp}.enabled: must be true or false")
     tier = seat.get("tier", "default")
-    _expect(tier in SEAT_TIERS, f"{kp}.tier: must be one of {sorted(SEAT_TIERS)}, got {tier!r}")
+    _expect(_in(tier, SEAT_TIERS), f"{kp}.tier: must be one of {sorted(SEAT_TIERS)}, got {tier!r}")
     title = seat.get("title")
     _expect(title is None or (isinstance(title, str) and title.strip() and "\n" not in title and "\r" not in title),
             f"{kp}.title: must be a non-empty single-line string")
@@ -146,17 +159,17 @@ def _validate_plans(obj, version):
     _expect(isinstance(plans, dict), "plans: must be an object")
     out = {}
     for name, p in plans.items():
-        kp = f"plans.{name}"
+        kp = f"plans.{_k(name)}"
         _name_ok(kp, name)
         _expect(isinstance(p, dict), f"{kp}: must be an object")
         bad = sorted(set(p) - {"vendor", "billing", "quota", "budget_usd_month", "orca_provider", "orca_windows",
                           "probe", "key_env"})
         if bad:
-            raise ConfigError(f"{kp}.{bad[0]}: unknown key")
+            raise ConfigError(f"{kp}.{_k(bad[0])}: unknown key")
         _expect(isinstance(p.get("vendor", ""), str), f"{kp}.vendor: must be a string")
-        _expect(p.get("billing") in BILLING, f"{kp}.billing: must be one of {sorted(BILLING)}")
+        _expect(_in(p.get("billing"), BILLING), f"{kp}.billing: must be one of {sorted(BILLING)}")
         quota = p.get("quota", "none")
-        _expect(quota in QUOTA_SOURCES, f"{kp}.quota: must be one of {sorted(QUOTA_SOURCES)}")
+        _expect(_in(quota, QUOTA_SOURCES), f"{kp}.quota: must be one of {sorted(QUOTA_SOURCES)}")
         _expect(quota != "cli" or version >= 3, f'{kp}.quota: "cli" needs schema_version 3')
         if "budget_usd_month" in p:
             _expect(p["billing"] == "metered", f"{kp}.budget_usd_month: only on metered plans")
@@ -175,12 +188,12 @@ def _validate_plans(obj, version):
             _expect(not windows or provider, f"{kp}.orca_windows: requires orca_provider")
             for wid, names in windows.items():
                 _expect(isinstance(wid, str) and ORCA_WINDOW.fullmatch(wid),
-                        f"{kp}.orca_windows.{wid}: id must be fableWeekly or bucket:<name>")
+                        f"{kp}.orca_windows.{_k(wid)}: id must be fableWeekly or bucket:<name>")
                 _expect(isinstance(names, list) and all(isinstance(n, str) for n in names),
-                        f"{kp}.orca_windows.{wid}: must be a list of lead or seat names")
+                        f"{kp}.orca_windows.{_k(wid)}: must be a list of lead or seat names")
         probe = p.get("probe")
         if "probe" in p:
-            _expect(probe in PROBES, f"{kp}.probe: must be one of {sorted(PROBES)}")
+            _expect(_in(probe, PROBES), f"{kp}.probe: must be one of {sorted(PROBES)}")
         elif quota == "probe":
             probe = PROBE_FOR_VENDOR.get(p.get("vendor", ""))  # None: reported unknown at probe time
         if "key_env" in p:
@@ -209,10 +222,10 @@ def _validate_tools(obj, warnings):
     _expect(isinstance(tools, dict), "tools: must be an object")
     out = {}
     for name, t in tools.items():
-        kp = f"tools.{name}"
+        kp = f"tools.{_k(name)}"
         _expect(isinstance(t, dict), f"{kp}: must be an object")
         for k in sorted(set(t) - TOOL_KEYS):
-            warnings.append(f"{kp}.{k}: unknown key (ignored)")
+            warnings.append(f"{kp}.{_k(k)}: unknown key (ignored)")
         for k in ("update", "version"):
             if k in t:
                 _argv(f"{kp}.{k}", t[k])
@@ -221,7 +234,7 @@ def _validate_tools(obj, warnings):
         if "self_updating" in t:
             _expect(isinstance(t["self_updating"], bool), f"{kp}.self_updating: must be true or false")
         if "runtime" in t:
-            _expect(t["runtime"] in RUNTIMES, f"{kp}.runtime: must be one of {sorted(RUNTIMES)}, got {t['runtime']!r}")
+            _expect(_in(t["runtime"], RUNTIMES), f"{kp}.runtime: must be one of {sorted(RUNTIMES)}, got {t['runtime']!r}")
         timeout = t.get("timeout_s", DEFAULT_TOOL_TIMEOUT_S)
         _expect(_is_int(timeout) and timeout >= 1, f"{kp}.timeout_s: must be an integer of at least 1")
         tool = {k: v for k, v in t.items() if k in TOOL_KEYS}
@@ -239,7 +252,7 @@ def _validate_cockpit(obj, warnings):
     given = obj.get("cockpit", {})
     _expect(isinstance(given, dict), "cockpit: must be an object")
     for k in sorted(set(given) - COCKPIT_KEYS):
-        warnings.append(f"cockpit.{k}: unknown key (ignored)")
+        warnings.append(f"cockpit.{_k(k)}: unknown key (ignored)")
     port = given.get("port", DEFAULT_COCKPIT_PORT)
     _expect(_is_int(port) and 1024 <= port <= 65535, "cockpit.port: must be an integer from 1024 to 65535")
     return {"port": port}
@@ -258,23 +271,23 @@ def _validate_leads(obj, plans, version=2):
     _expect(isinstance(leads, dict), "leads: must be an object")
     out = {}
     for name, ld in leads.items():
-        kp = f"leads.{name}"
+        kp = f"leads.{_k(name)}"
         _name_ok(kp, name)
         _expect(isinstance(ld, dict), f"{kp}: must be an object")
         bad = sorted(set(ld) - {"runtime", "model", "plan", "args"} - (V3_LEAD_KEYS if version >= 3 else set()))
         if bad:
-            raise ConfigError(f"{kp}.{bad[0]}: unknown key" + (" (needs schema_version 3)" if bad[0] in V3_LEAD_KEYS else ""))
-        _expect(ld.get("runtime") in RUNTIMES, f"{kp}.runtime: must be one of {sorted(RUNTIMES)}, got {ld.get('runtime')!r}")
+            raise ConfigError(f"{kp}.{_k(bad[0])}: unknown key" + (" (needs schema_version 3)" if bad[0] in V3_LEAD_KEYS else ""))
+        _expect(_in(ld.get("runtime"), RUNTIMES), f"{kp}.runtime: must be one of {sorted(RUNTIMES)}, got {ld.get('runtime')!r}")
         _expect(isinstance(ld.get("model"), str) and ld["model"], f"{kp}.model: required string")
-        _expect(ld.get("plan") in plans, f"{kp}.plan: must name a plan, got {ld.get('plan')!r}")
+        _expect(_in(ld.get("plan"), plans), f"{kp}.plan: must name a plan, got {ld.get('plan')!r}")
         args = ld.get("args", [])
         _expect(isinstance(args, list) and all(isinstance(a, str) for a in args), f"{kp}.args: must be a list of strings")
         rt = ld["runtime"]
         if version >= 3:
             if "autonomy" in ld:
                 autonomy, source = ld["autonomy"], "config"
-                _expect(autonomy in AUTONOMY, f"{kp}.autonomy: must be one of {sorted(AUTONOMY)}, got {autonomy!r}")
-                _expect(autonomy in SUPPORTED_AUTONOMY[rt],
+                _expect(_in(autonomy, AUTONOMY), f"{kp}.autonomy: must be one of {sorted(AUTONOMY)}, got {autonomy!r}")
+                _expect(_in(autonomy, SUPPORTED_AUTONOMY[rt]),
                         f"{kp}.autonomy: {autonomy} is not supported for {rt}; valid: {sorted(SUPPORTED_AUTONOMY[rt])}")
             else:
                 autonomy, source = DEFAULT_AUTONOMY[rt], "default"
@@ -299,30 +312,30 @@ def _validate_profiles(obj, leads, seats, version=2):
     _expect(isinstance(profiles, dict), "profiles: must be an object")
     out = {}
     for name, pr in profiles.items():
-        kp = f"profiles.{name}"
+        kp = f"profiles.{_k(name)}"
         _name_ok(kp, name)
         _expect(isinstance(pr, dict), f"{kp}: must be an object")
         bad = sorted(set(pr) - {"lead_order", "checkpoints", "depth", "router"} - (V3_PROFILE_KEYS if version >= 3 else set()))
         if bad:
-            raise ConfigError(f"{kp}.{bad[0]}: unknown key" + (" (needs schema_version 3)" if bad[0] in V3_PROFILE_KEYS else ""))
+            raise ConfigError(f"{kp}.{_k(bad[0])}: unknown key" + (" (needs schema_version 3)" if bad[0] in V3_PROFILE_KEYS else ""))
         order = pr.get("lead_order", [])
         _expect(isinstance(order, list), f"{kp}.lead_order: must be a list")
         for ld in order:
-            _expect(ld in leads, f"{kp}.lead_order: unknown lead {ld!r}")
+            _expect(_in(ld, leads), f"{kp}.lead_order: unknown lead {ld!r}")
         cps_in = pr.get("checkpoints", {})
         _expect(isinstance(cps_in, dict), f"{kp}.checkpoints: must be an object")
         cps = {}
         for cp, spec in cps_in.items():
-            ckp = f"{kp}.checkpoints.{cp}"
+            ckp = f"{kp}.checkpoints.{_k(cp)}"
             _expect(cp in ROLES, f"{ckp}: unknown checkpoint; valid: {sorted(ROLES)}")
             _expect(isinstance(spec, dict), f"{ckp}: must be an object")
             bad = sorted(set(spec) - {"seats", "required", "min_seats"})
             if bad:
-                raise ConfigError(f"{ckp}.{bad[0]}: unknown key")
+                raise ConfigError(f"{ckp}.{_k(bad[0])}: unknown key")
             cs = spec.get("seats", [])
             _expect(isinstance(cs, list) and cs, f"{ckp}.seats: required non-empty list")
             for s in cs:
-                _expect(s in seats, f"{ckp}.seats: unknown seat {s!r}")
+                _expect(_in(s, seats), f"{ckp}.seats: unknown seat {s!r}")
             req = spec.get("required", [])
             _expect(isinstance(req, list), f"{ckp}.required: must be a list")
             for s in req:
@@ -331,9 +344,9 @@ def _validate_profiles(obj, leads, seats, version=2):
             _expect(_is_int(mn) and 1 <= mn <= len(cs), f"{ckp}.min_seats: must be between 1 and {len(cs)}")
             cps[cp] = {"seats": cs, "required": req, "min_seats": mn}
         depth = pr.get("depth", "standard")
-        _expect(depth in DEPTHS, f"{kp}.depth: must be one of {sorted(DEPTHS)}")
+        _expect(_in(depth, DEPTHS), f"{kp}.depth: must be one of {sorted(DEPTHS)}")
         router = pr.get("router", "off")
-        _expect(router in ROUTER_MODES, f"{kp}.router: must be one of {sorted(ROUTER_MODES)}")
+        _expect(_in(router, ROUTER_MODES), f"{kp}.router: must be one of {sorted(ROUTER_MODES)}")
         protected = _string_list(f"{kp}.protected_branches", pr.get("protected_branches", DEFAULT_PROTECTED_BRANCHES))
         deploy = _string_list(f"{kp}.deploy_commands", pr.get("deploy_commands", []))
         out[name] = {"lead_order": order, "checkpoints": cps, "depth": depth, "router": router,
@@ -346,15 +359,15 @@ def _validate_guard(obj, profiles, leads, version):
     _expect(isinstance(given, dict), "guard: must be an object")
     bad = sorted(set(given) - GUARD_KEYS)
     if bad:
-        raise ConfigError(f"guard.{bad[0]}: unknown key")
+        raise ConfigError(f"guard.{_k(bad[0])}: unknown key")
     # Schema 3 defaults to auto: the gate decides. Schema 2 keeps shadow. An explicit "shadow" is a pin.
     mode = {p: "auto" if version >= 3 else "shadow" for p in profiles}
     m_in = given.get("mode", {})
     _expect(isinstance(m_in, dict), "guard.mode: must be an object")
     for prof, m in m_in.items():
-        kp = f"guard.mode.{prof}"
-        _expect(prof in profiles, f"{kp}: unknown profile {prof!r}")
-        _expect(m in GUARD_MODES, f"{kp}: must be one of {sorted(GUARD_MODES)}, got {m!r}")
+        kp = f"guard.mode.{_k(prof)}"
+        _expect(_in(prof, profiles), f"{kp}: unknown profile {prof!r}")
+        _expect(_in(m, GUARD_MODES), f"{kp}: must be one of {sorted(GUARD_MODES)}, got {m!r}")
         mode[prof] = m
     model = given.get("model")
     if model is not None:
@@ -367,7 +380,7 @@ def _validate_guard(obj, profiles, leads, version):
     # Deprecated and inert: every judge failure records and applies the rules' own decision. It is still
     # validated, so an older file loads. It is in neither the policy digest nor the eval key.
     failure = given.get("on_judge_failure", "allow")
-    _expect(failure in JUDGE_FAILURES, f"guard.on_judge_failure: must be one of {sorted(JUDGE_FAILURES)}, got {failure!r}")
+    _expect(_in(failure, JUDGE_FAILURES), f"guard.on_judge_failure: must be one of {sorted(JUDGE_FAILURES)}, got {failure!r}")
     rules = given.get("rules_on_native", False)
     _expect(isinstance(rules, bool), "guard.rules_on_native: must be true or false")
     _expect(not rules, "guard.rules_on_native: not built yet")
@@ -379,14 +392,14 @@ def _validate_triage(obj, profiles):
     _expect(isinstance(given, dict), "triage: must be an object")
     bad = sorted(set(given) - TRIAGE_KEYS)
     if bad:
-        raise ConfigError(f"triage.{bad[0]}: unknown key")
+        raise ConfigError(f"triage.{_k(bad[0])}: unknown key")
     mode = {p: "off" for p in profiles}
     m_in = given.get("mode", {})
     _expect(isinstance(m_in, dict), "triage.mode: must be an object")
     for prof, m in m_in.items():
-        kp = f"triage.mode.{prof}"
-        _expect(prof in profiles, f"{kp}: unknown profile {prof!r}")
-        _expect(m in TRIAGE_MODES, f"{kp}: must be one of {sorted(TRIAGE_MODES)}, got {m!r}")
+        kp = f"triage.mode.{_k(prof)}"
+        _expect(_in(prof, profiles), f"{kp}: unknown profile {prof!r}")
+        _expect(_in(m, TRIAGE_MODES), f"{kp}: must be one of {sorted(TRIAGE_MODES)}, got {m!r}")
         mode[prof] = m
     model = given.get("model")
     if model is not None:
@@ -399,9 +412,9 @@ def _validate_triage(obj, profiles):
     t_in = given.get("thresholds", {})
     _expect(isinstance(t_in, dict), "triage.thresholds: must be an object")
     for k, v in t_in.items():
-        _expect(k in TRIAGE_THRESHOLDS, f"triage.thresholds.{k}: unknown key; valid: {sorted(TRIAGE_THRESHOLDS)}")
+        _expect(k in TRIAGE_THRESHOLDS, f"triage.thresholds.{_k(k)}: unknown key; valid: {sorted(TRIAGE_THRESHOLDS)}")
         _expect(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1,
-                f"triage.thresholds.{k}: must be a number from 0 to 1")
+                f"triage.thresholds.{_k(k)}: must be a number from 0 to 1")
         thresholds[k] = v
     return {"mode": mode, "model": model, "key_env": key_env, "thresholds": thresholds}
 
@@ -411,7 +424,7 @@ def _validate_improve(obj):
     _expect(isinstance(given, dict), "improve: must be an object")
     bad = sorted(set(given) - {"panel_logs"})
     if bad:
-        raise ConfigError(f"improve.{bad[0]}: unknown key")
+        raise ConfigError(f"improve.{_k(bad[0])}: unknown key")
     logs = given.get("panel_logs", [])
     _expect(isinstance(logs, list) and all(isinstance(p, str) and p.strip() for p in logs),
             "improve.panel_logs: must be a list of paths")
@@ -423,9 +436,9 @@ def _validate_defaults(obj, key, defaults, minimum=0):
     given = obj.get(key, {})
     _expect(isinstance(given, dict), f"{key}: must be an object")
     for k, v in given.items():
-        _expect(k in defaults, f"{key}.{k}: unknown key; valid: {sorted(defaults)}")
+        _expect(k in defaults, f"{key}.{_k(k)}: unknown key; valid: {sorted(defaults)}")
         _expect(_is_int(v) and v >= minimum,
-                f"{key}.{k}: must be an integer of at least {minimum}" if minimum else f"{key}.{k}: must be a non-negative integer")
+                f"{key}.{_k(k)}: must be an integer of at least {minimum}" if minimum else f"{key}.{_k(k)}: must be a non-negative integer")
         vals[k] = v
     return vals
 
@@ -467,7 +480,7 @@ def load_config(path=None):
             f"schema_version: unsupported {version!r} (this version reads 1, 2 and 3)")
     unknown = sorted(set(obj) - TOP_KEYS - (V2_TOP_KEYS if version >= 2 else set()) - (V3_TOP_KEYS if version >= 3 else set()))
     if unknown:
-        raise ConfigError(f"{unknown[0]}: unknown key" + (" (needs schema_version 3)" if unknown[0] in V3_TOP_KEYS
+        raise ConfigError(f"{_k(unknown[0])}: unknown key" + (" (needs schema_version 3)" if unknown[0] in V3_TOP_KEYS
                           else " (needs schema_version 2)" if unknown[0] in V2_TOP_KEYS else ""))
     seats_in = obj.get("seats")
     _expect(isinstance(seats_in, dict) and seats_in, "seats: required non-empty object")
@@ -475,9 +488,9 @@ def load_config(path=None):
     plans = _validate_plans(obj, version)
     for name, s in seats.items():
         if s["plan"] is not None:
-            _expect(s["plan"] in plans, f"seats.{name}.plan: must name a plan, got {s['plan']!r}")
+            _expect(_in(s["plan"], plans), f"seats.{_k(name)}.plan: must name a plan, got {s['plan']!r}")
         if s["fallback"] is not None:
-            _expect(s["fallback"] in seats and s["fallback"] != name, f"seats.{name}.fallback: must name another seat")
+            _expect(_in(s["fallback"], seats) and s["fallback"] != name, f"seats.{_k(name)}.fallback: must name another seat")
     warnings = []
     tools = _validate_tools(obj, warnings)
     for pname, plan in plans.items():
@@ -488,18 +501,18 @@ def load_config(path=None):
     for pname, plan in plans.items():
         for wid, names in plan["orca_windows"].items():
             for n in names:
-                _expect(n in leads or n in seats,
+                _expect(_in(n, leads) or _in(n, seats),
                         f"plans.{pname}.orca_windows.{wid}: {n!r} is neither a lead nor a seat")
     profiles = _validate_profiles(obj, leads, seats, version)
     if not profiles:
         profiles = {"default": {"lead_order": [], "checkpoints": {}, "depth": "standard", "router": "off",
                                 "protected_branches": list(DEFAULT_PROTECTED_BRANCHES), "deploy_commands": []}}
     default_profile = obj.get("default_profile", "default" if "default" in profiles else sorted(profiles)[0])
-    _expect(default_profile in profiles, f"default_profile: unknown profile {default_profile!r}")
+    _expect(_in(default_profile, profiles), f"default_profile: unknown profile {default_profile!r}")
     projects = obj.get("projects", {})
     _expect(isinstance(projects, dict), "projects: must be an object")
     for path_key, prof in projects.items():
-        _expect(prof in profiles, f"projects.{path_key}: unknown profile {prof!r}")
+        _expect(_in(prof, profiles), f"projects.{_k(path_key)}: unknown profile {prof!r}")
     guard = _validate_guard(obj, profiles, leads, version)
     triage = _validate_triage(obj, profiles)
     improve = _validate_improve(obj)
@@ -520,8 +533,8 @@ def load_config(path=None):
     w_in = obj.get("watches", {})
     _expect(isinstance(w_in, dict), "watches: must be an object")
     for k, v in w_in.items():
-        _expect(k in WATCH_DEFAULTS, f"watches.{k}: unknown key; valid: {sorted(WATCH_DEFAULTS)}")
-        _expect(_is_int(v) and v >= 0, f"watches.{k}: must be a non-negative integer")
+        _expect(k in WATCH_DEFAULTS, f"watches.{_k(k)}: unknown key; valid: {sorted(WATCH_DEFAULTS)}")
+        _expect(_is_int(v) and v >= 0, f"watches.{_k(k)}: must be a non-negative integer")
         watches[k] = v
     _expect(watches["redundant_min_panels"] >= 1, "watches.redundant_min_panels: must be at least 1")
     return {

@@ -155,33 +155,29 @@ class LoadConfig(unittest.TestCase):
 
 
 class FoundByRandomizedTests(unittest.TestCase):
-    """Smallest inputs the randomized tests found. Task 4 fixes each and removes its marker."""
+    """Smallest inputs the randomized tests found. Each was a crash or a multi-line message."""
 
     def seat_config(self, tmp, **seat):
         obj = load_fixture()
         obj["seats"]["alpha"].update(seat)
         return write(tmp, obj)
 
-    @unittest.expectedFailure  # Task 4: TypeError (unhashable list) in the runtime check
     def test_list_runtime_is_a_config_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(cfg.ConfigError):
                 cfg.load_config(self.seat_config(tmp, runtime=[]))
 
-    @unittest.expectedFailure  # Task 4: TypeError (unhashable list) in the effort check
     def test_list_effort_is_a_config_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(cfg.ConfigError):
                 cfg.load_config(self.seat_config(tmp, effort=[]))
 
-    @unittest.expectedFailure  # Task 4: an unknown key with a newline splits the message over two lines
     def test_unknown_key_with_a_newline_gives_a_one_line_message(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(cfg.ConfigError) as cm:
                 cfg.load_config(self.seat_config(tmp, **{"mo\ndel": 1}))
         self.assertNotIn("\n", str(cm.exception))
 
-    @unittest.expectedFailure  # Task 4: a seat name with a newline splits the message over two lines
     def test_bad_seat_name_with_a_newline_gives_a_one_line_message(self):
         obj = load_fixture()
         obj["seats"]["al\npha"] = obj["seats"].pop("alpha")
@@ -190,7 +186,6 @@ class FoundByRandomizedTests(unittest.TestCase):
                 cfg.load_config(write(tmp, obj))
         self.assertNotIn("\n", str(cm.exception))
 
-    @unittest.expectedFailure  # Task 4: the CLI prints a Traceback and exits 1 for a list runtime
     def test_cli_list_runtime_exits_2_with_one_line(self):
         import subprocess
         with tempfile.TemporaryDirectory() as tmp:
@@ -200,6 +195,61 @@ class FoundByRandomizedTests(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertEqual(len(r.stderr.strip().split("\n")), 1, r.stderr)
         self.assertTrue(r.stderr.startswith("config error:"), r.stderr)
+
+    def test_every_enum_site_refuses_an_unhashable_value_in_one_line(self):
+        """A list where a name or an enum value belongs is a one-line ConfigError at every site, never a TypeError."""
+        sites = (
+            ("seats.alpha.tier", lambda o: o["seats"]["alpha"].update(tier=[]), 2),
+            ("seats.alpha.plan", lambda o: o["seats"]["alpha"].update(plan=[]), 2),
+            ("seats.alpha.fallback", lambda o: o["seats"]["alpha"].update(fallback={}), 2),
+            ("plans.p.billing", lambda o: o["plans"]["p"].update(billing=[]), 2),
+            ("plans.p.quota", lambda o: o["plans"]["p"].update(quota=[]), 2),
+            ("plans.p.probe", lambda o: o["plans"]["p"].update(probe=[]), 2),
+            ("tools.t.runtime", lambda o: o["tools"]["t"].update(runtime=[]), 2),
+            ("leads.l.runtime", lambda o: o["leads"]["l"].update(runtime=[]), 2),
+            ("leads.l.plan", lambda o: o["leads"]["l"].update(plan=[]), 2),
+            ("leads.l.autonomy", lambda o: o["leads"]["l"].update(autonomy=[]), 3),
+            ("profiles.d.lead_order", lambda o: o["profiles"]["d"].update(lead_order=[[]]), 2),
+            ("profiles.d.depth", lambda o: o["profiles"]["d"].update(depth=[]), 2),
+            ("profiles.d.router", lambda o: o["profiles"]["d"].update(router={}), 2),
+            ("profiles.d.checkpoints.plan.seats", lambda o: o["profiles"]["d"]["checkpoints"]["plan"].update(seats=[[]]), 2),
+            ("guard.mode.d", lambda o: o.setdefault("guard", {}).update(mode={"d": []}), 3),
+            ("guard.on_judge_failure", lambda o: o.setdefault("guard", {}).update(on_judge_failure=[]), 3),
+            ("triage.mode.d", lambda o: o.setdefault("triage", {}).update(mode={"d": {}}, model="m"), 3),
+            ("default_profile", lambda o: o.update(default_profile=[]), 2),
+            ("projects./x", lambda o: o.update(projects={"/x": []}), 2),
+            ("plans.p.orca_windows.bucket:b", lambda o: o["plans"]["p"].update(
+                quota="orca", orca_provider="Acme", orca_windows={"bucket:b": [[]]}), 2),
+        )
+        base = {
+            "schema_version": 2,
+            "seats": {"alpha": {"runtime": "codex", "model": "m"}},
+            "plans": {"p": {"billing": "plan"}},
+            "tools": {"t": {}},
+            "leads": {"l": {"runtime": "codex", "model": "m", "plan": "p"}},
+            "profiles": {"d": {"lead_order": ["l"], "checkpoints": {"plan": {"seats": ["alpha"]}}}},
+        }
+        for version in (2, 3):  # the unmutated base is valid, so each refusal below is the mutation's own
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg.load_config(write(tmp, dict(base, schema_version=version)))
+        for name, mutate, version in sites:
+            obj = json.loads(json.dumps(base))
+            obj["schema_version"] = version
+            mutate(obj)
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(cfg.ConfigError, msg=name) as cm:
+                    cfg.load_config(write(tmp, obj))
+            self.assertNotIn("\n", str(cm.exception), name)
+            self.assertIn(name.split(".", 1)[0], str(cm.exception), name)
+
+    def test_a_newline_in_any_key_stays_on_one_line(self):
+        for where in ("plans", "tools", "leads", "profiles", "projects", "guard", "triage", "watches", "panel"):
+            obj = {"schema_version": 3, "seats": {"alpha": {"runtime": "codex", "model": "m"}}, where: {"a\nb": 1}}
+            with tempfile.TemporaryDirectory() as tmp:
+                try:
+                    cfg.load_config(write(tmp, obj))
+                except cfg.ConfigError as e:
+                    self.assertNotIn("\n", str(e), where)
 
 
 if __name__ == "__main__":
