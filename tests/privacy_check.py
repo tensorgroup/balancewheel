@@ -64,7 +64,7 @@ def line_rules(line, path, terms):
             continue
         found.append("email")
         break
-    if not path.startswith("tests/") and LOG_TS.search(line) and LOG_KEY.search(line):
+    if not path.startswith("tests/fixtures/") and LOG_TS.search(line) and LOG_KEY.search(line):
         found.append("log-shape")
     if terms and any(sha256(t) in terms for t in TOKEN_SPLIT.split(line.lower()) if t):
         found.append("private-term")

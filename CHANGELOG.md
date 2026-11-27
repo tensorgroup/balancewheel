@@ -17,7 +17,7 @@ not against the prose.
 
 - **CI** (`.github/workflows/ci.yml`): the suite on Ubuntu and macOS with Python 3.9 and the newest, a `privacy` job, and a weekly `fuzz-weekly` job (new random seed, `BW_FUZZ_ITERATIONS=5000`) that opens an issue on failure. Pull requests and pushes pin `BW_FUZZ_SEED=20261127`.
 - **Seeded randomized tests** (`tests/test_fuzz_*.py`, `tests/fuzzing.py`) for the store, the config loader, `panel/merge.py`, and the guard. `BW_FUZZ_SEED` replays a run; `BW_FUZZ_ITERATIONS` (default 300) sets its length.
-- **The privacy check** (`tests/privacy_check.py`): home-path, temp-path, email, log-shape, and private-term rules. Private terms are stored only as SHA-256 digests in `tests/privacy_terms.sha256`; `--hash TERM` makes one. Allow entries in `tests/privacy_allow.txt` are bound to path, rule, and line hash.
+- **The privacy check** (`tests/privacy_check.py`): home-path, temp-path, email, log-shape, and private-term rules. Private terms are stored only as SHA-256 digests in `tests/privacy_terms.sha256`; `--hash TERM` makes one. Allow entries in `tests/privacy_allow.txt` are bound to path, rule, and line hash. The home-path rule also catches a home in a URL (`file:///Users/<n>`), the macOS firmlink (`/System/Volumes/Data/Users/<n>`), and a Windows home in any case or JSON-escaped (`C:\\Users\\<n>`). A tracked symlink is scanned by its target text, never followed. Only `tests/fixtures/` is exempt from the log-shape rule. `--hash` refuses a term with any separator, and with `--files` only the scanned paths' allow entries can be stale.
 
 ### Added (schema 3)
 

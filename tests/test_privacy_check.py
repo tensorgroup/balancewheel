@@ -90,6 +90,7 @@ class PrivacyCheckTests(unittest.TestCase):
         line = '{"ts": 1732700000, "type": "panel", "panel_id": "p1"}'
         self.assertEqual(rules(line, path="metrics/x.json"), ["log-shape"])
         self.assertEqual(rules(line, path="tests/fixtures/log.jsonl"), [])
+        self.assertEqual(rules(line, path="tests/test_x.py"), ["log-shape"])
 
     def test_allow_entry_is_bound_to_content(self):
         line = USERS + "carol/x"

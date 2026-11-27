@@ -24,3 +24,20 @@ tests/test_triage.py  email  f825360a491f8a7193a9d819d60ac41e84cf3075295e62a4ca4
 tests/test_triage.py  email  83fdc9695acdfe662b4c7acccb332c47fbc42d076307aff07b043601a56cf717  # short synthetic address for a scrub test
 tests/test_triage.py  email  57bd286291fafe55875261db9c1291dc42af388c1a0261dfbcca0fc38ccbc52e  # short synthetic address for a scrub test
 tests/test_triage.py  email  69b109ac46301de83605109d48e23b03540f107c3e31b9f318714642a8a9bde7  # short synthetic address for a scrub test
+tests/test_cockpit_views.py  log-shape  c1f7ee2a4234bbd33cf93af574746b8aecc6f740030a907ee6e710650691f966  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  7aaf0298bc93ef9f0da477bd6aee39f5408f4bd55e0ed0910bbe2e7e0e7c3eb3  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  56f9a4b961c35a0bcc440b367229c05abfb239e3ab869e573bbba9d309d10941  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  8e5033ed11dcc41b8594e59221178b26b5c299f14e6b821515f2e2c05c42422b  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  10baa3ed541702f7d2fbb597c5d8dfa5b187248c15155d86614728095abba457  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  5b432956c5b63636053c000a39603068e854b5989574b5a466fd9b4a93553a4b  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_pack_export.py  log-shape  5d93471f67f4178c0193a51741cd9942fdc30f0f0ad3ef9dbe7ad00d3e580f37  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  f13f40be401eaafd12d8dec464fa23ba56831f8b2b6c3b8dc6d32ff6ee1a92ad  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  d1c82bc01dd32f9f760d9bbf71db2e3bfd2a1dfd68969f63bfec936df7e82082  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  e7da24b1305e9d5f9ef2c75f5ae5f50855f9272f394c7bfc095e6a4ef14a386a  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  0c7ec858a84b47743f769a17d075afe0a18e9ab48c5a53cd24f8ffe4c49249da  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  c2d13a2726c5d182d31e756ea5fb24c55e7c9f289345ec91d2dc3d4a05582fba  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  23b39493b53952187ca422ca3168d149cc9b85b4a78992dfea60df76f4d444ba  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_summary.py  log-shape  c2a1c9c0e21418c186a413d79166cca18f344bacdb96af8b04c3edf0c3479f7c  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_summary.py  log-shape  845b4232b8fc907bd3805b6439e99458197798ec25f4274a93470b6d0e129fe6  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_summary.py  log-shape  34b9719826986ad902f6857e42eb20ef8aa26178b6d66ea14fbd86d2f88acf89  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_summary.py  log-shape  6ae253e58a07f85c3f42443df15b6b2d935f0e8bb72eefd02466359eb3a613ce  # synthetic event literal in a unit test; placeholder seat, model, and id values
