@@ -43,10 +43,10 @@ def make_records(rng, count):
     return recs
 
 
-def gen(rng):
+def gen(rng, swap=False):
     recs = make_records(rng, rng.randint(2, 9))
     swaps = {}
-    for _ in range(rng.randint(0, 2)):
+    for _ in range(rng.randint(1, 2) if swap else 0):
         idx = rng.randrange(len(recs))
         swaps[idx] = fuzzing.swap_types(rng, recs[idx])
     cut = None
@@ -118,10 +118,13 @@ class FuzzStore(fuzzing.FuzzCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-    # Task 4 removes this marker once load() stops raising on unhashable ts / panel_id values.
-    @unittest.expectedFailure
     def test_store_survives_corruption(self):
         self.each(gen, self.check)
+
+    # Task 4 removes this marker once load() stops raising on unhashable ts / panel_id values.
+    @unittest.expectedFailure
+    def test_store_survives_swapped_types(self):
+        self.each(lambda rng: gen(rng, swap=True), self.check)
 
 
 if __name__ == "__main__":

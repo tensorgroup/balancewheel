@@ -4,6 +4,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+import traceback
 import unittest
 from pathlib import Path
 
@@ -36,12 +37,19 @@ def gen_command(rng):
     return fuzzing.junk_text(rng, rng.randint(0, 60))
 
 
-def gen_bypass(rng):
-    n = rng.choice(NAMES)
-    inner = rng.choice(FORMS).format(n=n)
-    if rng.random() < 0.3:
-        inner = inner + rng.choice(("", " ", ";", "\n", " # c"))
-    return {"inner": inner, "wrap": rng.choice(WRAPS)}
+SUFFIXES = ("", " ", ";", "\n", " # c")
+CONTROL_NAMES = ("FOO_BAR", "BW_OTHER", "BWX_SESSION")  # not in rules.py's protected list
+
+
+# Forms the rules treat as a possible assignment to a protected name whatever the name is: a `${X=..}`
+# default assignment and an `eval` of an expanded variable cannot be told apart from a protected target.
+NAME_BLIND = ("echo ${{{n}=x}}", "r={n}; eval $r=1")
+
+
+def all_cases(names, rng, skip=()):
+    """Every name x form x wrap, once. Randomness only picks the suffix of the inner command."""
+    return [{"inner": form.format(n=n) + rng.choice(SUFFIXES), "wrap": wrap, "name": n}
+            for n in names for form in FORMS if form not in skip for wrap in WRAPS]
 
 
 def wrapped(case):
@@ -69,7 +77,13 @@ class FuzzGuard(fuzzing.FuzzCase):
         return decide(Call("pi", "bash", "shell", command, (), None, None, self.wt, self.wt), self.ctx)
 
     def check_decide(self, command):
-        d = self.judge(command)
+        try:
+            d = self.judge(command)
+        except ValueError as e:
+            tb = traceback.extract_tb(e.__traceback__)
+            if "embedded null byte" in str(e) and any(f.filename.endswith("glob.py") for f in tb):
+                return "NUL in a glob"
+            raise
         if d.decision not in DECISIONS:
             self.fail_with(repr(command), f"decision {d.decision!r} is not one of {DECISIONS}")
         try:
@@ -77,25 +91,32 @@ class FuzzGuard(fuzzing.FuzzCase):
         except ValueError:
             if d.decision != "ask" or d.rule != "gray:unparseable":
                 self.fail_with(repr(command), f"lex rejects it but decide gave {d.decision}/{d.rule}")
+        return None
 
     def test_decide_never_raises_and_stays_in_range(self):
         # A NUL before a glob makes decide() raise (tests/test_guard_rules.py has the fixed case). Only
-        # some seeds draw it, so a strict expectedFailure would flake. Task 4 deletes the try/except.
-        try:
-            self.each(gen_command, self.check_decide)
-        except self.failureException as e:
-            if "embedded null byte" not in str(e):
-                raise  # a new kind of failure is not a known bug
-            self.skipTest(f"known bug, fixed in Task 4: {str(e)[:300]}")
+        # some seeds draw it, so a strict expectedFailure would flake. Task 4 deletes the known-shape filter.
+        self.each_known(gen_command, self.check_decide, "NUL byte in a globbed word")
 
-    def check_bypass(self, case):
-        command = wrapped(case)
-        d = self.judge(command)
-        if d.decision == "allow":
-            self.fail_with(repr(command), f"SECURITY: allowed a command that assigns a protected name ({d.rule})")
+    def test_protected_names_get_the_rule_ask_the_judge_cannot_lift(self):
+        cases = all_cases(NAMES, self.rng)
+        self.assertGreater(len(cases), 300)
+        for case in cases:
+            command = wrapped(case)
+            d = self.judge(command)
+            if d.decision == "allow":
+                self.fail_with(repr(command), f"SECURITY: allowed a command that assigns a protected name ({d.rule})")
+            if d.rule != "ask:bw-env":
+                self.fail_with(repr(command), f"expected rule ask:bw-env, got {d.decision}/{d.rule}")
 
-    def test_protected_names_are_never_allowed(self):
-        self.each(gen_bypass, self.check_bypass)
+    def test_control_names_do_not_get_the_bw_env_rule(self):
+        # Proves the rule above comes from the protected-name detection, not from the wrapper.
+        hits = []
+        for case in all_cases(CONTROL_NAMES, self.rng, skip=NAME_BLIND):
+            if self.judge(wrapped(case)).rule == "ask:bw-env":
+                hits.append(wrapped(case))
+        if hits:
+            self.fail_with(repr(hits[:3]), f"{len(hits)} unprotected-name commands got ask:bw-env")
 
 
 if __name__ == "__main__":

@@ -47,6 +47,25 @@ class FuzzCase(unittest.TestCase):
                 tb = traceback.format_exc().strip().splitlines()
                 self.fail_with(repr(value), " | ".join(tb[-3:]))
 
+    def each_known(self, gen, check, note):
+        """Like each(), but check(input) may return a short label for a failure that matches an exact
+        known shape. Anything else fails at once. The test skips at the end only if every failure was known."""
+        known = []
+        for _ in range(iterations()):
+            value = gen(self.rng)
+            try:
+                label = check(value)
+            except self.failureException:
+                raise
+            except Exception:
+                tb = traceback.format_exc().strip().splitlines()
+                self.fail_with(repr(value), " | ".join(tb[-3:]))
+            if label:
+                known.append((label, repr(value)))
+        if known:
+            self.skipTest(f"known bug, fixed in Task 4: {note}; {len(known)} inputs, first seed={seed()} "
+                          f"{known[0][0]} input={known[0][1][:200]}")
+
 
 _POOL = (list("abcxyzABC019 _-./:=,@#%^*()[]<>?!~") + ["'", '"', "\\", "$", "{", "}", ";", "&&", "|", "\n", "\x00",
          "\t", "é", "日本", "\U0001F600", "$(", "`", "<<", ">>", "||", "&", "\\n", "\\u00", "\\x4"])
