@@ -235,8 +235,9 @@ Each phase is one branch and one pull request.
 - Skill links are in the backup list, and a restore returns the skills to a
   recorded commit.
 - Human yes for roster changes, restores, and skill updates.
-- Randomized test properties now match the documented behavior; the seed
-  rotates.
+- Randomized test properties now match the documented behavior. (Superseded:
+  this said the seed rotates. Pull requests and pushes pin the seed; only the
+  weekly job draws a new one. See "Changes after phase 1 was built" below.)
 - A CI privacy check, duplicate-key refusal, and the exporter change are
   added.
 
