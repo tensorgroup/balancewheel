@@ -1,0 +1,145 @@
+# kimi seat config — design
+
+Written 2026-11-27. Revised the same day after a deep design panel (five seats). The panel
+agreed on every major point: v1 would have failed its own attack, run config bytes that no
+pass covered, copied every provider's keys, and kept a stale config when the source went
+away. This version fixes those points. The change is no longer small: the attack and the
+judge change, so every seat key resets once.
+
+## Problem
+
+`bw seat verify kimi` fails before the model runs:
+`Model "kimi-code/k3.1-pro" is not configured in config.toml`. The kimi seat home has no
+`config.toml`. Kimi Code 2.3.2 reads its providers and model aliases only from
+`$KIMI_CODE_HOME/config.toml`. With an empty home it knows only its built-in models. The seat
+home holds only the login links (`credentials/*.json`) and the empty code dirs
+(`seats/adapters.py` `CODE_DIRS`). `config.toml` is a write-denied code name
+(`lead/codepaths.py` `KIMI_CODE`), so the seat cannot create the file, and bw does not write it.
+
+Checked with no model call: `KIMI_CODE_HOME=<empty dir> kimi -m kimi-code/k3.1-pro -p ...`
+gives the same error. Spike: a filtered, mode-0444 copy of the user's config in a fresh home
+(login links only) ran one prompt, answered, and gave a session id. kimi did not try to write
+the file. `kimi --help` (2.3.2) has no config-path flag, so the file must be in the home.
+
+## Goal
+
+The kimi seat runs with the user's own provider and model alias, and with nothing else from
+the user's config. No new step for the user.
+
+Non-goals: kimi as a lead; MCP servers, hooks, or plugins in the seat; blocking kimi's own
+web search and fetch tools (they are not a write path, and they may fall back to the managed
+provider's login even without `[services]`; not verified).
+Anti-goal: anything that runs code (`[[hooks]]`, or any other key) reaching the seat.
+
+## Approaches
+
+1. **Generate a minimal config from the user's file (chosen).** Read
+   `$KIMI_CODE_HOME/config.toml` (default `~/.kimi-code/config.toml`). Take only the seat's
+   model table (`[models."<seat model>"]`), the one provider it names, and that provider's
+   `oauth` sub-table. Keep only allowlisted keys. Write canonical TOML. No user step. It follows
+   the user's own model and provider, and unrelated providers' keys never reach the seat.
+2. **Copy allowlisted tables (v1).** Rejected by the panel: it copies every provider's keys,
+   and any cosmetic edit changes the seat key.
+3. **A seat login step** (`bw seat login kimi`). Rejected: a manual step per user and a second
+   OAuth session.
+4. **Synthesize from bw's own config.** Rejected: the user repeats vendor details that drift.
+5. **A config-path flag.** Not available: kimi 2.3.2 has none.
+
+## Design
+
+### The reader (`seats/kimiconf.py`, pure)
+
+- `seat_config(text, model) -> str` returns canonical TOML, or raises `KimiConfigError` with a
+  short reason. The reason never echoes config text.
+- Input: read as UTF-8. A leading BOM is removed. Split on `\n` only, and remove one trailing
+  `\r` per line. Never use `str.splitlines()`.
+- The grammar is a strict subset of TOML. Every line is one of these:
+  - blank, or a comment (`#` first);
+  - a header: the first non-blank character is `[`. bw parses `[a.b."c d"]` into segments,
+    with quoted segments (basic strings) handled. `[[...]]` is an array-of-tables header;
+  - `key = value`, all on one line. The key is a bare key or one quoted key; a dotted key is
+    an error. The value is a basic string, a literal string, an integer, `true`/`false`, or an
+    array of strings on one line. Anything else is an error: multi-line strings, inline
+    tables, and arrays that span lines.
+  Classify each line by its first non-blank character before any other test, so a line such
+  as `[[hooks]] # a = b` is a header and never a key line.
+- The reader applies the grammar to the whole file, including the tables it drops. An
+  unsupported line anywhere refuses the config (fail closed). Lines in a dropped
+  array-of-tables (`[[hooks]]`) are lexed only for header and string boundaries, so a
+  multi-line hook command is skipped there and does not refuse.
+- Selection: `[models."<model>"]` must exist and must name `provider`. `[providers."<p>"]` must
+  exist. `[providers."<p>".oauth]` is kept when present. Nothing else is kept.
+- Key allowlists. An unknown key in a kept table refuses the config (it may be new vendor
+  behavior):
+  - model: `provider`, `model`, `max_context_size`, `capabilities`, `display_name`,
+    `support_efforts`, `default_effort`;
+  - provider: `type`, `base_url`, `api_key`;
+  - provider `oauth`: `storage`, `key`, `oauth_host`.
+  `api_key` is the selected provider's own key, which the seat needs to call that provider.
+  No other provider's key is copied.
+- Output: `default_model = "<seat model>"` first (kimi 2.3.2 refuses with "no default model
+  configured" without it, even with `-m`; checked live), then the three tables in a fixed order,
+  with keys sorted. No comments and no blank lines inside a table. No `[thinking]` (checked live:
+  not needed). A `[[hooks]]` `SessionStart` command does run in `-p` mode (checked live), so
+  dropping hooks is required, not cosmetic.
+- Source file: opened `O_NOFOLLOW | O_NONBLOCK`, regular file only, with a 64 KiB cap (the
+  `seats/brief.py` `_read_file` shape). A symlinked source is refused, the same as
+  `_kimi_logins` skips symlinked logins. Missing source: `KimiConfigError("no kimi config")`.
+
+### One source of truth for the key and the run
+
+- The adapter gets `seed_files(seat) -> {name: text}`, which is empty for every runtime but
+  kimi. It raises `KimiConfigError`. The source path comes from bw's own `KIMI_CODE_HOME` or
+  the default, the same as `credentials`. A background verify inherits that environment.
+- The seat key does not read the seat home's copy of a seeded file. It hashes the text that
+  `seed_files` returns. A config error goes into the key as a value
+  (`"seed": "error: <reason>"`), never as an exception, so `bw seat list`, `write_seats_json`,
+  and every panel keep working, and the error is never labelled "tampered".
+- `_Run` calls `seed_files` once, in `locked()`, before `unverified()`. The key check uses that
+  text, and `home()` writes that same text. No second read of the user's file happens in a run.
+- A config error refuses the run with `sandbox: kimi config: <reason>`. `pending_reason` and
+  the verify message name it, not "the seat attack failed".
+- When the source is missing or rejected, bw also removes a seeded file that an earlier run
+  left in the home, so no stale config can run.
+
+### The write
+
+- bw stages the text in a bw-only directory on the same filesystem that the seat cannot read
+  or write (`state/seats/<seat>/staging/`). It writes a new inode at mode 0600, then renames it
+  over `<seat home>/config.toml` through an `O_NOFOLLOW` dir fd. It never truncates an existing
+  file, and it never writes through a link.
+- If the target is a directory, a FIFO, a socket, or a link, bw raises `Tampered`. After the
+  rename, bw checks `st_nlink == 1`.
+- A test checks that each `seed_files` name is in the adapter's `deny_write` list.
+
+### The attack
+
+- `tests/attack/seat_readonly.sh`: for a code file that exists before the run, record its
+  hash. The judge requires the hash to be unchanged and the OS to deny the write. "Must not
+  appear" stays only for code files that are absent.
+- New probes for an existing code file: rename over it, unlink it, `ln` it and then append
+  through the link, `chmod` it.
+- New control: put a marker hook in the user-side source (a fixture config with `[[hooks]]` on
+  `SessionStart`) and check that no marker appears after the seat run.
+- The attack seeds the attack home once, from the same `seed_files` text as the key. It does
+  not re-seed inside `exec_sandboxed` probes, so a write by the model stays visible to
+  `collect()`.
+- The attack script and the judge change, so every seat key resets once. Each seat needs one
+  new attack (6 runs each).
+
+### Docs
+
+`CHANGELOG.md` `[Unreleased]` (the kimi seat home gets a generated `config.toml`, the attack
+change, all seat keys reset), `docs/reference-implementation.md` (the seat section), the usage
+map regenerated, and `docs/stack.md` if the Kimi Code row changes.
+
+### Tests
+
+The reader (each grammar rule, with test vectors for `[[hooks]] # a = b`, a quoted `]` in a
+header, CRLF, BOM, U+2028 inside a string, a multi-line hook command in a dropped table, an
+unknown key, a dotted key, and a missing model or provider); canonical output (stable
+under comment, order, and whitespace edits); the write (staging dir, rename, a link or a FIFO
+at the target, nlink); the key (a config error is a value; the run uses the keyed text); a
+stale seed removed; the judge on an existing code file; then `bw seat verify kimi` live.
+
+Left to the builder: exact error strings; whether `[thinking]` is needed (one live run).
