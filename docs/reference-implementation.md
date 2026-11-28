@@ -33,7 +33,8 @@ name is rename-proof (see Seat runtimes under `bw seat`); updated 2026-11-23 a s
 now live in this repo as `bw panel` (see Panel instructions); updated 2026-11-23 a seventh time after the
 first live panel: the kimi seat runs `-p` with no `--auto` (Kimi Code 2.3.2 refuses the pair); updated 2026-11-23 with the known limits of the lead guard rules (see Lead guard rules); updated 2026-11-23 an eighth time: the
 Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note under the runtime table); updated
-2026-11-24: one more known limit of the lead guard rules (`eval`, `trap`, and `alias` text).*
+2026-11-24: one more known limit of the lead guard rules (`eval`, `trap`, and `alias` text); updated
+2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME).*
 
 ## The cast
 
@@ -128,6 +129,20 @@ Two rules that follow. Never put a Node image's own `bin` directory on PATH to f
 searching them defeats the pinning; probe the manager's shim directory only. And after any
 pi upgrade, check the installed model catalog rather than the docs: 0.74 stopped at the
 previous model generation.
+
+**Run pi under a scratch HOME with `VOLTA_HOME` set.** A Volta shim finds its tools under `$HOME`.
+To run pi with a different `HOME`, set `VOLTA_HOME` to the real Volta directory first. Expand `~`
+before `HOME` changes. For example, this check shows which skills pi loads from a scratch home
+(a real run on 2026-11-27, with the login from `OPENROUTER_API_KEY`):
+
+```sh
+s=$(mktemp -d)
+HOME="$s" BW_STATE_DIR="$s/state" bin/bw setup skills
+vh=~/.volta; cd "$s" && VOLTA_HOME="$vh" HOME="$s" pi -p "List the names of the skills you can use. Print only the names."
+```
+
+The check spends a little quota. For Codex, set `CODEX_HOME` to the real Codex directory in the same way:
+`ch=~/.codex; cd "$s" && CODEX_HOME="$ch" HOME="$s" codex exec --skip-git-repo-check "List the names of the skills you can use. Print only the names."`.
 
 **The stealth-model lesson, lived (2026-09-02):** the seat originally ran on
 `stealth/ox-alpha`, a free preview. OpenRouter ended the test period one week after

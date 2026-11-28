@@ -15,7 +15,7 @@ These skills are the instructions an agent follows to set up and run balancewhee
 
 ## Step map
 
-The table maps each step of the two old README paste-in prompts, and the text before step 0 of each, to the skill line that does it now. `S` is the prompt "set up a balancewheel panel on this machine". `N` is the prompt "start a new project with balancewheel and OpenEscapement". Each anchor is verbatim text in that skill. `tests/test_skills.py` (`test_step_map`) fails on a missing row or a missing anchor.
+The table maps each step of the two old README paste-in prompts, and the text before step 0 of each, to the skill line that does it now. `S` is the prompt "set up a balancewheel panel on this machine". `N` is the prompt "start a new project with balancewheel and OpenEscapement". Each anchor is verbatim text in that skill. `tests/test_skills.py` (`test_step_map`) fails on a missing row or a missing anchor. The prompts left the README on 2026-11-28, and `tests/fixtures/old-readme-prompts.md` holds their text for `test_step_map`.
 
 | Old step | What it did | Skill | Anchor |
 |---|---|---|---|

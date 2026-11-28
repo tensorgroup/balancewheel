@@ -35,6 +35,11 @@ loads neither `~/.agents/skills` nor a repo's `.agents/skills`, because `PI_PROJ
 `seats/adapters.py` does not list `.agents/skills` either. The fix for both runtimes changes their
 seat keys, so it needs the same fresh verification as the Codex fix above.
 
+Signed tags (deferred, 2026-11-27). Balancewheel publishes no binaries, and users install by
+`git clone`. When the repo tags releases, sign each tag with an SSH key. The `bw-setup` skill then
+runs `git verify-tag` before it links `bw`. The source is "What does not apply, and why" in the
+[skill-first setup spec](superpowers/specs/2026-11-27-skill-first-setup-design.md#what-does-not-apply-and-why).
+
 ## Extraction criteria (all must hold before code lands here)
 
 1. Design unchanged for ~a month of real use.
@@ -45,7 +50,7 @@ seat keys, so it needs the same fresh verification as the Codex fix above.
 3. Clean-room rewrite: no personal paths, secrets layout, private sources, or
    employer/project references. Migration of existing files is forbidden (privacy
    firewall).
-4. A second user (not the author) has run the setup from README alone.
+4. A second user (not the author) has run the setup from the README and the skills alone.
 
 ## Planned shape
 

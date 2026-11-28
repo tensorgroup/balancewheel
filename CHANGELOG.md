@@ -1,10 +1,10 @@
 # Changelog
 
-**What a version means here.** Balancewheel ships no binary and nothing to install — the
-install is a clone plus the setup prompt in the README. So a version is not a download; it
-is a **contract**: the `metrics/` config and log schemas, the `setup/paths.txt` map, and the
-setup prompt that assembles a panel. Pin one and you can say what your log was written
-against; upgrade and this file says what moved under you.
+**What a version means here.** Balancewheel ships no binary and nothing to install. The
+install is a clone plus the user skills in `skills/`. So a version is not a download. It is a
+**contract**: the `metrics/` config and log schemas, the `setup/paths.txt` map, and the user
+skills that assemble a panel (`skills/`, with the step map in `skills/README.md`). Pin one and
+you can say what your log was written against; upgrade and this file says what moved under you.
 
 Dates are the last commit in the release, not a publication date. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
@@ -12,6 +12,10 @@ Dates are the last commit in the release, not a publication date. Format follows
 not against the prose.
 
 ## [Unreleased]
+
+### Changed (docs)
+
+- **The README and `docs/start/` lead with the sentence to give your agent, and name the skill.** The manual steps are in a "Do it by hand" block, with the same commands and outputs. The two paste-in prompts are gone, and the four user skills replace the setup prompt as a contract. `tests/fixtures/old-readme-prompts.md` keeps the old text for the step map test. This text ships after esc 0.2.0, because the `bw-new-project` skill needs esc 0.2.0 or later.
 
 ### Changed (pack export)
 
@@ -27,7 +31,7 @@ not against the prose.
 
 ### Added (skills)
 
-- **User skills** `bw-setup`, `bw-new-project`, `bw-configure`, and `bw-maintain` in `skills/`, with `skills/README.md` (the step map). The skills now carry the setup contract with the old prompt; phase 4 removes the prompt.
+- **User skills** `bw-setup`, `bw-new-project`, `bw-configure`, and `bw-maintain` in `skills/`, with `skills/README.md` (the step map). The skills carry the setup contract.
 
 - **The user skills after the phase 2 review.** `bw-new-project` snapshots the work tree from the file system (`git ls-files` with the file system monitor and the untracked cache off), never with `git add` or `git status`, so a planted clean filter or fsmonitor hook cannot run and nothing is written to the object store. The first part records modes, `HEAD`, the refs, and the per-worktree git dir. It checks the fresh run before the resumed run starts, refuses a linked worktree of the clone, needs esc 0.2.0 or later (`esc version`), backs up `.escapement`, shows what esc wrote and waits for a yes, and makes the empty first commit only after the step 2 yes. A new pack repo outside the project needs its own yes on the path and the file list. The snapshot stops first when any path holds a newline, because a manifest line cannot hold it. A `find` pass records a FIFO, a socket, or a device in the work tree by type and name. `git init` and the branch wait for their yes. `bw-setup` checks git 2.31, rsync, and gh, drafts and checks the config before it goes live, and checks `bw setup` by its exit code. All four skills decide a seat pass by the exit code, the recorded pass line, and the verified flag, and never print a whole config, a settings file, or a seat transcript. `bw-configure` treats a `cockpit.port` change as a roster change. `bw-maintain` runs `bw start --dry-run` itself, shows the diff stat of the whole update and the full diff of every path except `docs/` and `tests/`, and stops on a new symlink or a mode change under `skills/`.
 

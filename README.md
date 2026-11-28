@@ -204,8 +204,8 @@ than the CLI's own login:
 
 Keep each token in the OS keychain, or in a file with mode 600 that your shell profile reads.
 Do not write a token into the shell profile itself, because many programs read that file.
-The lead that `bw start` opens runs in a new terminal. That terminal gets the token only
-through your shell profile.
+The lead that `bw start` opens runs in a new terminal. That terminal gets the token from
+your shell profile.
 Details: [seat logins](docs/leads.md#start-leading-first-run). Then
 attack-test every seat:
 

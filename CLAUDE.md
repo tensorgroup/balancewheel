@@ -70,7 +70,8 @@ OpenEscapement" section owns the install order and the reconcile rule.
 ## The docs and what each one owns
 
 - `README.md` — the pitch, the six core ideas, an outline of how it works, the plan,
-  a paste-in setup prompt for a new user's own agent, and the use/maintain outline. It
+  the sentence to give your agent for each task, with the manual steps in a collapsed block,
+  and the use/maintain outline. It
   is the entry point a second person builds from; details stay in `docs/`.
 - `docs/leads.md` — the full `bw` reference (leads and rotation, the guard, `bw start`, quota,
   triage, the inbox, the cockpit, first-run steps and seat logins). The README keeps only the
@@ -101,7 +102,7 @@ OpenEscapement" section owns the install order and the reconcile rule.
   commit the result. Update `infra.js` in the same commit when a journey or a planned item
   changes or ships.
 - `CHANGELOG.md` — what each tagged version pins and what moved between versions. A version
-  here is a contract (config and log schemas, `setup/paths.txt`, the setup prompt), not a
+  here is a contract (config and log schemas, `setup/paths.txt`, the user skills), not a
   download: there is nothing to install, so semver applies to those interfaces, not to the
   prose. Add to `[Unreleased]` in the same commit as any change that moves one of them.
 - `docs/handoffs/YYYY-MM-DD-topic.md` — a session record: what changed and why, the
@@ -157,4 +158,4 @@ learn from.
 
 All four extraction criteria in `docs/roadmap.md` must hold: design stable ~a month,
 no preview model id in any interface, clean-room rewrite, and a second user has run the
-setup from the README alone. Until then, contributions are to the docs.
+setup from the README and the skills alone. Until then, contributions are to the docs.

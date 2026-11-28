@@ -1,6 +1,7 @@
 // docs/usage-map/infra.js — the hand-written layer of the Balancewheel usage map.
 // Written 2026-11-22 against the README, docs/architecture.md, docs/roadmap.md and the code.
 // Updated 2026-11-24: seats/ shipped as the bw seat runner, so the Planned box became Seat runner.
+// Updated 2026-11-28: the install journey starts with the agent sentence; the pack journey ends with a signed tag.
 // It holds what the code cannot show: who takes part, where things live, and the journeys.
 // Generated parts (bw commands, modules, the example roster, config keys, home paths) come
 // from docs/usage-map/generate.py → data.generated.js. Ids prefixed cmd:, mod:, seat:, lead:,
@@ -310,6 +311,7 @@ window.USAGE_MAP_INFRA = {
       id: 'install', title: 'Set up a machine', persona: 'you',
       desc: 'Once per machine. Balancewheel writes only under your home directory, so back that up first.',
       steps: [
+        { node: 'you', text: 'Ask your agent to set up balancewheel. It follows the bw-setup skill, which runs the steps below and waits for your yes before it writes.' },
         { node: 'backups', text: 'Back up every path a setup touches, before anything writes.', command: 'setup/backup.sh' },
         { node: 'config', text: 'Copy the example config, replace the rows with your own plans, leads and seats, then validate it.', command: 'cp balancewheel.example.json ~/.config/balancewheel/config.json\npython3 metrics/log.py config' },
         { node: 'quota', text: 'Install bin/bw-statusline as Claude Code\'s statusLine, so caps are seen automatically.', command: 'bw-statusline <plan>' },
@@ -409,7 +411,7 @@ window.USAGE_MAP_INFRA = {
         { node: 'dashboard', text: 'The scoreboard is the evidence for each seat\'s duties.' },
         { node: 'modelseats', text: 'The model-seats pack is this repo\'s seat policy; its bw catalog entries are generated.' },
         { node: 'packsexport', text: 'bw pack export rewrites the bw catalog entries and the version, and prints the changelog bullet to paste.', command: 'bw pack export --to <dir>' },
-        { node: 'escbin', text: 'Re-sign the pack with esc and commit it.' },
+        { node: 'escbin', text: 'Check that esc loads the pack (esc render --stdout). Commit pack.json and the changelog together, and make a new signed tag on that commit.' },
         { node: 'escbin', text: 'esc ships the pack into repos as a signed rule pack.', command: 'esc sync' },
         { node: 'govrepo', text: 'Agents in a governed repo read the managed block every session. There, the pack\'s rule wins.' },
       ],
