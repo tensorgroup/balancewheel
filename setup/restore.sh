@@ -19,6 +19,8 @@
 # keeps them at its top level, and is still read.
 # Each restored path replaces what is at the target first (a file, a directory, or a symlink),
 # so a link at the target is never written through. A dangling link in the backup is restored.
+# Each manifest path is normalized first (repeated slashes collapse, trailing slashes go). A path that names the
+# whole home directory or the root, or has a . or .. component, stops the restore with exit 2 before any write.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -81,6 +83,37 @@ meta="$(meta_of "$src")"
 # shellcheck disable=SC2088  # literal "~/" prefix match on the manifest text
 expand() { case "$1" in "~/"*) printf '%s\n' "$HOME/${1#"~/"}" ;; *) printf '%s\n' "$1" ;; esac; }
 relative() { case "$1" in "$HOME"/*) printf '%s\n' "${1#"$HOME"/}" ;; *) printf '%s\n' "${1#/}" ;; esac; }
+# The same normal form as backup.sh's canon: a manifest written before backup.sh normalized its paths can hold
+# "~/dir/", and `rm -rf -- ~/dir/` deletes through a link at ~/dir into its target.
+canon() {
+  local p="$1" lead="" body two="//" one="/"
+  CANON=""; CANON_ERR=""
+  # shellcheck disable=SC2088  # a literal "~" match on the manifest text
+  case "$p" in
+    "~") body="" ;;
+    "~/"*) lead="~/"; body="${p#"~/"}" ;;
+    /*) lead="/"; body="$p" ;;
+    *) body="$p" ;;
+  esac
+  while [ "$body" != "${body//$two/$one}" ]; do body="${body//$two/$one}"; done
+  body="${body#/}"; body="${body%/}"
+  if [ -z "$body" ] || [ "$lead$body" = "$HOME" ]; then
+    CANON_ERR="it names the whole home directory or the root"; return 1
+  fi
+  case "/$body/" in
+    */./*|*/../*) CANON_ERR="a path with a . or .. component"; return 1 ;;
+  esac
+  CANON="$lead$body"
+}
+
+# Check every manifest path before anything is written, the safety backup included.
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in
+    "present "*|"absent "*)
+      p="${line#* }"
+      canon "$p" || { echo "restore.sh: refusing $p: $CANON_ERR; nothing restored" >&2; exit 2; } ;;
+  esac
+done < "$meta/manifest.txt"
 
 if [ "$dry_run" -eq 0 ]; then
   safety="$(BALANCEWHEEL_BACKUP_ROOT="$root" "$here/backup.sh" --paths "$meta/paths.txt" 2>/dev/null)"
@@ -96,7 +129,7 @@ restored=0; skipped=0
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     "present "*)
-      p="${line#present }"; target="$(expand "$p")"; rel="$(relative "$target")"; from="$src/$rel"
+      p="${line#present }"; canon "$p"; target="$(expand "$CANON")"; rel="$(relative "$target")"; from="$src/$rel"
       { [ -e "$from" ] || [ -L "$from" ]; } || { echo "restore.sh: $p is in the manifest but missing from the backup; skipped" >&2; skipped=$((skipped + 1)); continue; }
       if [ "$dry_run" -eq 1 ]; then
         echo "would restore  $from  ->  $target" >&2
@@ -111,7 +144,7 @@ while IFS= read -r line || [ -n "$line" ]; do
       fi
       restored=$((restored + 1)) ;;
     "absent "*)
-      p="${line#absent }"; target="$(expand "$p")"
+      p="${line#absent }"; canon "$p"; target="$(expand "$CANON")"
       if [ -e "$target" ] || [ -L "$target" ]; then
         echo "note: $p did not exist when this backup was taken; it exists now and was left in place" >&2
       fi ;;

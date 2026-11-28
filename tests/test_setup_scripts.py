@@ -48,7 +48,7 @@ class Fixture(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_script(self, script, *args, expect=0):
-        r = subprocess.run(["bash", str(script), *args], env=self.env, capture_output=True, text=True)
+        r = subprocess.run(["bash", str(script), *args], env=self.env, capture_output=True, text=True, cwd=self.tmp)
         self.assertEqual(r.returncode, expect, f"{script.name} {args}: rc={r.returncode}\n{r.stdout}\n{r.stderr}")
         return r
 
@@ -229,6 +229,66 @@ class SetupScriptsTest(Fixture):
                 self.assertEqual(sorted(str(p.relative_to(good)) for p in good.rglob("*")), before)
         self.paths.write_text(PATHS + "~/.claude/..hidden\n")  # a name that only starts with dots is fine
         self.run_script(BACKUP, "--paths", str(self.paths))
+
+    def test_a_trailing_slash_never_deletes_through_a_link(self):   # B1: the restore used to rm -rf "<link>/"
+        (self.home / "mydir").mkdir()
+        (self.home / "mydir" / "mine.txt").write_text("mine\n")
+        self.paths.write_text(PATHS + "~/mydir/\n")
+        dest, _ = self.backup()
+        manifest = (dest / META / "manifest.txt").read_text().splitlines()
+        self.assertIn("present ~/mydir", manifest, "the manifest holds the normalized path")
+        self.assertEqual((dest / "mydir" / "mine.txt").read_text(), "mine\n")
+        for label in ("new manifest", "old manifest with the slash"):
+            with self.subTest(label):
+                if label != "new manifest":   # a backup taken before the fix keeps the slash in its manifest
+                    (dest / META / "manifest.txt").write_text(
+                        "\n".join(l + "/" if l == "present ~/mydir" else l for l in manifest) + "\n")
+                outside = self.tmp / ("outside-" + label.replace(" ", "-"))
+                outside.mkdir()
+                (outside / "precious.txt").write_text("precious\n")
+                shutil.rmtree(self.home / "mydir")
+                (self.home / "mydir").symlink_to(outside)
+                time.sleep(1.1)
+                self.run_script(RESTORE, dest.name)
+                self.assertEqual((outside / "precious.txt").read_text(), "precious\n", "the link target is intact")
+                self.assertEqual(sorted(p.name for p in outside.iterdir()), ["precious.txt"])
+                self.assertFalse((self.home / "mydir").is_symlink(), "only the link was replaced")
+                self.assertEqual((self.home / "mydir" / "mine.txt").read_text(), "mine\n")
+
+    def test_listed_paths_are_normalized_before_any_check(self):   # B1 and B2
+        good, _ = self.backup()
+        before = sorted(str(p.relative_to(good)) for p in good.rglob("*"))
+        for entry in ("~//" + META + "/safety", "~//" + META, "~/" + META + "/", "//" + META + "/x"):
+            with self.subTest(entry=entry):
+                self.paths.write_text(PATHS + entry + "\n")
+                r = self.run_script(BACKUP, "--paths", str(self.paths), expect=2)
+                self.assertIn("refusing " + entry + ": it maps to " + META + "/", r.stderr)
+        for entry in ("~", "~/", "~//", "/", "//", str(self.home), str(self.home) + "/"):
+            with self.subTest(entry=entry):
+                self.paths.write_text(PATHS + entry + "\n")
+                r = self.run_script(BACKUP, "--paths", str(self.paths), expect=2)
+                self.assertIn("refusing " + entry + ": ", r.stderr)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), [good.name], "nothing new was copied")
+        self.assertEqual(sorted(str(p.relative_to(good)) for p in good.rglob("*")), before)
+        self.assertFalse((good / META / "safety").exists(), "no listed path forged the safety mark")
+        # Repeated and trailing slashes collapse to the one path, which is copied once.
+        self.paths.write_text(PATHS + "~/.claude//CLAUDE.md\n~/.claude/scripts/\n~/.claude/scripts//\n")
+        dest, _ = self.backup()
+        manifest = (dest / META / "manifest.txt").read_text().splitlines()
+        self.assertEqual(manifest.count("present ~/.claude/CLAUDE.md"), 1, manifest)
+        self.assertEqual(manifest.count("present ~/.claude/scripts"), 1, manifest)
+        self.assertEqual(sorted(p.name for p in (dest / ".claude" / "scripts").iterdir()), ["seat.sh"])
+
+    def test_restore_refuses_a_bad_manifest_path_before_any_write(self):   # B1: the restore normalizes too
+        dest, _ = self.backup()
+        (self.home / ".claude" / "CLAUDE.md").write_text("edited\n")
+        for entry in ("~/", "~", "/", "~/a/../.claude"):
+            with self.subTest(entry=entry):
+                (dest / META / "manifest.txt").write_text("present ~/.claude/CLAUDE.md\npresent " + entry + "\n")
+                r = self.run_script(RESTORE, dest.name, expect=2)
+                self.assertIn("refusing " + entry + ": ", r.stderr)
+                self.assertEqual((self.home / ".claude" / "CLAUDE.md").read_text(), "edited\n")
+                self.assertEqual(sorted(p.name for p in self.root.iterdir()), [dest.name], "no safety backup either")
 
     def test_a_backup_and_restore_round_trip_uses_the_new_layout(self):
         # A user path named like an old top-level file (~/manifest.txt) is data in the new layout, never the manifest.

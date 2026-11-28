@@ -16,7 +16,9 @@
 #                  (root, commit, dirty); written only for a balancewheel clone with git
 # A symlink is a present path, also when its target is gone: it is copied as a link.
 # Prints the backup directory on stdout. Exit 0 even if nothing existed (the manifest
-# records that), 2 on a listed path that maps into .bw-backup/ or has a . or .. component, non-zero on a copy failure.
+# records that), 2 on a listed path that maps into .bw-backup/, has a . or .. component, or names the whole home
+# directory or the root, non-zero on a copy failure. Each listed path is normalized first: repeated slashes
+# collapse and trailing slashes go, so ~/dir/ and ~//dir name the same path as ~/dir.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,6 +93,30 @@ expand() { case "$1" in "~/"*) printf '%s\n' "$HOME/${1#"~/"}" ;; *) printf '%s\
 # The path relative to $HOME, or the absolute path minus its leading "/" if outside it.
 relative() { case "$1" in "$HOME"/*) printf '%s\n' "${1#"$HOME"/}" ;; *) printf '%s\n' "${1#/}" ;; esac; }
 meta=".bw-backup"  # the reserved name for this script's own files; see the header
+# The normal form of a listed path, in CANON; restore.sh has the same function. Repeated slashes collapse and
+# trailing slashes go: "~/dir/" would make restore.sh run `rm -rf -- ~/dir/`, which deletes through a link at
+# ~/dir into its target, and "~//.bw-backup" would pass the reserved-name check below. A path that names the
+# whole home directory or the root, or has a `.` or `..` component, sets CANON_ERR and returns 1.
+canon() {
+  local p="$1" lead="" body two="//" one="/"
+  CANON=""; CANON_ERR=""
+  # shellcheck disable=SC2088  # a literal "~" match on the list's text
+  case "$p" in
+    "~") body="" ;;
+    "~/"*) lead="~/"; body="${p#"~/"}" ;;
+    /*) lead="/"; body="$p" ;;
+    *) body="$p" ;;
+  esac
+  while [ "$body" != "${body//$two/$one}" ]; do body="${body//$two/$one}"; done
+  body="${body#/}"; body="${body%/}"
+  if [ -z "$body" ] || [ "$lead$body" = "$HOME" ]; then
+    CANON_ERR="it names the whole home directory or the root; list the paths inside it"; return 1
+  fi
+  case "/$body/" in
+    */./*|*/../*) CANON_ERR="a path with a . or .. component; list the path itself"; return 1 ;;
+  esac
+  CANON="$lead$body"
+}
 
 # Refuse, before anything is copied, a listed path whose copy would land in the reserved directory and
 # overwrite or forge the manifest, the path list, or the clone record.
@@ -98,11 +124,9 @@ while IFS= read -r line || [ -n "$line" ]; do
   line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
   [ -n "$line" ] || continue
   # A `.` or `..` component would let an entry such as ~/x/../.bw-backup reach the reserved directory after the
-  # shell resolves it, and no listed path needs one.
-  case "/$(expand "$line")/" in
-    */./*|*/../*) echo "backup.sh: refusing $line: a path with a . or .. component; list the path itself" >&2; exit 2 ;;
-  esac
-  rel="$(relative "$(expand "$line")")"
+  # shell resolves it, and no listed path needs one. canon refuses it, and normalizes the path for the check below.
+  canon "$line" || { echo "backup.sh: refusing $line: $CANON_ERR" >&2; exit 2; }
+  rel="$(relative "$(expand "$CANON")")"
   case "$rel" in
     "$meta"|"$meta"/*) echo "backup.sh: refusing $line: it maps to $meta/, which holds the backup's own files" >&2; exit 2 ;;
   esac
@@ -110,11 +134,16 @@ done < "$paths_file"
 
 present=0; absent=0
 manifest=""
+seen=$'\n'
 while IFS= read -r line || [ -n "$line" ]; do
   # Strip comments and blank lines. (grep is avoided on purpose: under pipefail a grep
   # that selects nothing exits 1 and would kill the script silently.)
   line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
   [ -n "$line" ] || continue
+  canon "$line"; line="$CANON"  # the check pass above refused every path canon refuses
+  # Once only: a second cp -Rp of a directory onto its own copy would nest it (dir/dir).
+  case "$seen" in *$'\n'"$line"$'\n'*) continue ;; esac
+  seen="$seen$line"$'\n'
   src="$(expand "$line")"
   if [ -e "$src" ] || [ -L "$src" ]; then
     present=$((present + 1))
