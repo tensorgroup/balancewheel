@@ -184,6 +184,16 @@ class Entries(Base):
             export.entries(c, self.load([]), self.state)
         self.assertIn("title", str(e.exception))
 
+    def test_collision_message_stays_one_line(self):
+        name = "model-a\nforged line"
+        c = self.make_config(alpha={"model": name}, eps={"runtime": "codex", "model": name, "roles": ["plan"]})
+        with self.assertRaises(export.PackError) as e:
+            export.entries(c, self.load([]), self.state)
+        self.assertEqual(len(str(e.exception).splitlines()), 1, str(e.exception))
+        # the name is quoted with repr, so the line break shows as a backslash and an n
+        self.assertIn("would be named 'Planning seat (reference roster, not yet run, model-a\\nforged line via codex)'",
+                      str(e.exception))
+
     def test_no_seats_is_refused_even_with_leads(self):   # final P1: leads alone are no model-seats export
         with mock.patch("seats.verify.seat_items", return_value=[]):
             with self.assertRaises(export.PackError) as e:
@@ -592,6 +602,14 @@ class ExportRun(Base):
         doc["name"] = "other-pack"
         repo = pack_repo(Path(self.tmp) / "o", json.dumps(doc, indent=2))
         self.refused(repo, "not model-seats")
+
+    def test_wrong_name_message_stays_one_line(self):
+        doc = json.loads(T)
+        doc["name"] = "other\nforged line"
+        repo = pack_repo(Path(self.tmp) / "o2", json.dumps(doc, indent=2))
+        msg = self.refused(repo, "name is ")
+        self.assertEqual(len(msg.splitlines()), 1, msg)
+        self.assertIn(repr("other\nforged line"), msg)
 
     def test_dirty_file_refused(self):
         self.pack().write_text(T.replace("A synthetic hand entry.", "Edited.", 1), encoding="utf-8")

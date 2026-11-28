@@ -16,6 +16,7 @@ not against the prose.
 ### Changed (pack export)
 
 - **`bw pack export` now edits `pack.json`.** It owns the catalog entries with `"owner": "bw"`. esc 0.2.0 keeps the field and never renders it. The export changes only the `version` value and its own entries, and keeps every other byte. A first export appends bw's entries at the end of the catalog. An export with no seats is refused, also when the config has leads, so the entries stay. The export refuses a pack directory with `pack.yaml`, a BOM, duplicate keys, keys esc does not know at the top level or in a catalog entry, a lone surrogate, owned entries that are not in one run, and a catalog entry that shares a bw entry's name. On the first export only (while no entry has `"owner": "bw"`), it warns about an entry that looks like an old bw entry: one with no owner, or one whose owner is not `bw`. A pack that still has `pack.yaml`: convert it with esc's "Converting from YAML" guide, delete `pack.yaml`, and add `"owner": "bw"` to each entry that sat between the old markers. Release order: esc 0.2.0 ships first. bw does not check the esc version.
+- **The wrong-name and name-collision errors of `bw pack export`** quote the name, so a name with a line break stays on one line.
 
 ### Fixed (setup scripts and loaders)
 

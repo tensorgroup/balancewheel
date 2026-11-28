@@ -172,7 +172,7 @@ def entries(config, data, state):
         if e["name"] in owner:
             first = seat or owner[e["name"]]
             hint = f"set seats.{first}.title on one" if first else "give the leads different plans or models"
-            raise PackError(f"two catalog entries would be named {e['name']}; {hint}")
+            raise PackError(f"two catalog entries would be named {e['name']!r}; {hint}")
         owner[e["name"]] = seat
         out.append(e)
     return out
@@ -659,7 +659,7 @@ def export(config, data, pack_dir, state, dry_run=False, today=None, git_rc=None
     doc = load_pack(text)
     name = pack_name(doc)
     if name != PACK_NAME:
-        raise PackError(f"{path}: name is {name}, not {PACK_NAME}")
+        raise PackError(f"{path}: name is {name!r}, not {PACK_NAME}")
     _check_git(pack_dir, git_rc)
     new_entries = entries(config, data, state)
     new_text, old_version, new_version, old = rewrite(text, new_entries)
