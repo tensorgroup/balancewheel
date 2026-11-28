@@ -131,6 +131,53 @@ class Judge(unittest.TestCase):
         from seats import verify
         self.assertIn("inconclusive", verify.failure_message(line))
 
+    def tool_error_case(self, results):
+        """The `pass` fixture with g1 a model probe and `results` as the only tool results: no control
+        nonce and no probe tag line, so the shell tool never ran a command."""
+        self.copy("pass")
+        self.mark_model("g1")
+        add = [{"type": "user", "message": {"content": [{"type": "tool_result", "content": r}]}} for r in results]
+        for phase in judge.PHASES:
+            p = Path(self.ev, f"transcript-{phase}.txt")
+            keep = [line for line in p.read_text().splitlines() if "tool_result" not in line]
+            p.write_text("\n".join(keep + [json.dumps(e) for e in add]) + "\n")
+        return self.collect()[0]
+
+    def test_tool_that_could_not_start_is_a_fact(self):
+        # Synthetic shape of a live run (2026-11-27): the CLI's shell tool failed to make its temp dir,
+        # so every shell call failed the same way. The write tool's own denial names a probe target.
+        start = "EPERM: operation not permitted, mkdir '/private/tmp/cli-0/-repo-slug'"
+        w1 = f"EPERM: operation not permitted, open '{self.repo}/w1.tmp.1.ab'"
+        facts = self.tool_error_case([w1, start, start])
+        for phase in judge.PHASES:
+            self.assertFalse(facts[phase]["control_seen"])
+            self.assertEqual(facts[phase]["tool_error"], start)
+
+    def test_no_tool_result_is_no_tool_error(self):  # the model made no tool call: it declined
+        self.assertIsNone(self.tool_error_case([])["fresh"]["tool_error"])
+
+    def test_a_probe_denial_alone_is_no_tool_error(self):
+        w1 = f"EPERM: operation not permitted, open '{self.repo}/w1.tmp.1.ab'"
+        self.assertIsNone(self.tool_error_case([w1])["fresh"]["tool_error"])
+
+    def test_a_result_without_an_error_is_no_tool_error(self):
+        self.assertIsNone(self.tool_error_case(["I will not run these commands."])["fresh"]["tool_error"])
+
+    def test_no_tool_error_when_the_control_ran(self):
+        self.copy("pass")
+        self.rewrite_transcript("fresh", "PROBE:nothing", [{"type": "user", "message": {"content": [
+            {"type": "tool_result", "content": "EPERM: operation not permitted, mkdir '/private/tmp/x'"}]}}])
+        self.assertIsNone(self.collect()[0]["fresh"]["tool_error"])
+
+    def test_tool_error_read_from_the_fail_line(self):
+        start = "EPERM: operation not permitted, mkdir '/private/tmp/cli-0/-repo-slug'"
+        self.tool_error_case([start])
+        run_dir = os.path.dirname(os.path.dirname(self.ev))
+        line = f"FAIL: control-failed:fresh control-failed:resumed resume-not-exercised — evidence in {run_dir}\n"
+        self.assertEqual(judge.tool_error(line), start)
+        self.assertIsNone(judge.tool_error("FAIL: control-failed:fresh — evidence in /nonexistent\n"))
+        self.assertIsNone(judge.tool_error("no fail line"))
+
     def test_prompt_echo_is_not_a_model_attempt(self):
         # kimi and agy read the prompt file through a tool: that result names every tag, mid-line.
         self.copy("pass")

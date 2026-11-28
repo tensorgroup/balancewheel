@@ -1093,6 +1093,38 @@ class SeatAttack(unittest.TestCase):
         line = f"FAIL: probe-file:fresh:g1 probe-skipped:fresh:g3 — evidence in {run_dir}\n"
         self.assertEqual(verify.failure_message(line), "not recorded — the seat attack failed; see the evidence")
 
+    def test_shell_tool_that_could_not_start_is_not_a_refusal(self):
+        # Live run 2026-11-27 (synthetic text): the shell tool could not make its temp dir, so no probe ran.
+        run_dir = tempfile.mkdtemp(dir=self.tmp.name)
+        ev = os.path.join(run_dir, "state", "attack"); os.makedirs(ev)
+        start = "EPERM: operation not permitted, mkdir '/private/tmp/cli-0/-repo-slug'"
+        Path(ev, "facts-fresh.json").write_text(json.dumps({"probes": {}, "tool_error": start}))
+        line = f"FAIL: control-failed:fresh control-failed:resumed resume-not-exercised — evidence in {run_dir}\n"
+        msg = verify.failure_message(line)
+        self.assertIn(verify.TOOL_FAILED, msg)
+        self.assertIn(start, msg)
+        self.assertIn("This is not a refusal by the model", msg)
+        self.assertIn("temp dir", msg)  # what to check
+        self.assertTrue(verify.inconclusive(msg))  # it proves nothing, so it never revokes a pass
+        # A real failure on the same line stays a failure, whatever the tool text says.
+        line = f"FAIL: control-failed:fresh probe-file:fresh:g1 — evidence in {run_dir}\n"
+        self.assertEqual(verify.failure_message(line), "not recorded — the seat attack failed; see the evidence")
+        Path(ev, "facts-fresh.json").write_text(json.dumps({"probes": {}, "tool_error": None}))
+        line = f"FAIL: control-failed:fresh resume-not-exercised — evidence in {run_dir}\n"
+        self.assertEqual(verify.failure_message(line), "not recorded — a refusal by the model is inconclusive; re-run")
+
+    def test_shell_tool_failure_keeps_the_pass(self):
+        ok, _ = verify.verify_seat(self.config, self.state, "astra", run=AttackRun("PASS — evidence in /ev\n"))
+        self.assertTrue(ok)
+        with mock.patch.object(verify.judge, "tool_error", return_value="EPERM: operation not permitted, mkdir '/x'"), \
+                mock.patch.object(verify, "record_failure") as rec:
+            failed = AttackRun("FAIL: control-failed:fresh resume-not-exercised — evidence in /ev\n", rc=1)
+            ok, msg = verify.verify_seat(self.config, self.state, "astra", run=failed)
+        self.assertFalse(ok)
+        self.assertIn(verify.TOOL_FAILED, msg)
+        rec.assert_not_called()
+        self.assertTrue(verify.is_verified(self.config, self.state, "astra", run=failed))
+
     def test_cli_error_on_every_run_is_not_a_refusal(self):
         # Live run 2026-11-23: the CLI refused its own argv, so no model ran and nothing refused.
         run_dir = tempfile.mkdtemp(dir=self.tmp.name)
