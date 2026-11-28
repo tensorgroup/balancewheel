@@ -553,6 +553,9 @@ def _same_file(fd, name, st):
         raise seed._tampered(f"{CREDS}/{name}")
 
 
+DEFAULT_REGION = "global"  # `kimi login --region`: global is kimi.ai, mainland-cn is kimi.com
+
+
 def login(config, state, seat, region=None, run_login=None, out=sys.stdout) -> int:
     """`bw seat login <seat>` (S7, n1). `run_login(argv, env, cwd) -> exit status` runs `kimi login` on
     the terminal, in a NEW dir `<state>/seats/logins/.new-<seat>-<hex>` (0700, flocked while in use).
@@ -595,7 +598,10 @@ def login(config, state, seat, region=None, run_login=None, out=sys.stdout) -> i
 
 
 def _login_in(config, state, seat, model, region, run_login, out, new_fd, path, safe_home):
-    argv = ["kimi", "login"] + (["--region", region] if region else [])
+    if region is None:  # kimi's own default is mainland-cn (kimi.com); bw never reads the user's kimi home
+        region = DEFAULT_REGION
+        _say(out, f"region {region} (kimi.ai); for a kimi.com account, run this again with --region mainland-cn")
+    argv = ["kimi", "login", "--region", region]
     _say(out, f"running `{' '.join(argv)}` with KIMI_CODE_HOME set to:")
     print(f"  {path}", file=out)
     _say(out, "This is a separate Kimi login for the seat. It may use the same account as yours.")

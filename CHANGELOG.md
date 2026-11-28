@@ -49,7 +49,8 @@ not against the prose.
   field, `system_protocol`. As with any change to `lead/runtimes.py`, the pi and Kimi containment keys and the
   guard keys change, so those runtimes re-run their attack tests once.
 - **`bw seat login <id> [--region global|mainland-cn]` (`seats/login.py`).** The kimi seat gets its own Kimi
-  login. It runs Kimi Code's `kimi login` (a device code; interactive) with `KIMI_CODE_HOME`, `HOME`, and the cwd
+  login. It runs Kimi Code's `kimi login --region <R>` (a device code; interactive; `R` is `global`, kimi.ai,
+  unless `--region mainland-cn` is given, because Kimi's own default is the mainland service) with `KIMI_CODE_HOME`, `HOME`, and the cwd
   set to a new dir, `state_dir/seats/logins/.new-<id>-<hex>` (mode 0700). bw checks everything there first: the
   login is kept in a file (`oauth.storage` is `"file"`), `oauth.key` names one credential id, the seat config can
   be made from the login's config (so an unknown provider key is refused at login, not at the first run), and the

@@ -129,7 +129,7 @@ class Cli(unittest.TestCase):
         fake = tsl.FakeKimiLogin()
         code, out, err = self.main(["login", "kimi"], login_run=fake)
         self.assertEqual(code, 0, out + err)
-        self.assertEqual(fake.argv, ["kimi", "login"])
+        self.assertEqual(fake.argv, ["kimi", "login", "--region", "global"])
         new = fake.env["KIMI_CODE_HOME"]  # a new dir beside the login dir, published after the login (n1)
         self.assertEqual(os.path.dirname(new), os.path.join(self.state, "seats", "logins"))
         self.assertTrue(os.path.basename(new).startswith(".new-kimi-"), new)

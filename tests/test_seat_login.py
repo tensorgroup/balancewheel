@@ -390,7 +390,7 @@ class Login(Base):
                 return super().__call__(argv, env, cwd)
         code, out, fake = self.login(Look())
         self.assertEqual(code, 0, out)
-        self.assertEqual(fake.argv, ["kimi", "login"])
+        self.assertEqual(fake.argv, ["kimi", "login", "--region", "global"])
         new = fake.env["KIMI_CODE_HOME"]
         self.assertEqual((fake.env["HOME"], fake.cwd), (new, new))
         self.assertEqual(os.path.dirname(new), os.path.dirname(self.dir))
@@ -406,6 +406,12 @@ class Login(Base):
     def test_region_passed_through(self):
         _, _, fake = self.login(region="mainland-cn")
         self.assertEqual(fake.argv, ["kimi", "login", "--region", "mainland-cn"])
+
+    def test_default_region_is_global(self):  # kimi's own default is mainland-cn (kimi.com)
+        code, out, fake = self.login()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fake.argv, ["kimi", "login", "--region", "global"])
+        self.assertIn("--region mainland-cn", out)
 
     def test_moves_the_credential_and_keeps_the_config(self):
         code, out, _ = self.login()

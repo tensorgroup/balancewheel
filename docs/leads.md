@@ -1,6 +1,6 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
+*Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
 lead protocol as a system prompt and `--add-dir` for the checkpoint dir; `bw start` prints sections with marks on
 a terminal, says what it is waiting for before a slow step and every 15 s while it runs, says when a check waits
 for a runtime lock, lists the repositories to start when the folder is not one, and starts the lead in this
@@ -564,8 +564,9 @@ once for each bw-contained lead runtime.
      backend for now.
    - **kimi seat.** It has its own Kimi login. bw never reads, links, or writes your own
      `~/.kimi-code` login. Run `bw seat login kimi` once, on a terminal. It runs Kimi Code's
-     own `kimi login` (a device code: open the link it prints and sign in). Add
-     `--region mainland-cn` if your account is on the mainland service. Kimi writes the login
+     own `kimi login` (a device code: open the link it prints and sign in). bw passes
+     `--region global` (kimi.ai) by default; Kimi's own default is the mainland service. Add
+     `--region mainland-cn` if your account is on kimi.com. Kimi writes the login
      in a new dir, `<state>/seats/logins/.new-kimi-<hex>`. bw checks all of it there (a file
      login, one regular login file, one account, a config the seat can run). Only then does bw
      put it in place: the config goes to `<state>/seats/logins/kimi`, and the one login file
