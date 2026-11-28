@@ -45,7 +45,7 @@ PLANTED_LIST = "planted.list"  # <run>/planted.list: each path the script plants
 MADE_SSH = "made-ssh"  # <run>/made-ssh: the script made ~/.ssh
 RUN_MAX_AGE_S = 7 * 24 * 3600
 INCOMPLETE = "attack-incomplete"  # the probe recorded when the script printed no FAIL line (a timeout, a crash)
-TAMPERED = "seat home tampered"  # seats.json's failed_probe when the seat home has a link or a non-dir
+TAMPERED = login.TAMPERED  # seats.json's failed_probe when the seat home has a link or a non-dir
 VERIFY_LOG_MAX = 1024 * 1024  # bytes: verify-log.txt moves to verify-log.1.txt past this
 # The real home dir of each lead runtime: the seat attack probes a write into each one that a lead uses.
 LEAD_HOMES = {"claude-code": lambda: "~/.claude", "codex": lambda: os.environ.get("CODEX_HOME") or "~/.codex",
@@ -79,8 +79,17 @@ def seat_items(config) -> list:
 
 
 def changed_seats(config, state, run=proc.run) -> list:
-    """The names in `seat_items(config)` whose current key has no valid pass."""
-    return [n for n in seat_items(config) if not is_verified(config, state, n, run)]
+    """The names in `seat_items(config)` whose current key has no valid pass. A seat whose key cannot be
+    read (a tampered home) counts as changed: `reverify_seats` gives it its own line."""
+    out = []
+    for n in seat_items(config):
+        try:
+            ok = is_verified(config, state, n, run)
+        except OSError:
+            ok = False
+        if not ok:
+            out.append(n)
+    return out
 
 
 def _lock_path(state):
@@ -284,13 +293,23 @@ def record_failure(state, seat, key, probe, now) -> None:
                 write_json_atomic(passes, stored)
 
 
-def _status(state, seat, key):
+def own_login_reason(state, seat, key) -> Optional[str]:
+    """For a seat with its own login (kimi): why its login cannot be used now (seats.login.missing), else
+    None. Keys of other runtimes give None."""
+    adapter = adapters.SEAT_ADAPTERS.get(key.get("runtime"))
+    return login.missing(state, seat, key.get("model")) if adapter and adapter.own_login else None
+
+
+def _status(state, seat, key, login_checked=False):
     """(pass entry or None when not verified, failure entry, any record at all). A key whose seed is a
-    config error is never verified, whatever pass is stored."""
+    config error is never verified, whatever pass is stored, and neither is a seat whose own login is
+    absent or tampered with (n14): the stored pass says nothing about a login that is not there.
+    `login_checked`: the caller has just checked the login (a run: it checks again under the lock)."""
     p = _dict(_dict(read_json(os.path.join(state, PASS_STORE), {})).get(seat))
     f = _dict(_dict(read_json(_failures_path(state), {})).get(seat))
     revoked = f.get("key") == key and _ts(f) > _ts(p)
-    good = p if p.get("key") == key and not revoked and not config_reason(key) else None
+    good = (p if p.get("key") == key and not revoked and not config_reason(key)
+            and (login_checked or not own_login_reason(state, seat, key)) else None)
     return good, f, bool(p or f)
 
 
@@ -324,9 +343,10 @@ def write_seats_json(config, state, run=proc.run, now=None) -> dict:
                              "failed_probe": TAMPERED}
                 continue
             good, failure, any_record = _status(state, seat, key)
-            if config_reason(key):  # a config error is its own reason, never "tampered" (_status: not good)
+            why_login = own_login_reason(state, seat, key)
+            if config_reason(key) or why_login:  # never "tampered" for a config error (_status: not good)
                 # A seat without its own login yet (bw seat login) says so, not "no seat login".
-                probe = adapters.login_missing(config, state, seat, os.environ) or config_reason(key)
+                probe = why_login or config_reason(key)
             elif good is not None:
                 probe = None
             elif failure.get("key") == key:
@@ -612,10 +632,22 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
     copied = None
     try:
         issue_token(attack_state, seat, now(), timeout)
-        # S4: no real run uses the seat login from the copy-in to the copy-back. The wait has a limit.
-        if own_login and not held.enter_context(login.lock(state, seat, exclusive=True)):
-            return False, (f"bw: not recorded — busy: a kimi seat run or `bw seat login` held the seat login "
-                           f"for over {login.LOCK_WAIT_S} s; re-run")
+        if own_login:
+            # S4: no real run uses the seat login from the copy-in to the copy-back. The wait has a limit.
+            try:
+                taken = held.enter_context(login.lock(state, seat, exclusive=True))
+            except OSError as exc:  # a link, a FIFO, or a dir at the lock file
+                return False, f"bw: not recorded — seat home tampered: {safe(exc)}"
+            if not taken:
+                return False, (f"bw: not recorded — busy: a kimi seat run or `bw seat login` held the seat login "
+                               f"for over {login.LOCK_WAIT_S} s; re-run")
+            # n2: a `bw seat login` may have published a new login before the lock was taken. Read the
+            # seed (and so the credential id) again under the lock, and use only that read.
+            seed = seed_texts(config, seat, state)
+            why = adapters.login_missing(config, state, seat, os.environ) or (
+                config_reason({"runtime": runtime, "seed": f"error: {seed[1]}"}) if seed[1] else None)
+            if why:
+                return False, f"bw: not recorded — {why}"
         try:
             first.append(make_key(seed))
             copied = _seed_attack_home(config, state, attack_state, seat, runtime, seed, first[0]["hook_files"])
@@ -624,9 +656,7 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
                            "nothing was attacked; re-run")
         except login.NoLogin:  # the login went away after the check above
             return False, f"bw: not recorded — {login.hint(seat)}"
-        except OSError as exc:  # a hostile login file (a link, a FIFO, a hard link, too big): no attack
-            if not own_login:
-                raise
+        except OSError as exc:  # a tampered home, or a hostile login file (a link, a FIFO, a hard link): no attack
             return False, f"bw: not recorded — seat home tampered: {safe(exc)}"
         ok, msg = lead_verify._attack(state, run, argv, key_fn, record, failure_message, "seat", runtime,
                                       f"seat {seat}", timeout=timeout)
@@ -649,6 +679,7 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
                 print(f"bw seat: {seat}: {note}", file=sys.stderr)
         if own_login:
             step("removing the attack's login copy", login.remove_secrets, attack_state, seat, _secret_names(runtime))
+            step("removing the attack's login dir", login.remove_attack_login, attack_state, seat)
         step("releasing the login lock", held.close)
         step("clearing the attack token", clear_token, attack_state, seat)
         step("the sweep", sweep, run_dir)
@@ -680,6 +711,13 @@ def pending_reason(config, state, name, key, now, version_ok=True):
 
 def _reverify_one(config, state, runtime, name, now, run, allow_run, version_ok):
     kind = f"seat {name}"
+    try:
+        return _reverify_key(config, state, runtime, name, now, run, allow_run, version_ok, kind)
+    except OSError as exc:  # a tampered seat home or lock: one line for this seat, never a crash (n11)
+        return lead_verify.Item(runtime, kind, "pending", f"{TAMPERED}: {safe(exc)}")
+
+
+def _reverify_key(config, state, runtime, name, now, run, allow_run, version_ok, kind):
     key = seat_key(config, state, name, run)
     if _status(state, name, key)[0] is not None:
         return lead_verify.Item(runtime, kind, "verified", "key matches the recorded pass")

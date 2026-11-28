@@ -169,6 +169,53 @@ class Missing(Base):
         self.assertIsNone(login.missing(self.state, "kimi", KIMI_MODEL))
 
 
+class MissingTampered(Base):
+    """n14: `missing` needs the account record and names tampering as tampering, not as `no login`."""
+
+    def test_no_account_record_is_no_login(self):
+        make_login(self.state)
+        os.unlink(os.path.join(login.login_dir(self.state, "kimi"), login.ACCOUNT))
+        self.assertEqual(login.missing(self.state, "kimi", KIMI_MODEL), HINT)
+
+    def assertTampered(self, why):
+        self.assertIsNotNone(why)
+        self.assertTrue(why.startswith(login.TAMPERED + ": "), why)
+        self.assertNotIn("fixture-access", why)
+
+    def test_a_fifo_dir_hard_link_or_other_account_at_the_name_is_tampered(self):
+        for plant in ("fifo", "dir", "hardlink", "account", "not json"):
+            with self.subTest(plant):
+                state = os.path.join(self.root, "state-" + plant.replace(" ", "-"))  # one state per plant
+                path = make_login(state)
+                os.unlink(path)
+                if plant == "fifo":
+                    os.mkfifo(path)
+                elif plant == "dir":
+                    os.mkdir(path)
+                elif plant == "hardlink":
+                    Path(path).write_bytes(cred_bytes())
+                    os.link(path, path + ".kept")
+                elif plant == "account":
+                    Path(path).write_bytes(cred_bytes("2", {"sub": "fixture-sub-2"}))
+                else:
+                    Path(path).write_bytes(b"fixture-access not json")
+                self.assertTampered(login.missing(state, "kimi", KIMI_MODEL))
+
+    def test_credentials_not_a_dir_is_tampered(self):
+        path = make_login(self.state)
+        creds = os.path.dirname(path)
+        os.unlink(path); os.rmdir(creds)
+        Path(creds).write_text("x")
+        self.assertTampered(login.missing(self.state, "kimi", KIMI_MODEL))
+
+    def test_a_linked_account_record_is_tampered(self):
+        make_login(self.state)
+        rec = os.path.join(login.login_dir(self.state, "kimi"), login.ACCOUNT)
+        os.unlink(rec)
+        os.symlink(self.user_cred, rec)
+        self.assertTampered(login.missing(self.state, "kimi", KIMI_MODEL))
+
+
 class CheckRun(Base):
     """S8: before each run, credentials/ is a real dir holding exactly the one named regular file."""
 
@@ -333,14 +380,28 @@ class Login(Base):
         code = login.login(self.config, self.state, "kimi", region=region, run_login=fake, out=out)
         return code, out.getvalue(), fake
 
-    def test_runs_kimi_login_in_the_login_dir(self):
-        code, out, fake = self.login()
+    def test_runs_kimi_login_in_a_new_dir_under_the_logins_dir(self):  # n1: never in the live login dir
+        seen = {}
+
+        class Look(FakeKimiLogin):
+            def __call__(self, argv, env, cwd):
+                seen["mode"] = stat.S_IMODE(os.lstat(cwd).st_mode)
+                seen["entries"] = sorted(os.listdir(cwd))
+                return super().__call__(argv, env, cwd)
+        code, out, fake = self.login(Look())
         self.assertEqual(code, 0, out)
         self.assertEqual(fake.argv, ["kimi", "login"])
-        self.assertEqual((fake.env["KIMI_CODE_HOME"], fake.env["HOME"], fake.cwd), (self.dir, self.dir, self.dir))
+        new = fake.env["KIMI_CODE_HOME"]
+        self.assertEqual((fake.env["HOME"], fake.cwd), (new, new))
+        self.assertEqual(os.path.dirname(new), os.path.dirname(self.dir))
+        self.assertTrue(os.path.basename(new).startswith(".new-kimi-"), new)
+        self.assertNotEqual(new, self.dir)
         self.assertNotEqual(fake.env["KIMI_CODE_HOME"], self.user)  # the user's own KIMI_CODE_HOME is overridden
         self.assertIn("PATH", fake.env)
+        self.assertEqual((seen["mode"], seen["entries"]), (0o700, []))
+        self.assertFalse(os.path.lexists(new))  # gone once the login is published
         self.assertEqual(stat.S_IMODE(os.lstat(self.dir).st_mode), 0o700)
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.dir))), ["kimi"])
 
     def test_region_passed_through(self):
         _, _, fake = self.login(region="mainland-cn")
@@ -383,7 +444,7 @@ class Login(Base):
                 for secret in ("fixture-access", "fixture-sub", "fixture-other"):
                     self.assertNotIn(secret, out)
 
-    def test_a_second_login_starts_from_an_empty_login_dir(self):  # n2
+    def test_a_second_login_starts_from_an_empty_dir_and_replaces_the_old_one(self):  # n2
         code, out, _ = self.login()
         self.assertEqual(code, 0, out)
         Path(self.dir, "stale.txt").write_text("x")
@@ -396,10 +457,119 @@ class Login(Base):
             def __call__(self, argv, env, cwd):
                 seen["entries"] = sorted(os.listdir(cwd))
                 return super().__call__(argv, env, cwd)
-        code, out, _ = self.login(Look())
+        code, out, _ = self.login(Look(cred=cred_bytes("2")))
         self.assertEqual(code, 0, out)
         self.assertEqual(seen["entries"], [])
+        self.assertEqual(sorted(os.listdir(self.dir)), sorted([login.ACCOUNT, "config.toml", login.KEYS]))
+        self.assertEqual(os.listdir(self.home_creds), [CRED_NAME])
+        self.assertEqual(Path(self.home_creds, CRED_NAME).read_bytes(), cred_bytes("2"))
         self.user_untouched()
+
+    def old_login(self):
+        """A first login, then the bytes of every file it left: a failed second login keeps them all."""
+        code, out, _ = self.login()
+        self.assertEqual(code, 0, out)
+        return self.snapshot()
+
+    def snapshot(self):
+        files = {n: Path(self.dir, n).read_bytes() for n in sorted(os.listdir(self.dir))}
+        files["cred"] = Path(self.home_creds, CRED_NAME).read_bytes()
+        files["cred-ino"] = os.lstat(os.path.join(self.home_creds, CRED_NAME)).st_ino
+        files["logins"] = sorted(os.listdir(os.path.dirname(self.dir)))
+        return files
+
+    def test_a_failed_second_login_keeps_the_old_one(self):  # n1: "nothing changed" is true
+        before = self.old_login()
+        other = dict(ACCOUNT, sub="fixture-sub-2")
+        keychain = KIMI_SOURCE.read_text().replace('storage = "file"', 'storage = "keyring"', 1)
+
+        def gone(argv, env, cwd):
+            raise FileNotFoundError(2, "No such file or directory")
+        cases = {"exit 3": (FakeKimiLogin(rc=3, cred=cred_bytes("2", other)), 3),
+                 "no kimi": (gone, 127),
+                 "keychain": (FakeKimiLogin(source=keychain, cred=cred_bytes("2", other)), 1),
+                 "no account": (FakeKimiLogin(cred=cred_bytes(access_token="fixture-access-opaque")), 1)}
+        for name, (fake, rc) in cases.items():
+            with self.subTest(name):
+                out = io.StringIO()
+                code = login.login(self.config, self.state, "kimi", run_login=fake, out=out)
+                self.assertEqual(code, rc, out.getvalue())
+                self.assertEqual(self.snapshot(), before)
+                if rc != 1:
+                    self.assertIn("nothing changed", out.getvalue())
+
+    def test_a_busy_second_login_keeps_the_old_one(self):  # n1: no record is written before the lock
+        before = self.old_login()
+        other = dict(ACCOUNT, sub="fixture-sub-2")
+        with mock.patch.object(login, "LOCK_WAIT_S", 0.3), login.lock(self.state, "kimi", exclusive=False):
+            code, out, _ = self.login(FakeKimiLogin(cred=cred_bytes("2", other)))
+        self.assertEqual(code, 1)
+        self.assertIn("busy", out)
+        self.assertIn("nothing changed", out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_config_the_seat_cannot_run_is_refused_at_login(self):  # n1: not at the first run
+        before = self.old_login()
+        src = KIMI_SOURCE.read_text().replace('type = "kimi"', 'type = "kimi"\nenv = "x"', 1)
+        self.assertNotEqual(src, KIMI_SOURCE.read_text())
+        with self.assertRaises(kimiconf.KimiConfigError):
+            kimiconf.seat_config(src, KIMI_MODEL)
+        code, out, _ = self.login(FakeKimiLogin(source=src, cred=cred_bytes("2")))
+        self.assertEqual(code, 1, out)
+        self.assertIn("refused", out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_new_file_is_checked_before_the_old_credentials_go(self):  # n1: identity first
+        # Migration: credentials/ is bw's old link. The new file is swapped after it was read: the
+        # login is refused and the old link is not removed.
+        os.makedirs(os.path.dirname(self.home_creds))
+        os.symlink(os.path.join(self.user, "credentials"), self.home_creds)
+        real = login.lock
+        fakes = []
+
+        @contextlib.contextmanager
+        def swap(state, seat, exclusive, wait=True):
+            new = os.path.join(fakes[0].env["KIMI_CODE_HOME"], "credentials", CRED_NAME)
+            Path(new + ".x").write_bytes(cred_bytes("swapped"))
+            os.rename(new + ".x", new)
+            with real(state, seat, exclusive, wait) as held:
+                yield held
+        fakes.append(FakeKimiLogin())
+        with mock.patch.object(login, "lock", swap):
+            code, out, _ = self.login(fakes[0])
+        self.assertEqual(code, 1, out)
+        self.assertIn("nothing changed", out)
+        self.assertTrue(os.path.islink(self.home_creds))
+        self.assertFalse(os.path.lexists(os.path.join(self.dir, login.KEYS)))
+        self.user_untouched()
+
+    def test_a_publish_error_is_a_message_not_a_crash(self):  # n11
+        with mock.patch.object(login, "_publish", side_effect=OSError(28, "No space left on device")):
+            code, out, _ = self.login()
+        self.assertEqual(code, 1)
+        self.assertIn("No space left on device", out)
+        self.assertIn("bw seat login kimi", out)
+        self.assertEqual(os.listdir(os.path.dirname(self.dir)), [])  # the new login is not left behind
+
+    def test_a_tampered_logins_dir_is_a_message_not_a_crash(self):  # n11
+        os.makedirs(os.path.join(self.state, "seats"))
+        os.symlink(self.root, os.path.join(self.state, "seats", "logins"))
+        code, out, _ = self.login()
+        self.assertEqual(code, 1)
+        self.assertIn("tampered", out)
+
+    def test_a_stale_new_login_dir_is_removed(self):  # a crashed login may have left a token there
+        logins = os.path.dirname(self.dir)
+        os.makedirs(os.path.join(logins, ".new-kimi-0123456789abcdef", "credentials"))
+        Path(logins, ".new-kimi-0123456789abcdef", "credentials", CRED_NAME).write_bytes(cred_bytes("old"))
+        busy = os.path.join(logins, ".new-kimi-fedcba9876543210")
+        os.makedirs(busy)
+        fd = os.open(busy, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)  # another `bw seat login kimi` is still in its device-code step
+        code, out, _ = self.login()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(os.listdir(logins)), [".new-kimi-fedcba9876543210", "kimi"])
 
     def test_kimi_login_gets_a_minimal_env(self):  # n4
         with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "fixture-secret", "LC_ALL": "C", "LANG": "C",
@@ -417,10 +587,14 @@ class Login(Base):
         self.assertEqual(code, 1)
         self.assertIn("busy", out)
         self.assertFalse(os.path.lexists(os.path.join(self.home_creds, CRED_NAME)))
+        self.assertFalse(os.path.lexists(os.path.join(self.dir, login.KEYS)))
+        self.assertFalse(os.path.lexists(os.path.join(self.dir, login.ACCOUNT)))
+        self.assertEqual(os.listdir(os.path.dirname(self.dir)), [])
 
     def test_prints_what_it_runs_where_it_keeps_it_and_how_to_revoke(self):
-        _, out, _ = self.login()
+        _, out, fake = self.login()
         self.assertIn("kimi login", out)
+        self.assertIn(fake.env["KIMI_CODE_HOME"], out)
         self.assertIn(self.dir, out)
         self.assertIn(self.home_creds, out)
         self.assertIn("separate", out)
@@ -497,7 +671,7 @@ class Login(Base):
         code, out, _ = self.login(FakeKimiLogin(hostile=plant))
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.home_creds), [CRED_NAME])
-        self.assertTrue(os.path.exists(os.path.join(self.dir, "credentials", "other.json")))
+        self.assertFalse(os.path.lexists(os.path.join(self.dir, "credentials")))  # removed with the new dir
 
     def test_migration_removes_the_old_link_to_the_user_login(self):
         os.makedirs(self.home_creds)
@@ -569,6 +743,31 @@ class Lock(Base):
             with login.lock(self.state, "kimi", exclusive=False, wait=False) as b:
                 self.assertTrue(a and b)
 
+    def lock_path(self):
+        d = os.path.join(self.state, "seats", "login-locks")
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, "kimi.lock")
+
+    def test_a_fifo_at_the_lock_is_tampered_and_never_blocks(self):  # n11: O_NONBLOCK, a regular file only
+        os.mkfifo(self.lock_path())
+        with self.assertRaises(verify.Tampered):
+            with login.lock(self.state, "kimi", exclusive=True):
+                pass
+
+    def test_a_link_at_the_lock_is_tampered(self):
+        target = os.path.join(self.root, "elsewhere.lock")
+        Path(target).write_text("")
+        os.symlink(target, self.lock_path())
+        with self.assertRaises(verify.Tampered):
+            with login.lock(self.state, "kimi", exclusive=False):
+                pass
+
+    def test_a_dir_at_the_lock_is_tampered(self):
+        os.mkdir(self.lock_path())
+        with self.assertRaises(verify.Tampered):
+            with login.lock(self.state, "kimi", exclusive=False):
+                pass
+
 
 class Copy(Base):
     """The attack home gets a copy of the seat login; a changed copy goes back through write_seeds."""
@@ -634,6 +833,19 @@ class Copy(Base):
             self.copy_in()
         self.assertFalse(os.path.lexists(self.acred))
         self.user_untouched()
+
+    def test_copy_in_checks_the_named_file_before_it_prunes(self):  # n2: never delete a new login
+        creds = os.path.dirname(self.cred)
+        Path(creds, "other.json").write_bytes(cred_bytes("other"))
+        os.unlink(self.cred)
+        os.mkfifo(self.cred)
+        with self.assertRaises(OSError):
+            login.copy_in(self.state, self.attack, "kimi", KIMI_MODEL, self.seed_text)
+        self.assertTrue(os.path.exists(os.path.join(creds, "other.json")))
+        os.unlink(self.cred)
+        with self.assertRaises(login.NoLogin):
+            login.copy_in(self.state, self.attack, "kimi", KIMI_MODEL, self.seed_text)
+        self.assertTrue(os.path.exists(os.path.join(creds, "other.json")))
 
     def test_copy_in_link_refused(self):
         os.unlink(self.cred); os.symlink(self.user_cred, self.cred)

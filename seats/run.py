@@ -7,6 +7,7 @@ row follows on every path (lead/runs.py); a refusal before that point writes no 
 the CLI's own status, 124 on the wall-clock cap, 75 when bw refuses or cannot start the seat.
 """
 import argparse
+import contextlib
 import os
 import shutil
 import socket
@@ -252,7 +253,8 @@ class _Run:
         if self.opts["attack"] and verify.check_token(self.state, self.seat, self.now()):
             return None
         key = verify.seat_key(self.config, self.state, self.seat, self.run, seed=self.seed)  # read once
-        if verify._status(self.state, self.seat, key)[0] is not None:
+        # run_seat checked the login just before (login_missing); check_run checks it again under the lock
+        if verify._status(self.state, self.seat, key, login_checked=True)[0] is not None:
             return None
         if key.get("runtime_version") == "unreadable":
             return f"unverified: {self.runtime} version unreadable"
@@ -276,14 +278,20 @@ class _Run:
 
     def home(self, project):
         """Step 5: the seat home and the scratch dir, removed at the end. A seat with its own login holds
-        that login's lock shared for the whole run (S4): the attack's copy-back and `bw seat login` wait
-        for it, and a run started while they hold it is refused as busy."""
+        that login's lock EXCLUSIVE from the credential check through the CLI's exit (S4, n3): runs in
+        two worktrees share the seat home's credentials/, so one run at a time per seat. A run waits up
+        to login.LOCK_WAIT_S for another run, the attack, or `bw seat login`, then is refused as busy."""
         if not self.adapter.own_login:
             return self._home(project)
-        with login.lock(self.state, self.seat, exclusive=False, wait=False) as held:
-            if not held:
-                return self.refuse("busy: the seat login is in use (bw seat verify or bw seat login)",
-                                   project.worktree)
+        held = contextlib.ExitStack()
+        try:
+            taken = held.enter_context(login.lock(self.state, self.seat, exclusive=True))
+        except OSError as e:  # a link, a FIFO, or a dir at the lock: a refusal, never a crash
+            return self.refuse(f"sandbox: seat home tampered: {safe(e)}", project.worktree)
+        with held:
+            if not taken:
+                return self.refuse(f"busy: the seat login was in use for over {login.LOCK_WAIT_S} s (another "
+                                   "kimi run, bw seat verify, or bw seat login)", project.worktree)
             return self._home(project)
 
     def _home(self, project):
@@ -446,7 +454,7 @@ def run_seat(config, state, seat, prompt, *, target=None, brief=False, brief_fil
         return stand_in(why) if can_stand_in else refused
     missing = adapters.login_missing(config, state, seat, os.environ)
     if missing:
-        return attempt.refuse(missing)
+        return attempt.refuse(f"sandbox: {missing}" if missing.startswith(login.TAMPERED) else missing)
     result = attempt.locked()
     if result.ran and result.reason == "usage cap" and can_stand_in:
         # The original ran and has its own row: no extra `ran: false` row for it.

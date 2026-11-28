@@ -130,7 +130,10 @@ class Cli(unittest.TestCase):
         code, out, err = self.main(["login", "kimi"], login_run=fake)
         self.assertEqual(code, 0, out + err)
         self.assertEqual(fake.argv, ["kimi", "login"])
-        self.assertEqual(fake.env["KIMI_CODE_HOME"], os.path.join(self.state, "seats", "logins", "kimi"))
+        new = fake.env["KIMI_CODE_HOME"]  # a new dir beside the login dir, published after the login (n1)
+        self.assertEqual(os.path.dirname(new), os.path.join(self.state, "seats", "logins"))
+        self.assertTrue(os.path.basename(new).startswith(".new-kimi-"), new)
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "seats", "logins", "kimi", "config.toml")))
         self.assertIn("kimi login", out)
         self.assertTrue(os.path.isfile(os.path.join(self.state, "seats", "homes", "kimi", "credentials",
                                                     tsl.CRED_NAME)))
@@ -383,6 +386,48 @@ class Cli(unittest.TestCase):
         vs.assert_not_called()
         self.assertEqual(code, 0)
         self.assertIn("seat astra: pending — ", out)
+
+    def tamper_home(self, seat):
+        """The seat home is a link: every seat key for it raises Tampered."""
+        import shutil
+        home = os.path.join(self.state, "seats", "homes", seat)
+        shutil.rmtree(home, ignore_errors=True)
+        os.makedirs(os.path.dirname(home), exist_ok=True)
+        os.symlink(self.tmp.name if hasattr(self, "tmp") else "/", home)
+
+    def test_cli_verify_all_tampered_home_is_one_line_and_the_rest_run(self):  # n11
+        from seats import verify
+        called = []
+        self.tamper_home("astra")
+        with mock.patch.object(verify, "verify_seat", side_effect=lambda c, s, seat, run=None: (
+                called.append(seat) or (True, "bw: recorded"))):
+            code, out, err = self.main(["verify", "--all"], run=self.fake)
+        self.assertEqual(code, 1)
+        self.assertIn("seat astra: not recorded — seat home tampered", out)
+        self.assertNotIn("astra", called)
+        self.assertEqual(called, [n for n in verify.seat_items(self.config) if n != "astra"])
+
+    def test_cli_verify_a_raising_attack_is_one_line(self):  # n11: a rare OSError never stops the loop
+        from seats import verify
+        called = []
+
+        def fake_verify(config, state, seat, run=None):
+            called.append(seat)
+            if seat == "astra":
+                raise verify.Tampered("login-locks/astra.lock")
+            return True, "bw: recorded"
+        with mock.patch.object(verify, "verify_seat", side_effect=fake_verify):
+            code, out, _ = self.main(["verify", "--all"], run=self.fake)
+        self.assertEqual(code, 1)
+        self.assertIn("seat astra: not recorded — seat home tampered: login-locks/astra.lock", out)
+        self.assertEqual(called, verify.seat_items(self.config))
+
+    def test_cli_verify_changed_tampered_home_is_one_line(self):  # n11
+        from seats import verify
+        self.tamper_home("astra")
+        with mock.patch.object(verify, "verify_seat", return_value=(True, "bw: recorded")):
+            code, out, err = self.main(["verify", "--changed"], run=self.fake)
+        self.assertIn("seat astra: pending — seat home tampered", out)
 
     def test_bw_doc_lists_verify(self):
         bw = load_module("bw_seat_cli_verify", ROOT / "bin" / "bw")

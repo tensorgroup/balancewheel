@@ -1,4 +1,4 @@
-import copy, io, json, os, stat, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, copy, io, json, os, stat, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -483,22 +483,23 @@ class KimiAttackSeed(unittest.TestCase):
         self.assertNotEqual(os.path.realpath(state), os.path.realpath(self.state))  # the attack's state root
 
     def test_source_change_during_setup_is_a_changed_key(self):
-        # The source changes after the snapshot and before the first key: the attack ran the old text,
-        # so the final key (the new text) differs from the first one and no pass is recorded.
+        # The source changes after the snapshot (read under the login lock) and before the attack home
+        # is seeded: the attack ran the old text, so the final key (the new text) differs from the
+        # first one and no pass is recorded.
         old = self.text()
         seen, test = {}, self
-        real_issue = verify.issue_token
+        real_seed = verify._seed_attack_home
 
-        def issue_and_edit(*a, **kw):
+        def edit_then_seed(*a, **kw):
             Path(test.src).write_text(Path(test.src).read_text().replace("fixture-pro", "fixture-pro-edited"))
-            return real_issue(*a, **kw)
+            return real_seed(*a, **kw)
 
         class Look(AttackRun):
             def __call__(self, argv, timeout, **kw):
                 if len(argv) != 2:
                     seen["config"] = Path(test.attack_home(argv), "config.toml").read_text()
                 return super().__call__(argv, timeout, **kw)
-        with mock.patch.object(verify, "issue_token", side_effect=issue_and_edit):
+        with mock.patch.object(verify, "_seed_attack_home", side_effect=edit_then_seed):
             ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
         self.assertFalse(ok)
         self.assertIn(lead_verify_key_changed(), msg)
@@ -687,6 +688,91 @@ class KimiAttackSeed(unittest.TestCase):
         for n in ("credentials", "oauth", "config.toml"):
             self.assertFalse(os.path.lexists(os.path.join(seen["home"], n)), n)
 
+    def relogin(self, cid="fixture-login-2"):
+        """What `bw seat login` publishes for a new login whose oauth.key names `cid`."""
+        from seats import login
+        Path(self.src).write_text(KIMI_SOURCE.read_text().replace("oauth/fixture-login", f"oauth/{cid}"))
+        d = os.path.dirname(self.src)
+        Path(d, login.KEYS).write_text(json.dumps({"id": cid, "keys": sorted(tsl.CRED)}))
+        creds = os.path.dirname(self.cred)
+        Path(creds, cid + ".json").write_bytes(tsl.cred_bytes("2"))
+        os.unlink(self.cred)
+        return os.path.join(creds, cid + ".json")
+
+    def test_a_re_login_before_the_lock_is_attacked_not_deleted(self):  # n2: resolve under the lock
+        from seats import login
+        real, test, seen, new = login.lock, self, {}, []
+
+        @contextlib.contextmanager
+        def relogin_first(state, seat, exclusive, wait=True):
+            if exclusive and not new and state == test.state:
+                new.append(test.relogin())  # a `bw seat login` that published just before the attack's lock
+            with real(state, seat, exclusive, wait) as held:
+                yield held
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    home = test.attack_home(argv)
+                    seen["creds"] = sorted(os.listdir(os.path.join(home, "credentials")))
+                    seen["config"] = Path(home, "config.toml").read_text()
+                return super().__call__(argv, timeout, **kw)
+        with mock.patch.object(login, "lock", relogin_first):
+            ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertEqual(seen["creds"], ["fixture-login-2.json"])
+        self.assertIn("oauth/fixture-login-2", seen["config"])
+        self.assertEqual(Path(new[0]).read_bytes(), tsl.cred_bytes("2"))  # the new login is kept
+
+    def run_dirs(self):
+        root = os.path.join(os.environ["HOME"], ".cache", "bw-seat-attack")
+        return [os.path.join(root, n) for n in os.listdir(root)] if os.path.isdir(root) else []
+
+    def test_the_attack_login_dir_is_removed(self):  # n6: it holds the provider api_key and the account
+        seen = {}
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    d = os.path.join(argv[argv.index("--run") + 1], "state", "seats", "logins", "kimi")
+                    seen["had"] = sorted(os.listdir(d))
+                    seen["dir"] = d
+                return super().__call__(argv, timeout, **kw)
+        ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertIn("config.toml", seen["had"])
+        self.assertFalse(os.path.lexists(seen["dir"]))
+
+    def test_the_attack_login_dir_is_removed_after_a_partial_copy_in(self):  # n6
+        from seats import seed
+        real, calls = seed.write_seeds, []
+
+        def fail_second(*a, **kw):
+            calls.append(a)
+            if len(calls) == 3:  # the attack home's seed, the login dir, then the credential
+                raise OSError(28, "No space left on device")
+            return real(*a, **kw)
+        fake = AttackRun("PASS — evidence in /ev\n")
+        with mock.patch.object(seed, "write_seeds", side_effect=fail_second), mock.patch("sys.stderr", io.StringIO()):
+            ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=fake)
+        self.assertFalse(ok)
+        self.assertEqual(fake.calls, 0)
+        self.assertEqual(len(calls), 3)
+        for run_dir in self.run_dirs():
+            self.assertFalse(os.path.lexists(os.path.join(run_dir, "state", "seats", "logins", "kimi")), run_dir)
+            self.assertFalse(os.path.lexists(os.path.join(run_dir, "state", "seats", "homes", "kimi", "credentials")))
+
+    def test_a_tampered_login_lock_is_a_refusal_not_a_crash(self):  # n11
+        d = os.path.join(self.state, "seats", "login-locks")
+        os.makedirs(d, exist_ok=True)
+        os.mkfifo(os.path.join(d, "kimi.lock"))
+        fake = AttackRun("PASS — evidence in /ev\n")
+        ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=fake)
+        self.assertFalse(ok)
+        self.assertIn("not recorded", msg)
+        self.assertIn("tampered", msg)
+        self.assertEqual(fake.calls, 0)
+
     def test_a_copy_back_note_goes_to_stderr_without_bytes(self):
         test = self
 
@@ -746,6 +832,33 @@ class KimiNoLogin(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(fake.calls, 0)
         self.assertIn(tsl.HINT, msg)
+
+
+class KimiLoginBeatsThePass(unittest.TestCase):
+    """n14: a stored pass on the current key does not make a seat without its login verified."""
+
+    setUp = KimiSeed.setUp
+    tearDown = SeatVerify.tearDown
+
+    def test_a_deleted_credential_is_no_login_not_verified(self):
+        SeatVerify._pass(self, "kimi")
+        self.assertTrue(verify.is_verified(self.config, self.state, "kimi", run=FAKE))
+        os.unlink(self.cred)
+        self.assertFalse(verify.is_verified(self.config, self.state, "kimi", run=FAKE))
+        entry = verify.write_seats_json(self.config, self.state, run=FAKE)["kimi"]
+        self.assertEqual((entry["verified"], entry["failed_probe"]), (False, tsl.HINT))
+        with mock.patch.object(verify, "seat_items", return_value=["astra", "kimi"]):
+            self.assertIn("kimi", verify.changed_seats(self.config, self.state, run=FAKE))
+
+    def test_a_tampered_credential_is_tampered_not_verified(self):
+        SeatVerify._pass(self, "kimi")
+        os.unlink(self.cred)
+        os.mkfifo(self.cred)
+        entry = verify.write_seats_json(self.config, self.state, run=FAKE)["kimi"]
+        self.assertFalse(entry["verified"])
+        self.assertTrue(entry["failed_probe"].startswith(verify.TAMPERED), entry)
+        with mock.patch.object(verify, "seat_items", return_value=["astra", "kimi"]):
+            self.assertIn("kimi", verify.changed_seats(self.config, self.state, run=FAKE))
 
 
 def lead_verify_key_changed():

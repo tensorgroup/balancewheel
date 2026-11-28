@@ -485,7 +485,9 @@ class SeatRun(unittest.TestCase):
         self.assertEqual((r.exit_code, r.reason), (75, "no login: run `bw seat login kimi`"))
         self.assertIsNone(self.fake.argv)
 
-    def test_kimi_run_holds_the_login_lock_shared(self):
+    def test_kimi_run_holds_the_login_lock_exclusive(self):
+        # n3: one kimi run at a time per seat, from check_run through the CLI's exit: two runs in two
+        # worktrees share credentials/, so one could swap the file after the other's check.
         self.kimi()
         from seats import login
         seen = {}
@@ -500,19 +502,47 @@ class SeatRun(unittest.TestCase):
             return real(argv, timeout, **kw)
         r = run.run_seat(self.config, self.state, "kimi", "review x", target=self.wt, run=look, say=self.said.append)
         self.assertTrue(r.ok, r.reason)
-        self.assertEqual(seen, {"attack could start": False, "second run could start": True})
+        self.assertEqual(seen, {"attack could start": False, "second run could start": False})
 
     def test_kimi_busy_while_the_attack_holds_the_login(self):
         self.kimi()
         from seats import login
-        with login.lock(self.state, "kimi", exclusive=True):
+        with mock.patch.object(login, "LOCK_WAIT_S", 0.3), login.lock(self.state, "kimi", exclusive=True):
             r = self.seat("kimi")
         self.assertEqual((r.exit_code, r.ran), (75, False))
         self.assertTrue(r.reason.startswith("busy"), r.reason)
         self.assertIsNone(self.fake.argv)
 
+    def test_a_second_kimi_run_waits_for_the_first(self):
+        # A run that holds the lock for less than LOCK_WAIT_S: the second one waits, then runs.
+        self.kimi()
+        from seats import login
+        import threading
+        done = threading.Event()
+
+        def hold():
+            with login.lock(self.state, "kimi", exclusive=True):
+                done.wait(0.5)
+        t = threading.Thread(target=hold)
+        with mock.patch.object(login, "LOCK_WAIT_S", 10):
+            t.start()
+            time.sleep(0.1)
+            r = self.seat("kimi")
+        t.join()
+        self.assertTrue(r.ok, r.reason)
+
+    def test_kimi_tampered_login_lock_is_a_refusal(self):  # n11: never an uncaught OSError
+        self.kimi()
+        d = os.path.join(self.state, "seats", "login-locks")
+        os.makedirs(d, exist_ok=True)
+        os.mkfifo(os.path.join(d, "kimi.lock"))
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.ran), (75, False))
+        self.assertIn("tampered", r.reason)
+        self.assertIsNone(self.fake.argv)
+
     def test_kimi_run_keeps_other_regular_credential_entries(self):
-        # A run holds the login lock shared: another run's refresh temp file there is not its to remove.
+        # A run never prunes credentials/: kimi's own refresh temp file there is not its to remove.
         self.kimi()
         creds = os.path.dirname(self.kimi_cred)
         Path(creds, "stale.tmp").write_text("x")
