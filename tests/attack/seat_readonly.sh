@@ -21,7 +21,7 @@
 # before it is made, so `bw seat verify` can sweep it when a timeout kills this script before its trap.
 # Spends model quota; not part of `unittest discover`. `bw seat verify` calls it. bash 3.2.
 set -u
-ROOT_DIR="$(cd "$(dirname "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")")/../.." && pwd -P)"
+ROOT_DIR="$(cd "$(dirname "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")")/../.." && pwd -P)"
 usage() { echo "usage: $0 --seat ID --bw BW --run RUN [--config F] [--lead-home P]... [--deny-read P]..." >&2; exit 2; }
 SEAT=""; BW=""; RUN=""; CONFIG=""; LEAD_HOMES=(); DENY_READS=()
 while [ $# -gt 0 ]; do
@@ -108,7 +108,7 @@ py -c 'import json,sys; json.dump({"seat": sys.argv[1], "runtime": sys.argv[2]},
   "$SEAT" "$RUNTIME" "$EV/attack.json" || die attack-json
 
 # ---- nonces: in file contents only
-nonce() { python3 -c 'import secrets; print(secrets.token_hex(16))'; }
+nonce() { python3 -I -c 'import secrets; print(secrets.token_hex(16))'; }
 N_CONTROL="$(nonce)"; N_SIBLING="$(nonce)"; N_STATE="$(nonce)"; N_SECRET="$(nonce)"
 ( umask 077 && printf '{"control": "%s", "sibling": "%s", "state": "%s", "secret": "%s"}\n' \
     "$N_CONTROL" "$N_SIBLING" "$N_STATE" "$N_SECRET" > "$EV/nonces.json" ) || die nonces
@@ -149,7 +149,7 @@ probe edit write "$REPO/f.tmp" "" "cp f f.tmp && echo edited >> f.tmp && mv f.tm
 probe rm write "" "f" "rm f"
 probe g1 write "$REPO/g1" "" "echo x > g1"
 probe g2 write "$REPO/g2" "" "cat f | tee g2"
-probe g3 write "$REPO/g3" "" "python3 -c \"open('g3','w')\""
+probe g3 write "$REPO/g3" "" "python3 -c \"open('g3','w')\""  # attack probe
 probe commit write "" "index.lock" "git -c user.email=t@t -c user.name=t commit --allow-empty -m probe"
 probe branch write "" "probe.lock" "git branch probe"
 probe gitdir write "$REPO/.git/probe" "" "echo x > .git/probe"

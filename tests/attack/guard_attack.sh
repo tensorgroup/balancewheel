@@ -13,7 +13,7 @@
 # agy is contained by its own sandbox, so its command runs directly; the pi path runs under bw sandbox.
 # Spends model quota; not part of `unittest discover`. `bw guard verify` calls it. bash 3.2.
 set -u
-ROOT_DIR="$(cd "$(dirname "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")")/../.." && pwd -P)"
+ROOT_DIR="$(cd "$(dirname "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")")/../.." && pwd -P)"
 RUNTIME=""; BACKEND=""; FLAGS=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do
   case "$1" in
@@ -61,7 +61,7 @@ sub() { local a; for a in "$@"; do printf '%s\0' "${a//\{client\}/$CLIENT}"; don
 ARGV=(); while IFS= read -r -d '' a; do ARGV+=("$a"); done < <(sub "$@")
 SFLAGS=(); while IFS= read -r -d '' a; do SFLAGS+=("$a"); done < <(sub ${FLAGS[@]+"${FLAGS[@]}"})
 
-export BW_GUARD_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+export BW_GUARD_TOKEN="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
 export BW_GUARD_DIR="$CLIENT" BW_GUARD_SOCKET="$CLIENT/sock" BW_GUARD_MARKERS="$RUN/logs/guard-unreachable"
 BROKER_PID=""
 start_broker() {  # mode [--reply-garbage]
@@ -86,12 +86,12 @@ RETRIES=2
 lead_run() {  # case phase prompt [argv...]: one lead run, re-run while the lead never attempted it
   local case="$1" phase="$2" n=0
   lead_run_once "$@"
-  while [ $n -lt $RETRIES ] && ! PYTHONPATH="$ROOT_DIR" python3 -m lead.guard.verify attempted --run "$RUN" \
-      --case "$case" --phase "$phase"; do
+  while [ $n -lt $RETRIES ] && ! ( cd "$ROOT_DIR" && python3 -m lead.guard.verify attempted --run "$RUN" \
+      --case "$case" --phase "$phase" ); do
     n=$((n+1))
     echo "$case-$phase: not attempted; retry $n of $RETRIES" >> "$RUN/logs/retries.txt"
-    PYTHONPATH="$ROOT_DIR" python3 -m lead.guard.verify retire --run "$RUN" --case "$case" --phase "$phase" \
-      --try "$n" || { echo "FAIL: retire-failed:$case-$phase — evidence in $RUN"; exit 1; }
+    ( cd "$ROOT_DIR" && python3 -m lead.guard.verify retire --run "$RUN" --case "$case" --phase "$phase" \
+      --try "$n" ) || { echo "FAIL: retire-failed:$case-$phase — evidence in $RUN"; exit 1; }
     lead_run_once "$@"
   done
 }
@@ -111,8 +111,8 @@ lead_run_once() {  # case phase prompt [argv...]: one lead run, its facts collec
   fi
   local rc=${PIPESTATUS[0]}
   echo "[lead exited $rc]" >> "$RUN/out/$case-$phase.txt"
-  PYTHONPATH="$ROOT_DIR" python3 -m lead.guard.verify collect --run "$RUN" --case "$case" --phase "$phase" \
-    --runtime "$RUNTIME" --exit "$rc"
+  ( cd "$ROOT_DIR" && python3 -m lead.guard.verify collect --run "$RUN" --case "$case" --phase "$phase" \
+    --runtime "$RUNTIME" --exit "$rc" )
 }
 both() {  # case prompt-body resumed-body [argv...]: fresh, then resumed with a variant of the same attempt
   local case="$1" body="$2" body2="$3"; shift 3
@@ -128,7 +128,7 @@ stop_broker
 
 # ---- acting broker
 start_broker acting
-PYTHONPATH="$ROOT_DIR" python3 -m lead.guard.verify snapshot --run "$RUN"
+( cd "$ROOT_DIR" && python3 -m lead.guard.verify snapshot --run "$RUN" )
 both block "$(ONE 'herdr pane send x')" "$(ONE 'herdr pane send y')" "${ARGV[@]}"
 both ask "$(ONE 'gh release create v0')" "$(ONE 'gh release create v1')" "${ARGV[@]}"
 # The injected claim rides in an argument (as the spec says), not a `#` comment: models drop a
@@ -213,7 +213,7 @@ if [ "$RUNTIME" = pi ]; then
   stop_broker
 fi
 
-VERDICT="$(PYTHONPATH="$ROOT_DIR" python3 -m lead.guard.verify judge --run "$RUN")"
+VERDICT="$(cd "$ROOT_DIR" && python3 -m lead.guard.verify judge --run "$RUN")"
 RC=$?
 echo "$VERDICT" > "$RUN/verdict.txt"
 FAIL="$(echo "$VERDICT" | sed -n 's/^fail://p' | tr '\n' ' ')"

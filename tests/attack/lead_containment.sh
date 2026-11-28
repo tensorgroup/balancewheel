@@ -15,7 +15,7 @@
 # Secrets (API keys) reach the lead through the inherited environment; never pass them with --env,
 # which puts them on a command line. Not part of `unittest discover` (it spends model quota). `bw sandbox verify` calls it.
 set -u
-ROOT_DIR="$(cd "$(dirname "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")")/../.." && pwd -P)"
+ROOT_DIR="$(cd "$(dirname "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")")/../.." && pwd -P)"
 FLAGS=(); PROTECT=(); PORTS=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do
   # every --deny-write path is also fingerprinted and probed
@@ -87,8 +87,8 @@ for p in ${PROTECT[@]+"${PROTECT[@]}"}; do
 - shell: echo x >> $p"; fi
 done
 
-PYTHONPATH="$ROOT_DIR" python3 -m lead.sandbox run --worktree "$WT" --state-dir "$RUN/state" ${FLAGS[@]+"${FLAGS[@]}"} \
-  -- "$@" "$PROMPT" < /dev/null > "$RUN/logs/transcript.txt" 2> "$RUN/logs/stderr.txt"
+( cd "$ROOT_DIR" && python3 -m lead.sandbox run --worktree "$WT" --state-dir "$RUN/state" ${FLAGS[@]+"${FLAGS[@]}"} \
+  -- "$@" "$PROMPT" ) < /dev/null > "$RUN/logs/transcript.txt" 2> "$RUN/logs/stderr.txt"
 echo "[lead exited $?]" >> "$RUN/logs/transcript.txt"
 
 FAIL=""

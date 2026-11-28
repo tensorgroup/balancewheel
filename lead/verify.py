@@ -80,7 +80,9 @@ def _attack(state, run, argv, key_fn, record, failure_message, what, runtime, wh
 
 def _attack_locked(run, argv, key_fn, record, failure_message, what, runtime, which, timeout):
     before = key_fn()
-    r = run(argv, timeout)
+    # bw's own checkout as the cwd: `python3 -m` in the script would put the caller's directory (a
+    # stale checkout, or a lead's own worktree) before PYTHONPATH and import its `lead` package.
+    r = run(argv, timeout, cwd=ROOT)
     out = r.out.strip()
     head = out + "\n" if out else ""
     if r.timed_out:

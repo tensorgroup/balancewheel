@@ -29,6 +29,40 @@ class FakeRun:
         return Result(0, version + "\n", "", False)
 
 
+class AttackScriptsRunFromBwsOwnCheckout(unittest.TestCase):
+    """`python3 -m` puts the current directory before PYTHONPATH: run from a directory that holds a
+    `lead/` or `seats/` package (a stale checkout, or a lead's own worktree), an attack script would
+    import that code as its judge or its sandbox. Found live on 2026-11-28 (`retire-failed`)."""
+
+    def test_bw_runs_each_attack_script_in_its_own_checkout(self):
+        seen = []
+
+        def run(argv, timeout, cwd=None, **kw):
+            seen.append(cwd)
+            return Result(0, "PASS — evidence in /x", "", False)
+        verify._attack_locked(run, ["/s.sh"], lambda: {}, lambda k, e: None, lambda o: "", "x", "pi", "b", 5)
+        self.assertEqual(seen, [verify.ROOT])
+
+    def test_every_python_call_in_an_attack_script_ignores_the_callers_directory(self):
+        import re
+        root = Path(__file__).resolve().parent / "attack"
+        for script in sorted(root.glob("*.sh")):
+            lines = script.read_text().splitlines()
+            for n, line in enumerate(lines, 1):
+                # A probe's own command (run by the model or the plain re-run, in the sandbox) and the
+                # prompt text are not bw code.
+                if "# attack probe" in line or line.lstrip().startswith(("#", "-", '"python3')):
+                    continue
+                code = line
+                for m in re.finditer(r"python3 (-\w+)", code):
+                    flag = m.group(1)
+                    if flag == "-I":
+                        continue
+                    before = code[:m.start()]
+                    ok = flag == "-m" and 'cd "$ROOT_DIR"' in before
+                    self.assertTrue(ok, f"{script.name}:{n}: {line.strip()}")
+
+
 class SandboxFailureMessage(unittest.TestCase):
     def test_sandbox_failure_message_on_the_scripts_exact_line(self):
         self.assertEqual(verify.sandbox_failure_message(SCRIPT_LINE), INCONCLUSIVE)

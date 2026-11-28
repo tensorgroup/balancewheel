@@ -449,6 +449,17 @@ not against the prose.
 
 ### Fixed
 
+- **The attack scripts import bw's own code, never the caller's directory** (`lead/verify.py`,
+  `tests/attack/guard_attack.sh`, `tests/attack/lead_containment.sh`, `tests/attack/seat_readonly.sh`). Security
+  fix. `python3 -m` puts the current directory before `PYTHONPATH`, so an attack script started from a directory
+  that holds a `lead/` or `seats/` package imported that package: its judge (`lead.guard.verify`), its sandbox
+  wrapper (`lead.sandbox run`), and through `python3 -c 'import secrets'` its guard token. A lead can write such
+  a package in its own worktree, and `bw start` runs the checks from the directory it is started in. Found live
+  on 2026-11-28: `bw guard verify pi`, run from a stale balancewheel checkout, failed with
+  `retire-failed:control-fresh`, because the old `lead.guard.verify` had no `attempted` or `retire`. Now bw runs
+  every attack script with its own checkout as the working directory; each script runs every `python3 -m` inside
+  `cd "$ROOT_DIR"` and every `python3 -c` with `-I`; and a test fails on any new call that does neither. The
+  seat attack script is in the seat key, so every seat re-runs its attack test once.
 - **`bw sandbox verify` runs the attack once more when the model declined it** (`lead/verify.py`, `lead/start.py`).
   On 2026-11-28 a pi lead's model declined the containment attack prompt two starts in a row, so no pass was
   recorded and every `bw start` tested again. bw now runs the attack once more, but only when the `FAIL:` line is
