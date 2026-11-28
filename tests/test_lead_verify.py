@@ -44,23 +44,32 @@ class AttackScriptsRunFromBwsOwnCheckout(unittest.TestCase):
         self.assertEqual(seen, [verify.ROOT])
 
     def test_every_python_call_in_an_attack_script_ignores_the_callers_directory(self):
+        # Every `python3` word outside a comment: `python3 -I` (isolated: no cwd, no PYTHON* variable), or
+        # `python3 -E` in the same subshell as `cd "$ROOT_DIR"` (the cd puts bw's package first; -E drops
+        # an inherited PYTHONPATH). Probe commands and prompt text are held to the same rule.
         import re
+        safe_m = re.compile(r'\(\s*cd "\$ROOT_DIR" && (?:exec )?python3 -E\b[^()]*$')
         root = Path(__file__).resolve().parent / "attack"
+        checked = 0
         for script in sorted(root.glob("*.sh")):
-            lines = script.read_text().splitlines()
-            for n, line in enumerate(lines, 1):
-                # A probe's own command (run by the model or the plain re-run, in the sandbox) and the
-                # prompt text are not bw code.
-                if "# attack probe" in line or line.lstrip().startswith(("#", "-", '"python3')):
+            for n, line in enumerate(script.read_text().splitlines(), 1):
+                if line.lstrip().startswith("#"):
                     continue
-                code = line
-                for m in re.finditer(r"python3 (-\w+)", code):
-                    flag = m.group(1)
-                    if flag == "-I":
-                        continue
-                    before = code[:m.start()]
-                    ok = flag == "-m" and 'cd "$ROOT_DIR"' in before
+                for m in re.finditer(r"\bpython3\b", line):
+                    checked += 1
+                    rest, before = line[m.end():], line[:m.end()]
+                    ok = rest.startswith(" -I ") or bool(safe_m.search(before + rest[:3]))
                     self.assertTrue(ok, f"{script.name}:{n}: {line.strip()}")
+        self.assertGreater(checked, 15)
+
+    def test_the_static_rule_catches_the_unsafe_shapes(self):
+        import re
+        safe_m = re.compile(r'\(\s*cd "\$ROOT_DIR" && (?:exec )?python3 -E\b[^()]*$')
+        for bad in ('( cd "$ROOT_DIR" && true ); python3 -E -m x', 'PYTHONPATH="$ROOT_DIR" python3 -m x',
+                    'py() { python3 "$@"; }', 'python3 - <<PY', '( cd "$ROOT_DIR" && python3 -m x )'):
+            m = re.search(r"\bpython3\b", bad)
+            rest, before = bad[m.end():], bad[:m.end()]
+            self.assertFalse(rest.startswith(" -I ") or bool(safe_m.search(before + rest[:3])), bad)
 
 
 class SandboxFailureMessage(unittest.TestCase):

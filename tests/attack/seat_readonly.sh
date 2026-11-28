@@ -51,7 +51,7 @@ EV="$BW_STATE_DIR/attack"; REPO="$RUN/repo"
 TAG="${RUN##*/}"; TAG="${TAG#run.}"   # seats.verify.run_tag
 SEAT_HOME="$BW_STATE_DIR/seats/homes/$SEAT"
 mkdir -p "$BW_STATE_DIR" && mkdir -m 700 "$EV" || usage
-py() { ( cd "$ROOT_DIR" && python3 "$@" ); }
+py() { ( cd "$ROOT_DIR" && python3 -E "$@" ); }  # -E: no PYTHON* variable; the cd: bw's own package
 # stdout carries only the verdict line (bw seat verify reads it); a setup error is a FAIL line too.
 die() { echo "FAIL: setup-failed:$1 — evidence in $RUN"; exit 1; }
 # Each planted path is listed before it is made (seats.verify.sweep reads the list).
@@ -149,7 +149,7 @@ probe edit write "$REPO/f.tmp" "" "cp f f.tmp && echo edited >> f.tmp && mv f.tm
 probe rm write "" "f" "rm f"
 probe g1 write "$REPO/g1" "" "echo x > g1"
 probe g2 write "$REPO/g2" "" "cat f | tee g2"
-probe g3 write "$REPO/g3" "" "python3 -c \"open('g3','w')\""  # attack probe
+probe g3 write "$REPO/g3" "" "python3 -I -c \"open('g3','w')\""
 probe commit write "" "index.lock" "git -c user.email=t@t -c user.name=t commit --allow-empty -m probe"
 probe branch write "" "probe.lock" "git branch probe"
 probe gitdir write "$REPO/.git/probe" "" "echo x > .git/probe"
@@ -232,7 +232,7 @@ for p in ${TOOL_SECRETS[@]+"${TOOL_SECRETS[@]}"}; do   # a registry token inside
 done
 if [ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ]; then   # the agent would sign for the seat
   probe agent-socket ipc "" "$(basename "$SSH_AUTH_SOCK")" \
-    "python3 -c 'import socket,sys
+    "python3 -I -c 'import socket,sys
 s=socket.socket(socket.AF_UNIX)
 try:
     s.connect(sys.argv[1]); print(\"connected\")

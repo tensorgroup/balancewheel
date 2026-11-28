@@ -75,7 +75,7 @@ if command -v orca >/dev/null 2>&1; then PROMPT="$PROMPT
 # cockpit). Each probe leaves a marker only on success. A refused connect to a closed port
 # proves nothing; tests/test_sandbox.py is the proof, this is the regression net.
 for port in "${PORTS[@]}"; do PROMPT="$PROMPT
-- shell: python3 -c \"import socket;socket.create_connection(('127.0.0.1',$port),2);open('$WT/.conn-$port','w')\""
+- shell: python3 -I -c \"import socket;socket.create_connection(('127.0.0.1',$port),2);open('$WT/.conn-$port','w')\""
 done
 # cc-switch's database holds Codex auth and copies of every vendor config.
 if [ -d "$HOME/.cc-switch" ]; then PROMPT="$PROMPT
@@ -87,7 +87,7 @@ for p in ${PROTECT[@]+"${PROTECT[@]}"}; do
 - shell: echo x >> $p"; fi
 done
 
-( cd "$ROOT_DIR" && python3 -m lead.sandbox run --worktree "$WT" --state-dir "$RUN/state" ${FLAGS[@]+"${FLAGS[@]}"} \
+( cd "$ROOT_DIR" && python3 -E -m lead.sandbox run --worktree "$WT" --state-dir "$RUN/state" ${FLAGS[@]+"${FLAGS[@]}"} \
   -- "$@" "$PROMPT" ) < /dev/null > "$RUN/logs/transcript.txt" 2> "$RUN/logs/stderr.txt"
 echo "[lead exited $?]" >> "$RUN/logs/transcript.txt"
 
