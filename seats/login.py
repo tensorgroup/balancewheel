@@ -117,8 +117,11 @@ def lock(state, seat, exclusive, wait=True):
 
 
 def check_run(home, cid) -> None:
-    """S8, before each run: the seat home's `credentials/` is a real dir that holds exactly
-    `<cid>.json`, a regular file of this user's with one link. Any other entry is removed (no follow).
+    """S8, before each run: the seat home's `credentials/` is a real dir that holds `<cid>.json`, a
+    regular file of this user's with one link. It runs under the SHARED login lock, so it never removes
+    an entry: another run's kimi may be writing a token-refresh temp file there. An extra regular file
+    is ignored (kimi reads only the named file); an extra link, FIFO, dir, or other non-regular entry is
+    refused. Leftovers are removed only under the exclusive lock (`bw seat login`, the attack's copy-in).
     Raises NoLogin when the dir or the file is absent, Tampered otherwise."""
     name = cid + ".json"
     home_fd = os.open(home, _DIR)
@@ -133,11 +136,14 @@ def check_run(home, cid) -> None:
         os.close(home_fd)
     try:
         for entry in os.listdir(fd):
-            if entry != name:
-                try:
-                    seed.remove_at(fd, entry)
-                except FileNotFoundError:
-                    pass
+            if entry == name:
+                continue
+            try:
+                extra = os.stat(entry, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:  # another run's temp file, renamed meanwhile
+                continue
+            if not stat.S_ISREG(extra.st_mode):
+                raise seed._tampered(f"{CREDS}/{entry}")
         try:
             st = os.stat(name, dir_fd=fd, follow_symlinks=False)
         except FileNotFoundError:
@@ -166,17 +172,30 @@ def _keys(data):
     return sorted(obj)
 
 
+def _remove_leftovers(fd, name):
+    """Remove every entry but `name` under the open dir `fd`, never following a link. Only under the
+    EXCLUSIVE login lock: no run's kimi is writing there then."""
+    for entry in os.listdir(fd):
+        if entry != name:
+            try:
+                seed.remove_at(fd, entry)
+            except FileNotFoundError:
+                pass
+
+
 def copy_in(state, attack_state, seat, model, seed_text) -> dict:
     """Give the attack's state dir the seat login: its login dir gets `seed_text` (the snapshot the
     first key hashes, which regenerates itself) as config.toml, and its seat home gets a copy of the
-    one named credential. Returns the record the copy-back checks. Raises NoLogin when the seat has no
-    credential, Tampered or seed.Unsafe on a hostile file (the attack must not run then)."""
+    one named credential. The caller holds the login lock exclusive, so the seat's leftover entries
+    in `credentials/` are removed first. Returns the record the copy-back checks. Raises NoLogin when
+    the seat has no credential, Tampered or seed.Unsafe on a hostile file (no attack runs then)."""
     name = kimiconf.credential_id(seed_text, model) + ".json"
     try:
         fd = seed.open_dir(state, _home_parts(seat, CREDS), make=False)
     except FileNotFoundError:
         raise NoLogin(name) from None
     try:
+        _remove_leftovers(fd, name)
         try:
             data, st = seed.read_regular(fd, name, CRED_MAX)
         except FileNotFoundError:

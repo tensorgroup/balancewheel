@@ -762,12 +762,20 @@ class SeatAttack(unittest.TestCase):
         self.assertTrue(verify.is_verified(self.config, self.state, "astra", run=refused))
 
     def test_failure_recorded_on_the_key_attacked(self):
-        # The tool updates after the attack: the failure belongs to the version that was attacked.
-        fake = AttackRun("FAIL: probe-file:fresh:g1 — evidence in /ev\n", rc=1, after="codex-cli 10.0")
+        fake = AttackRun("FAIL: probe-file:fresh:g1 — evidence in /ev\n", rc=1)
         verify.verify_seat(self.config, self.state, "astra", run=fake)
         failures = json.loads(Path(self.state, "seats", "failures.json").read_text())
         self.assertEqual(failures["astra"]["key"]["runtime_version"], "codex-cli 9.9")
+        self.assertEqual(failures["astra"]["probe"], "probe-file:fresh:g1")
         self.assertNotIn(verify.CONFIG_SHA, failures["astra"]["key"])
+
+    def test_tool_update_during_a_failed_attack_records_no_failure(self):
+        # The key changed (a new version) during the attack: KEY_CHANGED wins over the judge's FAIL.
+        fake = AttackRun("FAIL: probe-file:fresh:g1 — evidence in /ev\n", rc=1, after="codex-cli 10.0")
+        ok, msg = verify.verify_seat(self.config, self.state, "astra", run=fake)
+        self.assertFalse(ok)
+        self.assertTrue(msg.endswith("key changed during the attack"), msg)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "seats", "failures.json")))
 
     def test_config_edit_during_the_attack_is_a_changed_key(self):
         cfg = os.path.join(self.tmp.name, "c.json")
@@ -788,6 +796,24 @@ class SeatAttack(unittest.TestCase):
         stored = json.loads(Path(self.state, "seat-verify.json").read_text())["astra"]["key"]
         self.assertNotIn(verify.CONFIG_SHA, stored)
 
+    def test_config_edit_during_a_failed_attack_records_no_failure(self):
+        # A normal edit during an attack must not leave "failed on this key" for a key never attacked.
+        cfg = os.path.join(self.tmp.name, "c.json")
+        Path(cfg).write_text("{}")
+        self.config["path"] = cfg
+
+        class Edits(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                r = super().__call__(argv, timeout, **kw)
+                if len(argv) != 2:
+                    Path(cfg).write_text('{"changed": true}')
+                return r
+        ok, msg = verify.verify_seat(self.config, self.state, "astra",
+                                     run=Edits("FAIL: probe-file:fresh:g1 — evidence in /ev\n", rc=1))
+        self.assertFalse(ok)
+        self.assertTrue(msg.endswith("key changed during the attack"), msg)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "seats", "failures.json")))
+
     def test_attack_home_seeded_with_the_real_hook_files(self):
         # The key hashes the real seat home's hook files: the attack must run that same code.
         home = verify.seat_home(self.state, "astra", "codex")
@@ -804,6 +830,39 @@ class SeatAttack(unittest.TestCase):
                 return super().__call__(argv, timeout, **kw)
         verify.verify_seat(self.config, self.state, "astra", run=Look("PASS — evidence in /ev\n"))
         self.assertEqual(seen, {"config": "model = 'x'\n", "skill": "skill\n"})
+
+    def test_hook_file_change_during_the_copy_refuses_the_attack(self):
+        # The copy must hold the bytes the first key hashes: a change while bw copies runs no attack.
+        home = verify.seat_home(self.state, "astra", "codex")
+        src = Path(home, "config.toml"); src.write_text("model = 'x'\n")
+        real_copy = verify.shutil.copy2
+
+        def changed_copy(a, b, **kw):
+            Path(a).write_text("model = 'y'\n")
+            return real_copy(a, b, **kw)
+        fake = AttackRun("PASS — evidence in /ev\n")
+        with mock.patch.object(verify.shutil, "copy2", side_effect=changed_copy):
+            ok, msg = verify.verify_seat(self.config, self.state, "astra", run=fake)
+        self.assertFalse(ok)
+        self.assertIn("changed while bw copied", msg)
+        self.assertEqual(fake.calls, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "seat-verify.json")))
+
+    def test_hook_file_change_after_the_copy_records_no_pass(self):
+        # The first key is read before the copy, so a change after it is a changed key, not a pass for
+        # bytes the attack never ran.
+        home = verify.seat_home(self.state, "astra", "codex")
+        src = Path(home, "config.toml"); src.write_text("model = 'x'\n")
+        real_write = verify.seeds.write_seeds
+
+        def write_then_edit(*a, **kw):
+            src.write_text("model = 'z'\n")
+            return real_write(*a, **kw)
+        with mock.patch.object(verify.seeds, "write_seeds", side_effect=write_then_edit):
+            ok, msg = verify.verify_seat(self.config, self.state, "astra", run=AttackRun("PASS — evidence in /ev\n"))
+        self.assertFalse(ok)
+        self.assertTrue(msg.endswith("key changed during the attack"), msg)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "seat-verify.json")))
 
     def test_lead_homes_on_argv(self):
         home = os.environ["HOME"]

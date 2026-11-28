@@ -170,13 +170,23 @@ class CheckRun(Base):
         self.check()
         self.assertEqual(Path(self.cred).read_bytes(), cred_bytes(access_token="fixture-access-1"))
 
-    def test_other_entries_removed_without_following(self):
+    def test_extra_regular_files_are_kept(self):
+        # Two kimi runs at once: one run's check must not delete the other's token-refresh temp file.
+        # Kimi reads only the named file, so an extra regular file is ignored, never removed (S8 runs
+        # under the shared login lock).
+        Path(self.creds, ".refresh.tmp").write_text("{}")
         Path(self.creds, "second.json").write_text("{}")
-        os.mkdir(os.path.join(self.creds, "sub")); Path(self.creds, "sub", "x").write_text("x")
-        os.symlink(self.user_cred, os.path.join(self.creds, "user.json"))
-        os.symlink(os.path.join(self.user, "credentials"), os.path.join(self.creds, "userdir"))
         self.check()
-        self.assertEqual(os.listdir(self.creds), [CRED_NAME])
+        self.assertEqual(sorted(os.listdir(self.creds)), sorted([CRED_NAME, ".refresh.tmp", "second.json"]))
+
+    def test_extra_link_fifo_or_dir_is_tampered_and_kept(self):
+        for make in (lambda p: os.symlink(self.user_cred, p), os.mkfifo, os.mkdir):
+            extra = os.path.join(self.creds, "extra")
+            make(extra)
+            with self.assertRaises(verify.Tampered):
+                self.check()
+            self.assertTrue(os.path.lexists(extra))  # nothing is removed under the shared lock
+            (os.rmdir if os.path.isdir(extra) and not os.path.islink(extra) else os.unlink)(extra)
         self.user_untouched()
 
     def test_missing_file_is_no_login(self):
@@ -457,6 +467,18 @@ class Copy(Base):
         self.copy_in()
         self.assertEqual(os.listdir(os.path.dirname(self.acred)), [CRED_NAME])
 
+    def test_copy_in_removes_leftovers_without_following(self):
+        # The copy-in holds the login lock exclusive (verify_seat): no run is using the dir, so the
+        # leftovers a crashed refresh left go here, links unlinked, never followed.
+        creds = os.path.dirname(self.cred)
+        Path(creds, ".refresh.tmp").write_text("{}")
+        os.mkdir(os.path.join(creds, "sub")); Path(creds, "sub", "x").write_text("x")
+        os.symlink(self.user_cred, os.path.join(creds, "user.json"))
+        os.symlink(os.path.join(self.user, "credentials"), os.path.join(creds, "userdir"))
+        self.copy_in()
+        self.assertEqual(os.listdir(creds), [CRED_NAME])
+        self.user_untouched()
+
     def copy_in_refused(self):
         with self.assertRaises((verify.Tampered, login.NoLogin, seed.Unsafe)):
             self.copy_in()
@@ -653,8 +675,11 @@ class NeverReadsTheUserKimiHome(Base):
 
     def test_attack_setup(self):
         attack = os.path.join(self.root, "attack", "state")
+        from lead.proc import Result
         seed_snapshot = verify.seed_texts(self.config, "kimi", self.state)
-        verify._seed_attack_home(self.config, self.state, attack, "kimi", "kimi", seed_snapshot)
+        hooks = verify.seat_key(self.config, self.state, "kimi", run=lambda argv, t, **kw: Result(0, "kimi 9\n", "", False),
+                                seed=seed_snapshot)["hook_files"]
+        verify._seed_attack_home(self.config, self.state, attack, "kimi", "kimi", seed_snapshot, hooks)
         self.assertEqual(self.opened, [])
 
     def test_bw_seat_login(self):

@@ -64,10 +64,12 @@ def _attack_locked(run, argv, key_fn, record, failure_message, what, runtime, wh
     head = out + "\n" if out else ""
     if r.timed_out:
         return False, head + f"bw: not recorded — the {what} attack timed out after {timeout} s"
-    if r.rc != 0 or not r.out.startswith("PASS"):
-        return False, head + "bw: " + failure_message(r.out)
+    # The final key comes before the verdict: a key that changed during the attack was never attacked,
+    # so neither a pass nor a failure belongs to it (the caller records no failure on KEY_CHANGED).
     if key_fn() != before:
         return False, head + "bw: " + KEY_CHANGED
+    if r.rc != 0 or not r.out.startswith("PASS"):
+        return False, head + "bw: " + failure_message(r.out)
     record(before, r.out.split("evidence in ")[-1].strip())
     return True, head + f"bw: recorded a {what} pass for {runtime} on {which}"
 

@@ -510,13 +510,23 @@ class SeatRun(unittest.TestCase):
         self.assertTrue(r.reason.startswith("busy"), r.reason)
         self.assertIsNone(self.fake.argv)
 
-    def test_kimi_run_removes_other_credential_entries(self):
+    def test_kimi_run_keeps_other_regular_credential_entries(self):
+        # A run holds the login lock shared: another run's refresh temp file there is not its to remove.
         self.kimi()
         creds = os.path.dirname(self.kimi_cred)
         Path(creds, "stale.tmp").write_text("x")
         r = self.seat("kimi")
         self.assertTrue(r.ok, r.reason)
-        self.assertEqual(os.listdir(creds), ["fixture-login.json"])
+        self.assertEqual(sorted(os.listdir(creds)), ["fixture-login.json", "stale.tmp"])
+
+    def test_kimi_run_refuses_a_link_beside_the_credential(self):
+        self.kimi()
+        creds = os.path.dirname(self.kimi_cred)
+        os.symlink(self.kimi_cred, os.path.join(creds, "extra.json"))
+        r = self.seat("kimi")
+        self.assertFalse(r.ok)
+        self.assertIn("tampered", r.reason)
+        self.assertTrue(os.path.lexists(os.path.join(creds, "extra.json")))
 
     def test_kimi_refreshed_credential_is_not_tampered(self):
         self.kimi()

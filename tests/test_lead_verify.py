@@ -127,6 +127,15 @@ class Verify(unittest.TestCase):
             self.assertIn("failed: key changed during the attack", msg)
             self.assertEqual(self.store(store), {})
 
+    def test_key_change_wins_over_a_fail_verdict(self):
+        # A key that changed during the attack was never attacked: KEY_CHANGED, not the judge's FAIL.
+        keys = iter(["k1", "k2"])
+        run = FakeRun("FAIL: probe-file:fresh:g1 — evidence in /x")
+        ok, msg = verify._attack(self.state, run, ["x.sh"], lambda: next(keys), lambda key, ev: None,
+                                 lambda out: "the seat attack failed", "seat", "pi", "sandbox-exec", timeout=7)
+        self.assertFalse(ok)
+        self.assertTrue(msg.endswith(verify.KEY_CHANGED), msg)
+
     def test_refusals_never_run_the_attack(self):
         run = FakeRun("PASS — evidence in /x")
         self.assertFalse(verify.sandbox_verify(CONFIG, self.state, "codex", run=run)[0])  # contained by itself

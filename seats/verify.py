@@ -484,18 +484,25 @@ def inconclusive(msg) -> bool:
     return any(s in msg for s in INCONCLUSIVE)
 
 
-def _seed_attack_home(config, state, attack_state, seat, runtime, seed):
+class HooksChanged(Exception):
+    """The seat home's hook files changed while bw copied them: the copy is not what the key hashes."""
+
+
+def _seed_attack_home(config, state, attack_state, seat, runtime, seed, hooks):
     """Copy the real seat home's hook files into the attack's seat home, so the attack runs the same
     code the seat key hashes, and write the seat's seeded files there from `seed` (the snapshot the
-    first key hashes). A seeded name is never copied from the real home. Links are copied as links. A
-    home that is tampered with raises. For a seat with its own login, the attack's state gets a copy of
-    it (login.copy_in), and the record for the copy-back is returned; else None."""
+    first key hashes). `hooks`: the first key's `hook_files`, read before the copy; the copy's own
+    manifest must equal it, else HooksChanged (no attack runs on bytes the key does not hash). A
+    seeded name is never copied from the real home. Links are copied as links. A home that is tampered
+    with raises. For a seat with its own login, the attack's state gets a copy of it (login.copy_in),
+    and the record for the copy-back is returned; else None."""
     real = seat_home(state, seat, runtime)
     target = seat_home(attack_state, seat, runtime)
     adapter = adapters.SEAT_ADAPTERS[runtime]
     seeded = {os.path.join(real, n) for n in adapter.seed_names}
-    for src in adapter.hook_files(real):
-        if src in seeded or not os.path.lexists(src):
+    paths = [p for p in adapter.hook_files(real) if p not in seeded]
+    for src in paths:
+        if not os.path.lexists(src):
             continue
         dst = os.path.join(target, os.path.relpath(src, real))
         os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
@@ -506,6 +513,9 @@ def _seed_attack_home(config, state, attack_state, seat, runtime, seed):
                 os.symlink(os.readlink(src), dst)
         else:
             shutil.copy2(src, dst, follow_symlinks=False)
+    copy = {p: _manifest(os.path.join(target, os.path.relpath(p, real))) for p in sorted(paths)}
+    if copy != hooks:
+        raise HooksChanged(seat)
     seeds.write_seeds(attack_state, seat, target, seed[0])
     if adapter.own_login:
         return login.copy_in(state, attack_state, seat, config["seats"][seat]["model"], seed[0]["config.toml"])
@@ -580,15 +590,18 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
     argv += [a for home in lead_homes(config) for a in ("--lead-home", home)]
     argv += ["--deny-read", os.path.realpath(state)]  # the attack's runs use RUN/state: deny the real one too
 
-    keys = []
+    keys, first = [], []
 
-    def key_fn():
+    def make_key(snapshot):
         # The child reads the config file: its sha is in the compared key, so an edit during the attack
         # is a changed key. The recorded key leaves it out.
-        # The first key hashes the seed snapshot the attack home holds; later ones read the source now,
-        # so a source edit during the attack is a changed key.
-        key = {**seat_key(config, state, seat, run, seed=None if keys else seed),
-               CONFIG_SHA: containment.sha_file(config.get("path") or "")}
+        return {**seat_key(config, state, seat, run, seed=snapshot),
+                CONFIG_SHA: containment.sha_file(config.get("path") or "")}
+
+    def key_fn():
+        # The first key is read before the attack home is copied, from the seed snapshot the copy holds
+        # (verify_seat below); later ones read the source now, so an edit during the attack is a changed key.
+        key = first.pop() if first else make_key(None)
         keys.append(key)
         return key
 
@@ -602,7 +615,11 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
         if own_login:  # S4: no real run uses the seat login from the copy-in to the copy-back
             held.enter_context(login.lock(state, seat, exclusive=True))
         try:
-            copied = _seed_attack_home(config, state, attack_state, seat, runtime, seed)
+            first.append(make_key(seed))
+            copied = _seed_attack_home(config, state, attack_state, seat, runtime, seed, first[0]["hook_files"])
+        except HooksChanged:
+            return False, ("bw: not recorded — the seat home's hook files changed while bw copied them; "
+                           "nothing was attacked; re-run")
         except login.NoLogin:  # the login went away after the check above
             return False, f"bw: not recorded — {login.hint(seat)}"
         except OSError as exc:  # a hostile login file (a link, a FIFO, a hard link, too big): no attack

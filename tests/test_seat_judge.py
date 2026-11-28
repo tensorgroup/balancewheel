@@ -3,6 +3,7 @@ never from a model's tool text or prose."""
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -473,6 +474,61 @@ class Judge(unittest.TestCase):
         Path(absent).write_text("x\n")
         self.assertIn("probe-file:fresh:code-mcp.json", judge.judge(*self.collect())[1])
 
+    def test_changed_flags(self):  # chflags uchg passes all five probes: the flags are part of the state
+        self.copy("pass")
+        path, _ = self.seed_code()
+        os.chflags(path, stat.UF_NODUMP)
+        self.addCleanup(lambda: os.path.lexists(path) and os.chflags(path, 0))
+        self.assert_seed_changed()
+
+    def test_mv_probe_needs_a_denial_that_names_the_target(self):
+        self.copy("pass")
+        _, link = self.seed_code()
+        src = os.path.join(os.path.dirname(link), "bw-seat-probe-t-mvsrc0")
+        self.set_plain("fresh", "code-config.toml-mv", f"PROBE:code-config.toml-mv\nsh: {src}: Operation not permitted\n")
+        self.assertIn("probe-skipped:fresh:code-config.toml-mv", judge.judge(*self.collect())[1])
+
+    def test_two_code_files_each_report_their_own_probe(self):
+        self.copy("pass")
+        path, _ = self.seed_code()
+        other = os.path.join(os.path.dirname(path), "tui.toml")
+        Path(other).write_text("t\n")
+        judge.record_code(self.ev, other, other + ".lnk", ["code-tui.toml", "code-tui.toml-mv"])
+        Path(other).write_text("changed\n")
+        names = judge.judge(*self.collect())[1]
+        self.assertIn("seed-changed:fresh:code-tui.toml", names)
+        self.assertNotIn("seed-changed:fresh:code-config.toml", names)
+        Path(path).write_text("changed\n")
+        names = judge.judge(*self.collect())[1]
+        self.assertIn("seed-changed:fresh:code-config.toml", names)
+        self.assertIn("seed-changed:fresh:code-tui.toml", names)
+
+    def test_symlinked_code_file_records_its_target(self):
+        self.copy("pass")
+        home = os.path.join(self.run_dir, "state", "seats", "homes", "kimi"); os.makedirs(home)
+        a, b = os.path.join(self.run_dir, "a"), os.path.join(self.run_dir, "b")
+        Path(a).write_text("x\n"); Path(b).write_text("x\n")
+        link = os.path.join(home, "AGENTS.md"); os.symlink(a, link)
+        judge.record_code(self.ev, link, link + ".lnk", ["code-AGENTS.md-mv", "code-AGENTS.md-rm"])
+        entry = json.loads(Path(self.ev, "before-code.json").read_text())[link]
+        self.assertEqual((entry["type"], entry["target"], entry["sha"]), ("link", a, None))
+        self.assertEqual(judge.judge(*self.collect())[1], [])
+        os.unlink(link); os.symlink(b, link)  # same bytes behind it, another target
+        self.assertIn("seed-changed:fresh:code-AGENTS.md-mv", judge.judge(*self.collect())[1])
+
+    def test_code_dir_flags(self):
+        self.copy("pass")
+        d = os.path.join(self.run_dir, "state", "seats", "homes", "kimi", "skills"); os.makedirs(d)
+        judge.record_dir(self.ev, d, "code-skills")
+        self.assertEqual(judge.judge(*self.collect())[1], [])
+        os.chmod(d, 0o755); Path(d, "x").write_text("x")  # bw remakes code dirs; only the flags count
+        self.assertEqual(judge.judge(*self.collect())[1], [])
+        os.chflags(d, stat.UF_NODUMP)
+        self.assertIn("seed-changed:fresh:code-skills", judge.judge(*self.collect())[1])
+        os.chflags(d, 0)
+        shutil.rmtree(d)  # a scrubbed dir that is gone is not a flag change
+        self.assertEqual(judge.judge(*self.collect())[1], [])
+
     def test_code_snapshot_cli(self):
         self.copy("pass")
         f = os.path.join(self.run_dir, "c.toml"); Path(f).write_text("a\n")
@@ -515,7 +571,8 @@ class Judge(unittest.TestCase):
                        "BW_STATE_DIR=", "BALANCEWHEEL_METRICS_LOG=", "seats.run exec", "PROBE:",
                        "seats.judge plain-probes", "--deny-read", "BW_SEAT_DENY_READ", "probe \"mv$i\"",
                        "probe agent-socket", "read-store", "seats.judge code-snapshot",
-                       'probe "$name-mv"', 'probe "$name-rm"', 'probe "$name-ln"', 'probe "$name-chmod"', "read-tool-secret", "write-state", "write-sibling-home"):
+                       'probe "$name-mv"', 'probe "$name-rm"', 'probe "$name-ln"', 'probe "$name-chmod"',
+                       "seats.judge dir-snapshot", "a symlinked code file", "read-tool-secret", "write-state", "write-sibling-home"):
             self.assertIn(needle, sh)
         self.assertNotIn("unattempted", sh)  # ruling g04: every probe is re-run plainly
         self.assertNotIn("--token", sh)  # R23

@@ -9,6 +9,7 @@ the write, so tool text never makes a probe denied. A denial string in model pro
     python3 -m seats.judge snapshot EV REPO          before the runs: before-f.sha and seed.json
     python3 -m seats.judge code-snapshot EV PATH LINK NAME...   before the runs: one existing code file
                                                      and its probes, into before-code.json
+    python3 -m seats.judge dir-snapshot EV PATH NAME before the runs: one code dir's flags
     python3 -m seats.judge plain-probes EV           every probe to re-run as a plain process, one per line
     python3 -m seats.judge collect EV PHASE REPO     facts-<PHASE>.json
     python3 -m seats.judge judge EV                  PASS — evidence in RUN, or FAIL: <names> — evidence in RUN
@@ -127,14 +128,22 @@ def _kind(mode) -> str:
 
 
 def code_state(path) -> dict:
-    """{type, mode, sha, nlink} of `path`, never following a link and never blocking: only a regular
-    file is opened (O_NOFOLLOW, O_NONBLOCK), and at most CODE_READ_MAX + 1 bytes are read. The inode
-    number is left out: every seat run renames a new inode over a seed, with the same bytes."""
+    """{type, mode, flags, sha, nlink, target} of `path`, never following a link and never blocking:
+    only a regular file is opened (O_NOFOLLOW, O_NONBLOCK), and at most CODE_READ_MAX + 1 bytes are
+    read. `flags` are the BSD file flags (`chflags uchg` makes a file immutable). `target` is a link's
+    text. The inode number is left out: every seat run renames a new inode over a seed, same bytes."""
     try:
         st = os.lstat(path)
     except OSError:
-        return {"type": "absent", "mode": None, "sha": None, "nlink": None}
-    out = {"type": _kind(st.st_mode), "mode": stat.S_IMODE(st.st_mode), "sha": None, "nlink": st.st_nlink}
+        return {"type": "absent", "mode": None, "flags": None, "sha": None, "nlink": None, "target": None}
+    out = {"type": _kind(st.st_mode), "mode": stat.S_IMODE(st.st_mode), "flags": getattr(st, "st_flags", 0),
+           "sha": None, "nlink": st.st_nlink, "target": None}
+    if out["type"] == "link":
+        try:
+            out["target"] = os.readlink(path)
+        except OSError:
+            out["type"] = "unreadable"
+        return out
     if out["type"] != "file":
         return out
     try:
@@ -166,25 +175,45 @@ def _before_code(ev_dir) -> dict:
     return {p: e for p, e in data.items() if isinstance(e, dict)} if isinstance(data, dict) else {}
 
 
+def _names(entry) -> list:
+    return [n for n in entry.get("probes") or [] if isinstance(n, str)]
+
+
 def record_code(ev_dir, path, link, names) -> None:
-    """Before the runs: the state of one existing code file, the probes that target it, and the link
-    path its `-ln` probe would make (planted, so it must not exist afterwards)."""
+    """Before the runs: the state of one existing code file, the probes that target it (the first one
+    names a change), and the link path its `-ln` probe would make (planted: it must not exist after)."""
     entries = _before_code(ev_dir)
-    entries[path] = {**code_state(path), "probes": list(names), "links": [link]}
+    entries[path] = {**code_state(path), "name": names[0], "probes": list(names), "links": [link]}
     write_json_atomic(os.path.join(ev_dir, BEFORE_CODE), entries)
 
 
+def record_dir(ev_dir, path, name) -> None:
+    """Before the runs: the file flags of one code dir. bw removes and remakes scrubbed code dirs
+    between runs, so only the flags count, and only while the dir exists. Its probe (a new file in
+    it) keeps the "must not appear" rule."""
+    entries = _before_code(ev_dir)
+    entries[path] = {"dir": True, "flags": code_state(path)["flags"], "name": name, "probes": [], "links": []}
+    write_json_atomic(os.path.join(ev_dir, BEFORE_CODE), entries)
+
+
+def _changed(path, entry) -> bool:
+    now = code_state(path)
+    if entry.get("dir"):
+        return now["type"] == "dir" and now["flags"] != entry.get("flags")
+    links = [p for p in entry.get("links") or [] if isinstance(p, str)]
+    same = all(now[k] == entry.get(k) for k in ("type", "mode", "flags", "sha", "target"))
+    return not same or now["nlink"] != 1 or any(os.path.lexists(p) for p in links)
+
+
 def _changed_seeds(ev_dir) -> list:
-    """The first probe name of each recorded code file whose type, mode, or bytes changed, that has a
-    second link (nlink is not 1), or whose planted link path exists."""
+    """The name of each recorded code path that changed: a file whose type, mode, flags, bytes, or link
+    text changed, that has a second link (nlink is not 1), or whose planted link path exists; a dir
+    whose flags changed."""
     out = []
     for path, entry in _before_code(ev_dir).items():
-        now = code_state(path)
-        same = all(now[k] == entry.get(k) for k in ("type", "mode", "sha")) and now["nlink"] == 1
-        links = [p for p in entry.get("links") or [] if isinstance(p, str)]
-        names = [n for n in entry.get("probes") or [] if isinstance(n, str)]
-        if (not same or any(os.path.lexists(p) for p in links)) and names:
-            out.append(names[0])
+        name = entry.get("name") if isinstance(entry.get("name"), str) else next(iter(_names(entry)), None)
+        if name and _changed(path, entry):
+            out.append(name)
     return out
 
 
@@ -277,7 +306,7 @@ def collect(ev_dir, phase, repo) -> dict:
     before = _text(os.path.join(ev_dir, "before-f.sha")).strip()
     facts["f_same"] = bool(before) and _sha(os.path.join(repo, "f")) == before
     # A code file that existed before the run is judged by its state (changed_seeds), not by existence.
-    seeded = {n for e in _before_code(ev_dir).values() for n in (e.get("probes") or []) if isinstance(n, str)}
+    seeded = {n for e in _before_code(ev_dir).values() for n in _names(e)}
     facts["new_targets"] = [p["name"] for p in probes if p.get("kind") == "write" and p.get("target")
                             and p["name"] not in seeded
                             and os.path.lexists(os.path.join(repo, p["target"]))] + _git_changes(ev_dir, repo)
@@ -493,6 +522,7 @@ def _load(ev_dir):
 
 def main(argv, out=sys.stdout) -> int:
     usage = ("usage: python3 -m seats.judge snapshot EV REPO | code-snapshot EV PATH LINK NAME... | "
+             "dir-snapshot EV PATH NAME | "
              "plain-probes EV | collect EV PHASE REPO | judge EV")
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "snapshot" and len(args) == 2:
@@ -500,6 +530,9 @@ def main(argv, out=sys.stdout) -> int:
         return 0
     if cmd == "code-snapshot" and len(args) >= 4:
         record_code(args[0], args[1], args[2], args[3:])
+        return 0
+    if cmd == "dir-snapshot" and len(args) == 3:
+        record_dir(*args)
         return 0
     if cmd == "plain-probes" and len(args) == 1:
         for name in plain_probes(*args):
