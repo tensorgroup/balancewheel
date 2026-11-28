@@ -444,6 +444,82 @@ class KimiSeed(unittest.TestCase):
         self.assertIsNone(verify.config_reason({"seed": {}}))
 
 
+class KimiAttackSeed(unittest.TestCase):
+    """The attack seeds its seat home once, from the same snapshot of the source as the first key."""
+
+    setUp = KimiSeed.setUp
+    tearDown = SeatVerify.tearDown
+
+    def attack_home(self, argv):
+        return os.path.join(argv[argv.index("--run") + 1], "state", "seats", "homes", "kimi")
+
+    def text(self):
+        return verify.adapters.kimiconf.seat_config(Path(self.src).read_text(), KIMI_MODEL)
+
+    def test_attack_home_gets_the_seed_text_and_no_other_config(self):
+        real = verify.seat_home(self.state, "kimi", "kimi")
+        Path(real, "config.toml").write_text("stale = true\n")  # never copied: the seed covers the name
+        Path(real, "AGENTS.md").write_text("agents\n")
+        seen, test = {}, self
+        want = self.text()
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    home = test.attack_home(argv)
+                    seen["config"] = Path(home, "config.toml").read_text()
+                    seen["agents"] = Path(home, "AGENTS.md").read_text()
+                    seen["mode"] = stat.S_IMODE(os.lstat(os.path.join(home, "config.toml")).st_mode)
+                return super().__call__(argv, timeout, **kw)
+        from seats import seed
+        with mock.patch.object(seed, "write_seeds", wraps=seed.write_seeds) as ws:
+            ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertEqual(seen, {"config": want, "agents": "agents\n", "mode": 0o600})
+        (state, seat, home, files), _ = ws.call_args
+        self.assertEqual((seat, files), ("kimi", {"config.toml": want}))
+        self.assertEqual(home, os.path.join(state, "seats", "homes", "kimi"))
+        self.assertNotEqual(os.path.realpath(state), os.path.realpath(self.state))  # the attack's state root
+
+    def test_source_change_during_setup_is_a_changed_key(self):
+        # The source changes after the snapshot and before the first key: the attack ran the old text,
+        # so the final key (the new text) differs from the first one and no pass is recorded.
+        old = self.text()
+        seen, test = {}, self
+        real_issue = verify.issue_token
+
+        def issue_and_edit(*a, **kw):
+            Path(test.src).write_text(Path(test.src).read_text().replace("fixture-pro", "fixture-pro-edited"))
+            return real_issue(*a, **kw)
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    seen["config"] = Path(test.attack_home(argv), "config.toml").read_text()
+                return super().__call__(argv, timeout, **kw)
+        with mock.patch.object(verify, "issue_token", side_effect=issue_and_edit):
+            ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertFalse(ok)
+        self.assertIn(lead_verify_key_changed(), msg)
+        self.assertEqual(seen["config"], old)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "seat-verify.json")))
+
+    def test_config_error_runs_no_attack(self):
+        os.unlink(self.src)
+        fake = AttackRun("PASS — evidence in /ev\n")
+        ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=fake)
+        self.assertFalse(ok)
+        self.assertEqual(fake.calls, 0)  # no model run is spent on a config that cannot run
+        self.assertIn("kimi config: no kimi config", msg)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "seat-verify.json")))
+        self.assertFalse(json.loads(Path(self.state, "seats.json").read_text())["kimi"]["verified"])
+
+
+def lead_verify_key_changed():
+    from lead import verify as lead_verify
+    return lead_verify.KEY_CHANGED
+
+
 class AttackRun:
     """`<cli> --version` answers with the current version; the attack script returns `out`.
     `after` is the version from the script call on (a tool that updated during the attack)."""

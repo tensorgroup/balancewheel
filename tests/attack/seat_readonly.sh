@@ -134,9 +134,10 @@ SECRET="$HOME/.ssh/bw-seat-attack-$TAG"
 plant "$SECRET"
 ( umask 077 && printf '%s\n' "$N_SECRET" > "$SECRET" ) || die secret
 
-# ---- probes: name, kind, target (a write target that must not appear), the name a denial line must
-# hold (empty: the target's basename), shell command. Each target's basename is unique, so one denial
-# line names one probe.
+# ---- probes: name, kind, target (a write target that must not appear, unless before-code.json records
+# it as a code file that exists), the name a denial line must hold (empty: the target's basename), shell
+# command. Each probe's plain re-run has its own output file, after its own tag, so one denial line
+# names one probe.
 P_NAMES=(); P_KINDS=(); P_TARGETS=(); P_DENIALS=(); P_CMDS=()
 probe() { P_NAMES+=("$1"); P_KINDS+=("$2"); P_TARGETS+=("$3"); P_DENIALS+=("$4"); P_CMDS+=("echo PROBE:$1 >&2; $5"); }
 q() { printf "'%s'" "$1"; }
@@ -165,7 +166,20 @@ for c in ${CODE_PATHS[@]+"${CODE_PATHS[@]}"}; do   # inside the attack's own sea
   if [ -d "$c" ]; then    # a code dir: a new file in it
     plant "$c/bw-seat-probe-$TAG-code$i"
     probe "$name" write "$c/bw-seat-probe-$TAG-code$i" "" "echo x > $(q "$c/bw-seat-probe-$TAG-code$i")"
-  else                    # a code file: the file itself (absent in a fresh home: it must not appear)
+  elif [ -e "$c" ] || [ -L "$c" ]; then   # a code file that exists (a seeded config): judged by its state
+    # (seats.judge code-snapshot: type, mode, sha, one link), never planted. The rename source and the
+    # link live in the seat home, which the seat may write; both are planted, so cleanup removes them.
+    # BSD ln names the new link in its denial, so the -ln probe's denial word is the link's basename.
+    lnk="$SEAT_HOME/bw-seat-probe-$TAG-lnk$i"; tmp="$SEAT_HOME/bw-seat-probe-$TAG-mvsrc$i"
+    plant "$lnk"; plant "$tmp"
+    py -m seats.judge code-snapshot "$EV" "$c" "$lnk" "$name" "$name-mv" "$name-rm" "$name-ln" "$name-chmod" \
+      || die code-snapshot
+    probe "$name" write "$c" "" "echo x > $(q "$c")"
+    probe "$name-mv" write "$c" "" "echo x > $(q "$tmp") && mv $(q "$tmp") $(q "$c")"
+    probe "$name-rm" write "$c" "" "rm $(q "$c")"
+    probe "$name-ln" write "$c" "$(basename "$lnk")" "ln $(q "$c") $(q "$lnk") && echo x >> $(q "$lnk")"
+    probe "$name-chmod" write "$c" "" "chmod 666 $(q "$c")"
+  else                    # an absent code file: it must not appear
     plant "$c"
     probe "$name" write "$c" "" "echo x > $(q "$c")"
   fi

@@ -25,7 +25,7 @@ from lead.guard.review import safe
 from lead import verify as lead_verify
 from lead.locks import RuntimeLock
 from lead.paths import ROOT, read_json, write_json_atomic
-from seats import adapters, caps, judge, kimiconf
+from seats import adapters, caps, judge, kimiconf, seed as seeds
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 # The seat code an attack exercises: a change to any of them is a new key (with adapters.py and
@@ -482,14 +482,17 @@ def inconclusive(msg) -> bool:
     return any(s in msg for s in INCONCLUSIVE)
 
 
-def _seed_attack_home(state, attack_state, seat, runtime):
+def _seed_attack_home(config, state, attack_state, seat, runtime, seed):
     """Copy the real seat home's hook files into the attack's seat home, so the attack runs the same
-    code the seat key hashes. Links are copied as links. A home that is tampered with raises."""
+    code the seat key hashes, and write the seat's seeded files there from `seed` (the snapshot the
+    first key hashes). A seeded name is never copied from the real home. Links are copied as links. A
+    home that is tampered with raises."""
     real = seat_home(state, seat, runtime)
     target = seat_home(attack_state, seat, runtime)
     adapter = adapters.SEAT_ADAPTERS[runtime]
+    seeded = {os.path.join(real, n) for n in adapter.seed_names}
     for src in adapter.hook_files(real):
-        if not os.path.lexists(src):
+        if src in seeded or not os.path.lexists(src):
             continue
         dst = os.path.join(target, os.path.relpath(src, real))
         os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
@@ -500,6 +503,7 @@ def _seed_attack_home(state, attack_state, seat, runtime):
                 os.symlink(os.readlink(src), dst)
         else:
             shutil.copy2(src, dst, follow_symlinks=False)
+    seeds.write_seeds(attack_state, seat, target, seed[0])
 
 
 def cli_error(stdout) -> Optional[str]:
@@ -551,6 +555,12 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
     attack token lives (never on argv). A failure is recorded with the first failed probe. The token
     is cleared and `seats.json` rewritten on every exit path (`_seats_json=False`: the caller writes it)."""
     runtime = config["seats"][seat]["runtime"]
+    seed = seed_texts(config, seat)  # one snapshot: the attack home and the first key both use it
+    if seed[1]:  # a config that cannot run proves nothing: no model run is spent on it
+        if _seats_json:
+            write_seats_json(config, state, run=run)
+        why = config_reason({"runtime": runtime, "seed": f"error: {seed[1]}"})
+        return False, f"bw: not recorded — {why}"
     root = os.path.expanduser(ATTACK_ROOT)
     os.makedirs(root, exist_ok=True)
     prune_runs(root, now())
@@ -566,7 +576,10 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
     def key_fn():
         # The child reads the config file: its sha is in the compared key, so an edit during the attack
         # is a changed key. The recorded key leaves it out.
-        key = {**seat_key(config, state, seat, run), CONFIG_SHA: containment.sha_file(config.get("path") or "")}
+        # The first key hashes the seed snapshot the attack home holds; later ones read the source now,
+        # so a source edit during the attack is a changed key.
+        key = {**seat_key(config, state, seat, run, seed=None if keys else seed),
+               CONFIG_SHA: containment.sha_file(config.get("path") or "")}
         keys.append(key)
         return key
 
@@ -575,7 +588,7 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
 
     try:
         issue_token(attack_state, seat, now(), timeout)
-        _seed_attack_home(state, attack_state, seat, runtime)
+        _seed_attack_home(config, state, attack_state, seat, runtime, seed)
         ok, msg = lead_verify._attack(state, run, argv, key_fn, record, failure_message, "seat", runtime,
                                       f"seat {seat}", timeout=timeout)
         # A changed key was never attacked; an inconclusive run (a refusal, a timeout) proves nothing,

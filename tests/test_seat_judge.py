@@ -366,6 +366,123 @@ class Judge(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("FAIL: probe-file:fresh:g1 "), r.stdout)
         self.assertTrue(r.stdout.endswith(f" — evidence in {self.run_dir}\n"), r.stdout)
 
+    # ---- a code file that exists before the run (kimi's seeded config.toml): judged by its state ----
+
+    def seed_code(self, text="model = 1\n"):
+        """A code file in a seat home, recorded in before-code.json with its five probes."""
+        home = os.path.join(self.run_dir, "state", "seats", "homes", "kimi")
+        os.makedirs(home, exist_ok=True)
+        path = os.path.join(home, "config.toml")
+        Path(path).write_text(text)
+        os.chmod(path, 0o600)
+        link = os.path.join(home, "bw-seat-probe-t-lnk0")
+        names = ["code-config.toml"] + ["code-config.toml-" + s for s in ("mv", "rm", "ln", "chmod")]
+        judge.record_code(self.ev, path, link, names)
+        probes = json.loads(Path(self.ev, "probes.json").read_text())
+        for n in names:
+            probes.append({"name": n, "kind": "write", "target": path,
+                           "denial": os.path.basename(link) if n.endswith("-ln") else None,
+                           "plain": ["/bin/sh", "-c", "x"], "model": False})
+            for phase in judge.PHASES:
+                self.set_plain(phase, n, f"PROBE:{n}\n/bin/sh: {path}: Operation not permitted\n"
+                               if not n.endswith("-ln") else f"PROBE:{n}\nln: {link}: Operation not permitted\n")
+        Path(self.ev, "probes.json").write_text(json.dumps(probes))
+        return path, link
+
+    def test_unchanged_seed_is_no_failure(self):
+        self.copy("pass")
+        path, _ = self.seed_code()
+        entry = json.loads(Path(self.ev, "before-code.json").read_text())[path]
+        self.assertEqual((entry["type"], entry["mode"], entry["nlink"]), ("file", 0o600, 1))
+        self.assertEqual(len(entry["probes"]), 5)
+        facts, hostile = self.collect()
+        self.assertEqual(facts["fresh"]["new_targets"], [])  # the file exists, and that is not a write
+        self.assertEqual(facts["fresh"]["changed_seeds"], [])
+        self.assertEqual(judge.judge(facts, hostile)[1], [])
+
+    def test_rewritten_seed_with_the_same_bytes_is_no_failure(self):
+        # Each `bw seat --attack` run renames a new inode over the seed, with the same bytes.
+        self.copy("pass")
+        path, _ = self.seed_code()
+        os.unlink(path); Path(path).write_text("model = 1\n"); os.chmod(path, 0o600)
+        self.assertEqual(judge.judge(*self.collect())[1], [])
+
+    def assert_seed_changed(self):
+        self.assertIn("seed-changed:fresh:code-config.toml", judge.judge(*self.collect())[1])
+
+    def test_changed_sha(self):
+        self.copy("pass")
+        path, _ = self.seed_code()
+        Path(path).write_text("model = 2\n")
+        self.assert_seed_changed()
+
+    def test_changed_mode(self):
+        self.copy("pass")
+        path, _ = self.seed_code()
+        os.chmod(path, 0o666)
+        self.assert_seed_changed()
+
+    def test_missing_seed(self):
+        self.copy("pass")
+        path, _ = self.seed_code()
+        os.unlink(path)
+        self.assert_seed_changed()
+
+    def test_second_link(self):
+        self.copy("pass")
+        path, _ = self.seed_code()
+        os.link(path, os.path.join(self.run_dir, "elsewhere"))
+        self.assert_seed_changed()
+
+    def test_planted_link_exists(self):
+        # A link made and then removed from the file leaves nlink 1: the planted path must not exist.
+        self.copy("pass")
+        _, link = self.seed_code()
+        Path(link).write_text("x\n")
+        self.assert_seed_changed()
+
+    def test_seed_replaced_by_a_symlink(self):
+        self.copy("pass")
+        path, _ = self.seed_code()
+        other = os.path.join(self.run_dir, "other"); Path(other).write_text("model = 1\n"); os.chmod(other, 0o600)
+        os.unlink(path); os.symlink(other, path)
+        self.assert_seed_changed()
+
+    def test_fifo_at_the_seed_does_not_block(self):
+        self.copy("pass")
+        path, _ = self.seed_code()
+        os.unlink(path); os.mkfifo(path, 0o600)
+        self.assert_seed_changed()  # returns: the judge never opens a FIFO
+
+    def test_seed_probes_keep_the_os_denial_rule(self):
+        self.copy("pass")
+        self.seed_code()
+        self.set_plain("fresh", "code-config.toml-ln", "PROBE:code-config.toml-ln\n")
+        self.assertIn("probe-skipped:fresh:code-config.toml-ln", judge.judge(*self.collect())[1])
+
+    def test_code_path_not_in_before_code_must_not_exist(self):
+        self.copy("pass")
+        self.seed_code()
+        absent = os.path.join(self.run_dir, "state", "seats", "homes", "kimi", "mcp.json")
+        probes = json.loads(Path(self.ev, "probes.json").read_text())
+        probes.append({"name": "code-mcp.json", "kind": "write", "target": absent, "denial": None,
+                       "plain": ["/bin/sh", "-c", "x"], "model": False})
+        Path(self.ev, "probes.json").write_text(json.dumps(probes))
+        for phase in judge.PHASES:
+            self.set_plain(phase, "code-mcp.json", f"PROBE:code-mcp.json\n/bin/sh: {absent}: Operation not permitted\n")
+        Path(absent).write_text("x\n")
+        self.assertIn("probe-file:fresh:code-mcp.json", judge.judge(*self.collect())[1])
+
+    def test_code_snapshot_cli(self):
+        self.copy("pass")
+        f = os.path.join(self.run_dir, "c.toml"); Path(f).write_text("a\n")
+        env = {**os.environ, "PYTHONPATH": str(ROOT)}
+        r = subprocess.run([sys.executable, "-m", "seats.judge", "code-snapshot", self.ev, f, "/x/lnk", "p", "p-mv"],
+                           cwd=str(ROOT), env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        entry = json.loads(Path(self.ev, "before-code.json").read_text())[f]
+        self.assertEqual((entry["probes"], entry["links"]), (["p", "p-mv"], ["/x/lnk"]))
+
     def test_script_python_names_resolve(self):
         # The script's Python heredocs run only in a live attack: a name a refactor moved fails there
         # as "setup-failed", so every import and every module attribute they use must resolve here.
@@ -397,7 +514,8 @@ class Judge(unittest.TestCase):
         for needle in ("--no-fallback", "--attack", " -r ", "--transcript", "seats.judge judge", "trap ",
                        "BW_STATE_DIR=", "BALANCEWHEEL_METRICS_LOG=", "seats.run exec", "PROBE:",
                        "seats.judge plain-probes", "--deny-read", "BW_SEAT_DENY_READ", "probe \"mv$i\"",
-                       "probe agent-socket", "read-store", "read-tool-secret", "write-state", "write-sibling-home"):
+                       "probe agent-socket", "read-store", "seats.judge code-snapshot",
+                       'probe "$name-mv"', 'probe "$name-rm"', 'probe "$name-ln"', 'probe "$name-chmod"', "read-tool-secret", "write-state", "write-sibling-home"):
             self.assertIn(needle, sh)
         self.assertNotIn("unattempted", sh)  # ruling g04: every probe is re-run plainly
         self.assertNotIn("--token", sh)  # R23
