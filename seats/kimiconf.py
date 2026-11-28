@@ -222,13 +222,24 @@ def _loose(s, i, lineno, open_delim):
                     return delim
                 break
         else:
-            if c == '"':
-                _, i = _basic(s, i, lineno)
-            elif c == "'":
-                _, i = _literal(s, i, lineno)
+            if c in "\"'":
+                i = _skip_string(s, i, lineno)
             else:
                 i += 1
     return None
+
+
+def _skip_string(s, i, lineno):
+    """Index after the one-line string that opens at s[i]. Boundaries only: no check of its content."""
+    quote, i = s[i], i + 1
+    while i < len(s):
+        if quote == '"' and s[i] == "\\":
+            i += 2
+            continue
+        if s[i] == quote:
+            return i + 1
+        i += 1
+    _fail(lineno, "unclosed string")
 
 
 def _parse(text):
@@ -248,13 +259,18 @@ def _parse(text):
             continue
         if line[i] == "[":
             path, is_array = _header(line, i, lineno)
+            if path in tables or (path in arrays and not is_array):
+                _fail(lineno, "table defined twice")
+            if any(path[j] in tables.get(path[:j], ()) for j in range(len(path))):
+                _fail(lineno, "table defined over a key")
             if is_array:
-                if path in tables:
-                    _fail(lineno, "table defined twice")
+                if any(t[:len(path)] == path for t in tables if len(t) > len(path)):
+                    _fail(lineno, "array of tables over a defined table")
                 arrays.add(path)
             else:
-                if path in tables or path in arrays:
-                    _fail(lineno, "table defined twice")
+                # In TOML a table under an array of tables belongs to its last item, not the top level.
+                if any(path[:j] in arrays for j in range(1, len(path))):
+                    _fail(lineno, "table under an array of tables")
                 tables[path] = {}
             current, in_array = path, is_array
             continue
@@ -264,6 +280,8 @@ def _parse(text):
         key, value = _keyline(line, i, lineno)
         if key in tables[current]:
             _fail(lineno, "key defined twice")
+        if current + (key,) in tables or current + (key,) in arrays:
+            _fail(lineno, "key defined over a table")
         tables[current][key] = value
     if open_delim:
         _fail(0, "unclosed multi-line string")
@@ -304,9 +322,12 @@ def seat_config(text, model):
     kept = [(mpath, MODEL_KEYS, "the model"), (ppath, PROVIDER_KEYS, "the provider")]
     if opath in tables:
         kept.append((opath, OAUTH_KEYS, "the provider's oauth"))
-    for path in list(tables) + sorted(arrays):
+    for path in tables:
         if (path[:2] == mpath and path != mpath) or (path[:2] == ppath and path not in (ppath, opath)):
             _fail(0, "a table under a kept table")  # a sub-table is a key of the kept table
+    for path in arrays:
+        if path[:2] in (mpath, ppath):
+            _fail(0, "an array of tables under a kept table")
     for path, allowed, name in kept:
         if not set(tables[path]) <= allowed:
             _fail(0, f"unknown key in {name} table")
@@ -322,7 +343,7 @@ def seat_config(text, model):
 def read_source(path):
     """Text of the user's kimi config: a regular file (no link), UTF-8, at most SOURCE_BYTES."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)  # NONBLOCK: a FIFO must not hang the open
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)  # NONBLOCK: a FIFO must not hang the open
     except FileNotFoundError:
         raise KimiConfigError("no kimi config") from None
     except OSError as exc:

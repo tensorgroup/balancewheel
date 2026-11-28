@@ -178,6 +178,17 @@ class Lexing(unittest.TestCase):
         text = MINIMAL + '[[hooks]]\ncommand = """a \\""" still open\n[providers.p]\nenv = "x"\n"""\n'
         self.assertEqual(seat_config(text, "m1"), EXPECTED_MINIMAL)
 
+    def test_hook_strings_are_not_checked_for_content(self):
+        # Escapes, a raw tab, or DEL in a dropped hook string are valid TOML and must not refuse.
+        for body in ('command = "printf \'a\\tb\'"', 'command = "a\tb"', "command = 'a\tb'",
+                     'command = "a\x7fb \\q"', 'command = """a\tb\\n"""'):
+            with self.subTest(repr(body)):
+                self.assertEqual(seat_config(MINIMAL + "[[hooks]]\n" + body + "\n", "m1"), EXPECTED_MINIMAL)
+
+    def test_control_chars_still_refuse_in_a_dropped_standard_table(self):
+        with self.assertRaises(KimiConfigError):
+            seat_config(MINIMAL + '[thinking]\nnote = "a\\tb"\n', "m1")
+
     def test_unclosed_multiline_string_in_a_hook_refuses(self):
         with self.assertRaises(KimiConfigError):
             seat_config(MINIMAL + '[[hooks]]\ncommand = """\nnever closed\n', "m1")
@@ -198,46 +209,58 @@ class Lexing(unittest.TestCase):
 
 
 class Refusals(unittest.TestCase):
+    # Every case puts the nonce zq9nonce in its offending line, so the echo test checks the
+    # line that refuses.
     CASES = {
-        "multi-line string in a kept table": '[models.m1]\nprovider = "p"\nmodel = """x\n"""\n[providers.p]\ntype = "k"\n',
-        "multi-line literal in a kept table": "[models.m1]\nprovider = \"p\"\nmodel = '''x'''\n[providers.p]\ntype = \"k\"\n",
-        "inline table": '[models.m1]\nprovider = "p"\nmodel = {a = 1}\n[providers.p]\ntype = "k"\n',
-        "array spanning lines": '[models.m1]\nprovider = "p"\ncapabilities = [\n"a"]\n[providers.p]\ntype = "k"\n',
-        "array of non-strings": '[models.m1]\nprovider = "p"\ncapabilities = [1, 2]\n[providers.p]\ntype = "k"\n',
-        "float": '[models.m1]\nprovider = "p"\nmax_context_size = 1.5\n[providers.p]\ntype = "k"\n',
-        "non-ascii digits": '[models.m1]\nprovider = "p"\nmax_context_size = \u0661\u0662\n[providers.p]\ntype = "k"\n',
-        "leading zero": '[models.m1]\nprovider = "p"\nmax_context_size = 012\n[providers.p]\ntype = "k"\n',
-        "dotted key in a kept table": '[models.m1]\nprovider = "p"\noauth.key = "x"\n[providers.p]\ntype = "k"\n',
-        "dotted key in a dropped table": MINIMAL + '[thinking]\na.b = true\n',
-        "unknown key in the provider": '[models.m1]\nprovider = "p"\n[providers.p]\ntype = "k"\nenv = "x"\n',
-        "unknown key in the model": '[models.m1]\nprovider = "p"\nhooks = "x"\n[providers.p]\ntype = "k"\n',
-        "unknown key in oauth": MINIMAL + '[providers.p.oauth]\ncommand = "x"\n',
-        "sub-table of the model": MINIMAL + '[models.m1.extra]\na = 1\n',
-        "sub-table of the provider": MINIMAL + '[providers.p.env]\na = "x"\n',
-        "sub-table of oauth": MINIMAL + '[providers.p.oauth.x]\na = "x"\n',
-        "array table under the provider": MINIMAL + '[[providers.p.hooks]]\ncommand = "x"\n',
-        "missing model": MINIMAL.replace("[models.\"m1\"]", "[models.\"m2\"]"),
-        "model without provider": '[models.m1]\nmodel = "x"\n[providers.p]\ntype = "k"\n',
-        "provider not a string": '[models.m1]\nprovider = 1\n[providers.p]\ntype = "k"\n',
-        "missing provider table": '[models.m1]\nprovider = "p"\n[providers.q]\ntype = "k"\n',
-        "a line that is none of the kinds": MINIMAL + "just words\n",
-        "key without value": MINIMAL + "[thinking]\nenabled =\n",
-        "bad line in a dropped table": MINIMAL + "[services.x]\nnot toml\n",
-        "date in a dropped table": MINIMAL + "[thinking]\nwhen = 2026-11-27\n",
-        "duplicate key": '[models.m1]\nprovider = "p"\nprovider = "q"\n[providers.p]\ntype = "k"\n',
-        "duplicate table": MINIMAL + '[providers.p]\nbase_url = "x"\n',
-        "duplicate table by quoting": MINIMAL + '["providers"."p"]\nbase_url = "x"\n',
-        "control char escape": '[models.m1]\nprovider = "p"\nmodel = "a\\nb"\n[providers.p]\ntype = "k"\n',
-        "raw tab in a string": '[models.m1]\nprovider = "p"\nmodel = "a\tb"\n[providers.p]\ntype = "k"\n',
-        "raw DEL": '[models.m1]\nprovider = "p"\nmodel = "a\x7fb"\n[providers.p]\ntype = "k"\n',
-        "surrogate escape": '[models.m1]\nprovider = "p"\nmodel = "\\ud800"\n[providers.p]\ntype = "k"\n',
-        "bad escape": '[models.m1]\nprovider = "p"\nmodel = "\\q"\n[providers.p]\ntype = "k"\n',
-        "unclosed string": '[models.m1]\nprovider = "p\n[providers.p]\ntype = "k"\n',
-        "trailing text after value": '[models.m1]\nprovider = "p" x\n[providers.p]\ntype = "k"\n',
-        "unclosed header": MINIMAL + "[thinking\n",
-        "empty header": MINIMAL + "[]\n",
-        "array header closed by one bracket": MINIMAL + "[[hooks]\n",
-        "lone CR inside a line": '[models.m1]\nprovider = "p"\rmodel = "x"\n[providers.p]\ntype = "k"\n',
+        "multi-line string in a kept table": '[models.m1]\nprovider = "p"\nmodel = """zq9nonce\n"""\n[providers.p]\ntype = "k"\n',
+        "multi-line literal in a kept table": "[models.m1]\nprovider = \"p\"\nmodel = '''zq9nonce'''\n[providers.p]\ntype = \"k\"\n",
+        "inline table": '[models.m1]\nprovider = "p"\nmodel = {zq9nonce = 1}\n[providers.p]\ntype = "k"\n',
+        "array spanning lines": '[models.m1]\nprovider = "p"\ncapabilities = ["zq9nonce",\n"a"]\n[providers.p]\ntype = "k"\n',
+        "array of non-strings": '[models.m1]\nprovider = "p"\ncapabilities = [1, zq9nonce]\n[providers.p]\ntype = "k"\n',
+        "float": '[models.m1]\nprovider = "p"\nmax_context_size = 1.5 # zq9nonce\n[providers.p]\ntype = "k"\n',
+        "non-ascii digits": '[models.m1]\nprovider = "p"\nmax_context_size = ١٢ # zq9nonce\n[providers.p]\ntype = "k"\n',
+        "leading zero": '[models.m1]\nprovider = "p"\nmax_context_size = 012 # zq9nonce\n[providers.p]\ntype = "k"\n',
+        "dotted key in a kept table": '[models.m1]\nprovider = "p"\nzq9nonce.key = "x"\n[providers.p]\ntype = "k"\n',
+        "dotted key in a dropped table": MINIMAL + '[thinking]\nzq9nonce.b = true\n',
+        "unknown key in the provider": '[models.m1]\nprovider = "p"\n[providers.p]\ntype = "k"\nzq9nonce = "x"\n',
+        "unknown key in the model": '[models.m1]\nprovider = "p"\nhooks = "zq9nonce"\n[providers.p]\ntype = "k"\n',
+        "unknown key in oauth": MINIMAL + '[providers.p.oauth]\ncommand = "zq9nonce"\n',
+        "sub-table of the model": MINIMAL + '[models.m1.zq9nonce]\na = 1\n',
+        "sub-table of the provider": MINIMAL + '[providers.p.zq9nonce]\na = "x"\n',
+        "sub-table of oauth": MINIMAL + '[providers.p.oauth.zq9nonce]\na = "x"\n',
+        "array table under the provider": MINIMAL + '[[providers.p.zq9nonce]]\ncommand = "x"\n',
+        "array table at the oauth path": MINIMAL + '[[providers.p.oauth]] # zq9nonce\nkey = "x"\n',
+        "standard table under an array of models": '[[models]]\n[models.m1] # zq9nonce\nprovider = "p"\n[providers.p]\ntype = "k"\n',
+        "standard table under an array of providers": '[models.m1]\nprovider = "p"\n[[providers]]\n[providers.p] # zq9nonce\ntype = "k"\n',
+        "array of tables over a defined table": MINIMAL + '[[models]] # zq9nonce\n',
+        "table over a key in its parent": '[models]\nm1 = "x"\n[models."m1"] # zq9nonce\nprovider = "p"\n[providers.p]\ntype = "k"\n',
+        "key over a defined table": MINIMAL + '[models]\nm1 = "zq9nonce"\n',
+        "table over a top-level key": 'models = "x"\n' + MINIMAL.replace('[models."m1"]', '[models."m1"] # zq9nonce'),
+        "array table over a key in its parent": MINIMAL + '[thinking]\nhooks = "x"\n[[thinking.hooks]] # zq9nonce\n',
+        "missing model": MINIMAL.replace('[models."m1"]', '[models."zq9nonce"]'),
+        "model without provider": '[models.m1]\nmodel = "zq9nonce"\n[providers.p]\ntype = "k"\n',
+        "provider not a string": '[models.m1]\nprovider = ["zq9nonce"]\n[providers.p]\ntype = "k"\n',
+        "missing provider table": '[models.m1]\nprovider = "p"\n[providers.zq9nonce]\ntype = "k"\n',
+        "a line that is none of the kinds": MINIMAL + "just zq9nonce words\n",
+        "key without value": MINIMAL + "[thinking]\nzq9nonce =\n",
+        "bad line in a dropped table": MINIMAL + "[services.x]\nnot zq9nonce\n",
+        "date in a dropped table": MINIMAL + "[thinking]\nzq9nonce = 2026-11-27\n",
+        "duplicate key": '[models.m1]\nprovider = "p"\nprovider = "zq9nonce"\n[providers.p]\ntype = "k"\n',
+        "duplicate key once quoted": '[models.m1]\n"provider" = "p"\nprovider = "zq9nonce"\n[providers.p]\ntype = "k"\n',
+        "duplicate table": MINIMAL + '[providers.p] # zq9nonce\nbase_url = "x"\n',
+        "duplicate table by quoting": MINIMAL + '["providers"."p"] # zq9nonce\nbase_url = "x"\n',
+        "control char escape": '[models.m1]\nprovider = "p"\nmodel = "zq9nonce\\nb"\n[providers.p]\ntype = "k"\n',
+        "raw tab in a string": '[models.m1]\nprovider = "p"\nmodel = "zq9nonce\tb"\n[providers.p]\ntype = "k"\n',
+        "raw DEL": '[models.m1]\nprovider = "p"\nmodel = "zq9nonce\x7fb"\n[providers.p]\ntype = "k"\n',
+        "surrogate escape": '[models.m1]\nprovider = "p"\nmodel = "zq9nonce\\ud800"\n[providers.p]\ntype = "k"\n',
+        "bad escape": '[models.m1]\nprovider = "p"\nmodel = "zq9nonce\\q"\n[providers.p]\ntype = "k"\n',
+        "unclosed string": '[models.m1]\nprovider = "zq9nonce\n[providers.p]\ntype = "k"\n',
+        "trailing text after value": '[models.m1]\nprovider = "p" zq9nonce\n[providers.p]\ntype = "k"\n',
+        "unclosed header": MINIMAL + "[zq9nonce\n",
+        "empty header": MINIMAL + "[] # zq9nonce\n",
+        "array header closed by one bracket": MINIMAL + "[[zq9nonce]\n",
+        "lone CR inside a line": '[models.m1]\nprovider = "p"\rmodel = "zq9nonce"\n[providers.p]\ntype = "k"\n',
+        "unclosed string in a hook": MINIMAL + '[[hooks]]\ncommand = "zq9nonce\n',
     }
 
     def test_refuses(self):
@@ -255,16 +278,13 @@ class Refusals(unittest.TestCase):
     def test_reason_never_echoes_config_text(self):
         nonce = "zq9nonce"
         for name, text in self.CASES.items():
-            planted = text.replace('"k"', f'"k{nonce}"').replace("x", "x" + nonce) + f"\n# {nonce}\n"
             with self.subTest(name):
+                self.assertIn(nonce, text)
                 with self.assertRaises(KimiConfigError) as caught:
-                    seat_config(planted, "m1")
+                    seat_config(text, "m1")
                 self.assertNotIn(nonce, str(caught.exception))
         with self.assertRaises(KimiConfigError) as caught:
-            seat_config(MINIMAL + f'[providers.p.oauth]\n{nonce} = "x"\n', "m1")
-        self.assertNotIn(nonce, str(caught.exception))
-        with self.assertRaises(KimiConfigError) as caught:
-            seat_config(MINIMAL, nonce)
+            seat_config(MINIMAL, nonce + "\n")
         self.assertNotIn(nonce, str(caught.exception))
 
     def test_error_is_a_value_error(self):
