@@ -56,9 +56,18 @@ REQUIRED_COMMANDS = {
     ],
 }
 
+YES = "Wait for the human's yes on the roster and the merge plan."
 GATES = [
-    ("bw-setup", "Wait for the human's yes on the roster and the merge plan.", "Apply only the approved merges."),
+    ("bw-setup", YES, "Apply only the approved merges."),
+    ("bw-setup", YES, "`mkdir -p ~/.config/balancewheel`"),
+    ("bw-setup", YES, "`~/.local/bin/bw-statusline <plan>`"),
+    ("bw-setup", YES, "`~/.local/share/balancewheel/bin/bw setup commands`"),
+    ("bw-setup", YES, "`bw setup skills`"),
 ]
+# A flag the skills may name only to forbid it, in a prose sentence that says never.
+FORBIDDEN_FLAGS = ("--no-verify", "--changed")
+# Where the quoted output lines of a skill must exist, as string literals.
+OUTPUT_SOURCES = ("seats", "lead")
 
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -66,6 +75,9 @@ TOKEN_RE = re.compile(r'"[^"]*"|\'[^\']*\'|\S+')
 # A line of output that names a bw command, such as `bw seat: unknown seat ...`, is not a command.
 OUTPUT_RE = re.compile(r"^bw(?: [\w-]+)?: ")
 COMMAND_RE = re.compile(r"^(?:bw|python3|git|esc)(?:\s|:|$)")
+SEPARATORS = ("&&", "||", ";", "|")
+ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+BW_PATHS = (CLONE + "bin/bw", "~/.local/bin/bw", "$HOME/.local/bin/bw")
 REPO_PATH_RE = re.compile(r"^(?:setup|metrics|tests|docs|bin|lead|seats|panel|skills)/\S+")
 LOG_SUB_RE = re.compile(r"metrics/log\.py (\w+)")
 MAX_WORDS = 25
@@ -132,28 +144,57 @@ def body(text) -> str:
 
 
 def code_spans(text) -> list:
-    """Each inline code span outside fences, and each non-empty line inside a fence, in order."""
+    """Each inline code span, and each non-empty line inside a fence, in order. A fenced line that
+    holds inline spans (a markdown block) gives the line and then its spans."""
     out, fenced = [], False
     for line in text.split("\n"):
         if line.lstrip().startswith("```"):
             fenced = not fenced
             continue
-        if fenced:
-            if line.strip():
-                out.append(line.strip())
-        else:
-            out += SPAN_RE.findall(line)
+        if fenced and line.strip():
+            out.append(line.strip())
+        out += SPAN_RE.findall(line)
     return out
 
 
+def segments(span) -> list:
+    """The simple commands of one span: split at `&&`, `||`, `;`, and `|`, with env prefixes dropped."""
+    out, cur = [], []
+    for tok in TOKEN_RE.findall(span):
+        tail = tok.endswith(";") and tok[0] not in "\"'"
+        if tail:
+            tok = tok[:-1]
+        if tok in SEPARATORS:
+            out.append(cur)
+            cur = []
+            continue
+        if tok:
+            cur.append(tok)
+        if tail:
+            out.append(cur)
+            cur = []
+    out.append(cur)
+    cmds = []
+    for seg in out:
+        while seg and (ENV_RE.match(seg[0]) or seg[0] == "env"):
+            seg = seg[1:]
+        if seg:
+            cmds.append(seg)
+    return cmds
+
+
 def bw_commands(text) -> list:
-    """The code spans that are bw commands, with the clone's bin/bw written as bw."""
+    """Each bw command in a code span or fenced line, as text: a whole span, or one segment after
+    `&&`, `;`, `|`, or an env prefix. A path to bw is written as bw. Output lines are left out."""
     out = []
     for s in code_spans(text):
-        if s.startswith(CLONE + "bin/bw "):
-            s = s[len(CLONE + "bin/"):]
-        if s.startswith("bw ") and not OUTPUT_RE.match(s):
-            out.append(s)
+        if OUTPUT_RE.match(s):
+            continue
+        for seg in segments(s):
+            if seg[0] in BW_PATHS:
+                seg = ["bw"] + seg[1:]
+            if seg[0] == "bw" and len(seg) > 1:
+                out.append(" ".join(seg))
     return out
 
 
@@ -326,8 +367,9 @@ def repeated_commands(text) -> list:
     return out
 
 
-def prose_sentences(text) -> list:
-    """Sentences outside frontmatter, fences, table rows, and headings. A code span counts as one word."""
+def prose_sentences(text, keep_spans=False) -> list:
+    """Sentences outside frontmatter, fences, table rows, and headings. A code span counts as one word
+    (`keep_spans`: the span text stays in the sentence)."""
     paras, cur, fenced = [], [], False
     for line in body(text).split("\n"):
         s = line.strip()
@@ -349,8 +391,119 @@ def prose_sentences(text) -> list:
         paras.append(" ".join(cur))
     out = []
     for p in paras:
-        p = SPAN_RE.sub("X", p)
-        out += [x for x in re.split(r"(?<=[.!?])\s+", p) if x.strip()]
+        spans = SPAN_RE.findall(p)
+        p = SPAN_RE.sub("\x00", p)
+        for x in re.split(r"(?<=[.!?])\s+", p):
+            if not x.strip():
+                continue
+            if keep_spans:
+                while "\x00" in x:
+                    x = x.replace("\x00", "`" + spans.pop(0) + "`", 1)
+            else:
+                spans = spans[x.count("\x00"):]
+                x = x.replace("\x00", "X")
+            out.append(x)
+    return out
+
+
+def forbidden_flag_problems(text) -> list:
+    """Each use of a FORBIDDEN_FLAGS flag that is not a plain-prose sentence with never in it."""
+    out = [f"code span {s!r}" for s in code_spans(text) if any(f in s for f in FORBIDDEN_FLAGS)]
+    sentences = prose_sentences(text, keep_spans=True)
+    for flag in FORBIDDEN_FLAGS:
+        covered = sum(s.count(flag) for s in sentences
+                      if re.search(r"[Nn]ever", s) and not any(flag in c for c in SPAN_RE.findall(s)))
+        if text.count(flag) != covered:
+            out.append(f"{flag}: {text.count(flag) - covered} use(s) outside a never sentence")
+    return out
+
+
+# A second imperative joined to the first: ", then run", ", and give", " and ask".
+JOINED_RE = re.compile(r"(?:,\s+(?:and\s+)?then\b|\band\s+(?:then\s+)?(?:run|show|ask|stop|give|follow|fix|write"
+                       r"|tell|set|wait|read)\b)")
+
+
+def two_instruction_sentences(text) -> list:
+    """Sentences that join two instructions (JOINED_RE)."""
+    return [s for s in prose_sentences(text) if JOINED_RE.search(s)]
+
+
+def _source_literals():
+    """Each string literal in OUTPUT_SOURCES as its constant parts, one list per literal. In an
+    f-string, a formatted value sits between two parts (an empty part where two values touch)."""
+    out = []
+    for d in OUTPUT_SOURCES:
+        for path in glob.glob(os.path.join(ROOT, d, "**", "*.py"), recursive=True):
+            for node in ast.walk(ast.parse(read(path))):
+                if isinstance(node, ast.JoinedStr):
+                    parts, last_const = [], False
+                    for v in node.values:
+                        if isinstance(v, ast.Constant):
+                            parts.append(v.value)
+                            last_const = True
+                        else:
+                            if not last_const:
+                                parts.append("")
+                            last_const = False
+                    if not last_const:
+                        parts.append("")
+                    out.append(parts)
+                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    out.append([node.value])
+    return out
+
+
+_LITERALS = []
+# The prefixes that the code adds in front of a message (`PREFIX`, `"bw: " + msg`).
+OUTPUT_PREFIXES = ("bw seat: ", "bw: ")
+VALUE = r"[\w.-]+"
+LAST = r"(?:[\w.-]+(?: [\w.-]+)?)?"  # a value at the end, such as `seat <id>`, may be two words
+
+
+def _suffixes(s):
+    return "(?:" + "|".join(re.escape(s[i:]) for i in range(len(s) + 1)) + ")"
+
+
+def _prefixes(s):
+    return "(?:" + "|".join(re.escape(s[:i]) for i in range(len(s) + 1)) + ")"
+
+
+def _fragment_in_source(frag) -> bool:
+    """True when `frag` can be part of what one literal prints: a run of its constant parts, in
+    order, with one value (a word) for each formatted value between them."""
+    if not _LITERALS:
+        _LITERALS.extend(_source_literals())
+    for parts in _LITERALS:
+        if any(frag in p for p in parts):
+            return True
+        for i in range(len(parts)):
+            for k in range(i + 1, len(parts)):
+                body = VALUE.join(re.escape(p) for p in parts[i + 1:k])
+                pat = (f"(?:{VALUE})?" if not parts[i] else _suffixes(parts[i])) + VALUE + (
+                    body + VALUE if body or k > i + 1 else "") + (_prefixes(parts[k]) if parts[k] else LAST)
+                if re.fullmatch(pat, frag):
+                    return True
+    return False
+
+
+def output_lines(text, heading) -> list:
+    """The quoted output line at the head of each list item in the section that starts with `heading`."""
+    m = re.search(r"^" + re.escape(heading) + r".*?(?=^## |\Z)", text, re.M | re.S)
+    return re.findall(r"^\s*- `([^`]+)`", m.group(0), re.M) if m else []
+
+
+def missing_outputs(lines) -> list:
+    """The lines that no string literal in OUTPUT_SOURCES can print, after the prefix the code adds."""
+    out = []
+    for line in lines:
+        text = line
+        for pre in OUTPUT_PREFIXES:
+            if text.startswith(pre):
+                text = text[len(pre):]
+                break
+        # A placeholder stands for one value; the whole line must fit one literal.
+        if not _fragment_in_source(re.sub(r"<[\w-]+>|\.\.\.", "X", text)):
+            out.append(line)
     return out
 
 
@@ -431,6 +584,20 @@ class SkillLint(unittest.TestCase):
                 found = [c for c in bw_commands(text.replace(good, bad)) if check_command(c)]
                 self.assertEqual(found, [bad])
 
+    def test_command_finder_reads_each_segment(self):
+        for span in ("cd x && bw seat verfy <id>", "FOO=1 bw start --frob", "true; bw setup skils",
+                     "echo x | bw panel desgin", "env A=b ~/.local/bin/bw seat lst --json"):
+            with self.subTest(span=span):
+                text = f"---\nname: x\ndescription: y\n---\nRun `{span}`.\n"
+                found = bw_commands(text)
+                self.assertEqual(len(found), 1)
+                self.assertIsNotNone(check_command(found[0]))
+        fenced = "---\nname: x\ndescription: y\n---\n```sh\nA=1 bw seat verfy <id>\n```\n"
+        self.assertIsNotNone(check_command(bw_commands(fenced)[0]))
+        block = "---\nname: x\ndescription: y\n---\n```markdown\n- Log it: `bw panel lgo <panel-id>`.\n```\n"
+        self.assertEqual(bw_commands(block), ["bw panel lgo <panel-id>"])
+        self.assertIsNotNone(check_command("bw panel lgo <panel-id>"))
+
     def test_bw_commands_skip_output_lines(self):
         text = "---\nname: x\ndescription: y\n---\nSee `bw seat: unknown seat ...` and `bw seat list`.\n"
         self.assertEqual(bw_commands(text), ["bw seat list"])
@@ -478,10 +645,46 @@ class SkillLint(unittest.TestCase):
 
     def test_no_verify_is_only_forbidden(self):
         for path, name, text in self.each():
-            for line in text.split("\n"):
-                if "--no-verify" in line:
-                    with self.subTest(skill=name, line=line):
-                        self.assertRegex(line, r"[Nn]ever")
+            with self.subTest(skill=name):
+                self.assertEqual(forbidden_flag_problems(text), [])
+
+    def test_forbidden_flag_checker_catches_mutations(self):
+        head = "---\nname: x\ndescription: y\n---\n"
+        for bad in ("Never skip a check. Run `bw start --no-verify <path>`.\n",
+                    "Run bw start with --no-verify. Never skip the check.\n",
+                    "Use `--changed` here, never the full run.\n",
+                    "Run it again.\n```sh\nbw seat verify --changed\n```\n",
+                    "| never | --no-verify |\n",
+                    "## Never --changed\n"):
+            with self.subTest(text=bad):
+                self.assertNotEqual(forbidden_flag_problems(head + bad), [])
+        self.assertEqual(forbidden_flag_problems(head + "Never run bw start with --no-verify. Never use --changed.\n"),
+                         [])
+        text = read(os.path.join(ROOT, "skills", "bw-setup", "SKILL.md"))
+        self.assertNotEqual(forbidden_flag_problems(text.replace("`bw start --dry-run <path>`",
+                                                                 "`bw start --no-verify <path>`")), [])
+
+    def test_one_instruction_per_sentence(self):
+        for path, name, text in self.each():
+            with self.subTest(skill=name):
+                self.assertEqual(two_instruction_sentences(text), [])
+        for bad in ("Fix it, then run it.", "Show the line and ask the human.", "Read X, and follow that copy.",
+                    "Say keep or drop, and give a reason."):
+            with self.subTest(text=bad):
+                self.assertEqual(len(two_instruction_sentences(f"---\nname: x\ndescription: y\n---\n{bad}\n")), 1)
+        self.assertEqual(two_instruction_sentences("---\nname: x\ndescription: y\n---\nFix the login or wait.\n"), [])
+
+    def test_output_lines_exist_in_the_code(self):
+        lines = output_lines(read(os.path.join(ROOT, "skills", "bw-setup", "SKILL.md")), "## 8.")
+        self.assertGreaterEqual(len(lines), 10)
+        self.assertEqual(missing_outputs(lines), [])
+
+    def test_output_checker_catches_mutations(self):
+        for bad in ("bw: recorded a seat win for <runtime> on seat <id>", "seat <id>: waiting — <reason>",
+                    "bw seat: another seat check is running", "the seat attack was refused",
+                    "bw: not recorded — the seat attack is fine"):
+            with self.subTest(line=bad):
+                self.assertEqual(missing_outputs([bad]), [bad])
 
     def test_privacy_check_passes(self):
         if not self.files:
@@ -518,10 +721,16 @@ class SkillLint(unittest.TestCase):
         for skill, gate, gated in GATES:
             text = read(os.path.join(ROOT, "skills", skill, "SKILL.md"))
             deleted, moved = _gate_mutations(text, gate, gated)
-            with self.subTest(skill=skill, mutation="deleted"):
+            with self.subTest(skill=skill, gated=gated, mutation="deleted"):
                 self.assertFalse(gate_before(deleted, gate, gated))
-            with self.subTest(skill=skill, mutation="moved"):
+            with self.subTest(skill=skill, gated=gated, mutation="moved"):
                 self.assertFalse(gate_before(moved, gate, gated))
+        # The write commands moved above the gate: each later gate entry catches it.
+        text = read(os.path.join(ROOT, "skills", "bw-setup", "SKILL.md"))
+        for skill, gate, gated in GATES[1:]:
+            with self.subTest(gated=gated, mutation="command moved up"):
+                early = text.replace(gated, "", 1).replace("## 1.", gated + "\n\n## 1.", 1)
+                self.assertFalse(gate_before(early, gate, gated))
         synthetic = "Wait for a yes. Then run `x`."
         self.assertTrue(gate_before(synthetic, "Wait for a yes.", "`x`"))
         self.assertFalse(gate_before("Run `x`. Wait for a yes.", "Wait for a yes.", "`x`"))
