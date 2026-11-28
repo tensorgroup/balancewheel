@@ -58,7 +58,7 @@ Run `~/.local/share/balancewheel/setup/restore.sh --list`. Ask the human which b
 
 A restore replaces whole directories, so it needs the human's yes. Wait for the human's yes on the dry run. A no: change nothing. Then stop. With a yes, run `~/.local/share/balancewheel/setup/restore.sh <stamp>`. Show the human the safety backup line that it prints.
 
-On a line that says the clone had uncommitted changes then, show the line. Then stop for the human. That backup does not hold those changes.
+On a line that says the clone had uncommitted changes then, show the line. That backup does not hold those changes. The restore has already run. Tell the human that the restored config is not verified yet. Tell the human to run bw seat verify <id> for each enabled seat, as in section 1. Then stop for the human.
 
 A `skills: the clone was at <commit>` line means that the clone moved since the backup. Show that line to the human. The printed checkout line names an absolute, shell-quoted path. Compare that path with the clone path, `$HOME/.local/share/balancewheel`, expanded. The commit id must have 40 hex characters. A mismatch: show the line to the human. Then stop.
 

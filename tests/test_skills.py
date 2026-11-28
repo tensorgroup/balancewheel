@@ -64,12 +64,15 @@ RESTORE_YES = "A restore replaces whole directories, so it needs the human's yes
 CLONE_BACK = "Ask the human before you return the clone to the backup's commit."
 UNVERIFIED = "Tell the human that the restored config is not verified yet."
 SEAT_CHECK_HINT = "Tell the human to run bw seat verify <id> for each enabled seat, as in section 1."
-FIX_YES = "Wait for the human's yes on the fix."
-FIX_WRITE = "Write the approved fix."
-DRAFT_DIR = 'tmp=$(mktemp -d) && cp ~/.config/balancewheel/config.json "$tmp/config.json"'
+# Both stops after a restore has run say the same thing: the restored config is not verified yet.
+DIRTY_UNVERIFIED = "The restore has already run. " + UNVERIFIED + " " + SEAT_CHECK_HINT + " Then stop for the human."
+NO_UNVERIFIED = "for later use. " + UNVERIFIED + " " + SEAT_CHECK_HINT + " Then stop."
+DRAFT_DIR = "cp ~/.config/balancewheel/config.json <tmp>/config.json"
+DRAFT_CHECK = "BALANCEWHEEL_CONFIG=<tmp>/config.json python3 ~/.local/share/balancewheel/metrics/log.py config"
+DRAFT_COPY = "`cp <tmp>/config.json ~/.config/balancewheel/config.json`"
 CHECKOUT_MAIN = "`git -C ~/.local/share/balancewheel checkout -B main <commit>`"
 MAIN_ANCESTOR = "git -C ~/.local/share/balancewheel merge-base --is-ancestor main <commit>"
-DIRTY_STOP = "On a line that says the clone had uncommitted changes then, show the line. Then stop for the human."
+DIRTY_STOP = "On a line that says the clone had uncommitted changes then, show the line."
 
 REQUIRED = {
     "bw-setup": [
@@ -122,8 +125,8 @@ REQUIRED = {
         EXIT_0,
         NOT_A_PASS,
         CHANGE_YES,
-        FIX_YES,
-        "Remove the draft directory after the last write, and on a no.",
+        "Remove the draft directory after the write, and on a no.",
+        "A shell variable does not last from one command to the next.",
         "Show the human the backup directory.",
         "Report with evidence: the command output, never your own account.",
     ],
@@ -144,6 +147,8 @@ REQUIRED = {
         # A no to the clone checkout stops before the seat check: the human must know the config is unverified.
         UNVERIFIED,
         SEAT_CHECK_HINT,
+        DIRTY_UNVERIFIED,
+        NO_UNVERIFIED,
         "A mismatch: show the line to the human. Then stop.",
         "Never run bw start with --no-verify.",
         "Only the inside file may exist.",
@@ -189,7 +194,8 @@ REQUIRED_COMMANDS = {
         "bw sandbox verify <runtime>",
         "bw guard verify pi",
         DRAFT_DIR,
-        'rm -r "$tmp"',
+        DRAFT_CHECK,
+        "rm -r <tmp>",
     ],
     "bw-maintain": [
         "bw seat list --json",
@@ -262,9 +268,11 @@ GATES = [
     ("bw-configure", ROSTER_YES, CHANGE_WRITE),
     ("bw-configure", CHANGE_YES, CHANGE_WRITE),
     ("bw-configure", DRAFT_DIR, CHANGE_WRITE),
-    # A config-error fix is drafted in the copy, shown, and approved before it is written.
-    ("bw-configure", FIX_YES, FIX_WRITE),
-    ("bw-configure", CHANGE_WRITE, 'rm -r "$tmp"'),
+    # The draft passes the config check before the diff is shown and before it goes live.
+    ("bw-configure", DRAFT_CHECK, CHANGE_YES),
+    ("bw-configure", DRAFT_CHECK, DRAFT_COPY),
+    ("bw-configure", CHANGE_YES, DRAFT_COPY),
+    ("bw-configure", CHANGE_WRITE, "`rm -r <tmp>`"),
     # bw-maintain: the skills diff and its yes come before each move of the clone; the ancestor check too.
     ("bw-maintain", SKILLS_DIFF, "merge --ff-only"),
     ("bw-maintain", SKILLS_YES, "merge --ff-only"),
@@ -278,7 +286,8 @@ GATES = [
     ("bw-maintain", RESTORE_YES, "`~/.local/share/balancewheel/setup/restore.sh <stamp>`"),
     ("bw-maintain", "restore.sh --dry-run <stamp>", "`~/.local/share/balancewheel/setup/restore.sh <stamp>`"),
     ("bw-maintain", CLONE_BACK, "run the printed checkout line"),
-    ("bw-maintain", "A no: leave the clone as it is.", UNVERIFIED),
+    ("bw-maintain", "A no: leave the clone as it is.", NO_UNVERIFIED),
+    ("bw-maintain", DIRTY_STOP, DIRTY_UNVERIFIED),
     ("bw-maintain", UNVERIFIED, "With a yes, run the section 3 clean check again."),
     ("bw-maintain", DIRTY_STOP, "run the printed checkout line"),
     ("bw-maintain", "A mismatch: show the line to the human. Then stop.", "run the printed checkout line"),
@@ -774,6 +783,46 @@ def user_index_writes(text) -> list:
     return out
 
 
+# Shell variables an agent's shell always has. Any other variable must be set in the same span or fenced block,
+# because an agent's shell does not keep a variable from one command to the next.
+SHELL_ENV = {"HOME", "PATH"}
+VAR_USE_RE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+VAR_SET_RE = re.compile(r"(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=|\b(?:for|read)\s+(?:-\w+\s+)*([A-Za-z_][A-Za-z0-9_]*)")
+# The sentence that makes a variable a written placeholder: the agent puts the literal path in its place.
+REPLACED_RE = re.compile(r"replace `\$([A-Za-z_][A-Za-z0-9_]*)` with the path")
+
+
+def command_units(text) -> list:
+    """Each inline code span outside a fence, and each fenced block as one unit."""
+    out, fenced, block = [], False, []
+    for line in text.split("\n"):
+        if line.lstrip().startswith("```"):
+            if fenced:
+                out.append("\n".join(block))
+                block = []
+            fenced = not fenced
+            continue
+        if fenced:
+            block.append(line)
+        else:
+            out += SPAN_RE.findall(line)
+    return out
+
+
+def cross_call_vars(text) -> list:
+    """Each shell variable a span or fenced block uses but does not set, other than SHELL_ENV and the variables
+    that the skill names as placeholders (REPLACED_RE)."""
+    placeholders = set(REPLACED_RE.findall(text))
+    out = []
+    for unit in command_units(text):
+        unit = re.sub(r"'[^']*'", "", unit)  # no expansion inside single quotes
+        set_here = {a or b for a, b in VAR_SET_RE.findall(unit)}
+        for v in VAR_USE_RE.findall(unit):
+            if v not in set_here and v not in SHELL_ENV and v not in placeholders and v not in out:
+                out.append(v)
+    return out
+
+
 # A write instruction: the imperative verb write, at the start of a sentence or after a comma, a colon, or then.
 WRITE_RE = re.compile(r"(?:^|[,:]\s+|\b[Tt]hen\s+)[Ww]rite\b(?!\s+a prompt)")
 YES_RE = re.compile(r"\bWait for the human's yes\b")
@@ -1202,6 +1251,26 @@ class SkillLint(unittest.TestCase):
         # The first commit made before the index is listed.
         first = text.replace(FIRST_COMMIT, "", 1).replace("## 1. git\n", "## 1. git\n\nRun " + FIRST_COMMIT + ".\n", 1)
         self.assertFalse(gate_before(first, "`git ls-files`", FIRST_COMMIT))
+
+    def test_no_variable_across_calls(self):
+        for path, name, text in self.each():
+            with self.subTest(skill=name):
+                self.assertEqual(cross_call_vars(text), [])
+        head = "---\nname: x\ndescription: y\n---\n"
+        for bad in ("Run `tmp=$(mktemp -d)`. Then run `cp a $tmp/b`.", "Run `rm -r \"$tmp\"`.",
+                    "```sh\nx=1\n```\n```sh\necho $x\n```", "Run `echo ${dir}/a`."):
+            with self.subTest(text=bad):
+                self.assertNotEqual(cross_call_vars(head + bad + "\n"), [])
+        for good in ("Run `tmp=$(mktemp -d) && cp a $tmp/b`.", 'Run `export PATH="$HOME/.local/bin:$PATH"`.',
+                     "```sh\nfor f in a b; do echo $f; done\n```",
+                     "```sh\nls | while IFS= read -r f; do echo \"$f\"; done\n```", "Run `sed -n 's/$x//p'`.",
+                     "In each command below, replace `$tmp` with the path it prints. Run `ls $tmp`."):
+            with self.subTest(text=good):
+                self.assertEqual(cross_call_vars(head + good + "\n"), [])
+        # bw-new-project names $tmp as a placeholder; without that sentence, its blocks use a lost variable.
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        sentence = re.search(r"In each command below, replace `\$tmp` with the path it prints\.", text).group(0)
+        self.assertIn("tmp", cross_call_vars(text.replace(sentence, "")))
 
     def test_every_write_is_approved(self):
         for path, name, text in self.each():

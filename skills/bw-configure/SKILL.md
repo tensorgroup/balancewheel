@@ -15,7 +15,9 @@ Run `~/.local/share/balancewheel/setup/backup.sh`. Show the human the backup dir
 
 ## 2. Draft the change
 
-Read the current config. Make the draft copy in a new private directory: `tmp=$(mktemp -d) && cp ~/.config/balancewheel/config.json "$tmp/config.json"`. Draft the change in `$tmp/config.json`, never in the config itself. Remove each reference to a removed seat, plan, lead, or profile too. Pin each model in one config line. Name a model only by the id that the human gives. Recommend against a preview model id.
+Run `mktemp -d`. It prints a new private directory. A shell variable does not last from one command to the next. Note the printed path. Put that literal path in place of `<tmp>` in each later command. Run `cp ~/.config/balancewheel/config.json <tmp>/config.json`.
+
+Draft the change in `<tmp>/config.json`, never in the config itself. Remove each reference to a removed seat, plan, lead, or profile too. Pin each model in one config line. Name a model only by the id that the human gives. Recommend against a preview model id.
 
 A roster change is one of these:
 
@@ -23,19 +25,21 @@ A roster change is one of these:
 - a seat enabled or disabled
 - a change to the seats of a profile's panel
 
-Show the human the diff: `diff -u ~/.config/balancewheel/config.json "$tmp/config.json"`. A diff line can hold a key or a token. For such a line, show the key name only, never the value. Say which parts of the diff are a roster change.
+## 3. Check the draft
 
-## 3. The human's yes
+Check the draft before it goes live: `BALANCEWHEEL_CONFIG=<tmp>/config.json python3 ~/.local/share/balancewheel/metrics/log.py config`. On exit 0 the command prints the config as JSON. Do not show that output, because it can hold a key. Show the human only its `warnings` list.
+
+On `config error: <key>: <why>` with exit 2, fix that key in the draft. Then run this check again. Any other failure: show the error line. Remove the draft directory. Then stop.
+
+## 4. The human's yes
+
+Show the human the diff: `diff -u ~/.config/balancewheel/config.json <tmp>/config.json`. A diff line can hold a key or a token. For such a line, show the key name only, never the value. Say which parts of the diff are a roster change.
 
 A roster change needs the human's yes. This rule holds also when a watch suggests the change. Every other change needs a yes too, because the config is the human's file. Wait for the human's yes on the diff. A no: change nothing. Remove the draft directory. Then stop.
 
-Write the approved change. Copy only the approved draft over the config: `cp "$tmp/config.json" ~/.config/balancewheel/config.json`. Change nothing else.
+Write the approved change. Copy only the approved draft over the config: `cp <tmp>/config.json ~/.config/balancewheel/config.json`. Change nothing else. The step 3 check passed on these bytes, so the live config needs no second check.
 
-## 4. Check the config
-
-Run `python3 ~/.local/share/balancewheel/metrics/log.py config`. On `config error: <key>: <why>` with exit 2, fix that key in the draft copy only. Show the human the step 2 diff again. Wait for the human's yes on the fix. A no: tell the human that the config fails this check. The step 1 backup holds the old config. Then stop. Write the approved fix. Use the step 3 copy command. Then run this check again. Show the human each `config warning` line. Any other failure: show the output. Then stop. The step 1 backup holds the old config.
-
-Remove the draft directory after the last write, and on a no. The command is `rm -r "$tmp"`.
+Remove the draft directory after the write, and on a no. The command is `rm -r <tmp>`. The step 1 backup holds the old config.
 
 ## 5. Verify each new or changed seat
 
