@@ -336,8 +336,11 @@ once for each bw-contained lead runtime.
    or link by hand. `bw setup skills --check` writes nothing and exits 1 while a link is
    missing or stale. The links it makes are recorded in `links.json` in the state dir. A run
    removes a link only when it is in that record, still points at its recorded target, and the
-   skill is gone from the clone. A link you made yourself is never removed. A correct link you
-   made by hand is adopted: it prints `ok` and is recorded.
+   skill is gone from the clone. A link you made yourself is never removed. A correct absolute
+   link you made by hand is adopted: it prints `ok` and is recorded. A relative or indirect link
+   to the right skill prints `ok ... (not recorded: ...)` and stays yours. If the clone has no
+   skills, or `skills/` is a symlink, the run does no cleanup. If `links.json` does not parse,
+   the run warns and leaves it as it is.
 3. **Name your leads** in the config (`schema_version` 3): each lead's `runtime`, `model`,
    `plan`, and an `autonomy` where the default does not suit (an agy lead needs `manual` or
    `bypass` for now). List them in each profile's `lead_order`, map project paths to

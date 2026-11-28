@@ -100,6 +100,51 @@ class LinkTest(Base):
         self.assertIn(f"bw setup skills: ok {self.p(DIRS[0], 'alpha')}", lines)
         self.assertIn(self.p(DIRS[0], "alpha"), self.records()["links"])
 
+    def test_relative_hand_link_is_ok_but_not_recorded(self):
+        os.makedirs(os.path.join(self.home, ".claude", "skills"))
+        rel = os.path.relpath(os.path.join(self.root, "skills", "alpha"), os.path.join(self.home, ".claude", "skills"))
+        os.symlink(rel, self.p(DIRS[0], "alpha"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(any(l.startswith(f"bw setup skills: ok {self.p(DIRS[0], 'alpha')} (not recorded") for l in lines), lines)
+        self.assertNotIn(self.p(DIRS[0], "alpha"), self.records()["links"])
+        self.assertEqual(os.readlink(self.p(DIRS[0], "alpha")), rel)
+
+    def test_corrupt_links_json_warns_and_is_kept(self):
+        spit(os.path.join(self.state, "links.json"), "{not json")
+        code, lines = self.run_links()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(len([l for l in lines if "warning" in l]), 1, lines)
+        self.assertEqual(slurp(os.path.join(self.state, "links.json")), "{not json")
+        self.assertTrue(os.path.islink(self.p(DIRS[0], "alpha")))
+
+    def test_symlinked_skills_dir_is_refused_once(self):
+        real = os.path.join(self.t, "realskills")
+        os.rename(os.path.join(self.root, "skills"), real)
+        os.symlink(real, os.path.join(self.root, "skills"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        self.assertEqual([l for l in lines if "refusing" in l], [f"bw setup skills: refusing {self.root}/skills: a symlink"])
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".claude")))
+
+    def test_permission_error_is_one_line_not_a_traceback(self):
+        with mock.patch("os.symlink", side_effect=PermissionError(13, "Permission denied")):
+            code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        self.assertEqual(len([l for l in lines if "cannot link" in l]), 4, lines)
+        self.run_links()
+        shutil.rmtree(os.path.join(self.root, "skills", "alpha"))
+        with mock.patch("os.unlink", side_effect=PermissionError(13, "Permission denied")):
+            code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        self.assertTrue(any("cannot remove" in l for l in lines), lines)
+
+    def test_state_write_error_is_one_line(self):
+        with mock.patch("lead.setuplinks.write_json_atomic", side_effect=PermissionError(13, "Permission denied")):
+            code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        self.assertEqual(len([l for l in lines if "cannot write" in l]), 1, lines)
+
     def test_keeps_other_skills(self):
         mine = os.path.join(self.home, ".claude", "skills", "mine", "SKILL.md")
         spit(mine, "mine\n")
@@ -243,6 +288,7 @@ class CleanupTest(Base):
         spit(os.path.join(victim, "SKILL.md"), "mine\n")
         shutil.rmtree(os.path.join(self.root, "skills", "alpha"))
         code, lines = self.run_links()
+        self.assertEqual(code, 0, lines)  # alpha left the clone, so nothing refuses
         self.assertEqual(slurp(os.path.join(victim, "SKILL.md")), "mine\n")
         self.assertNotIn(victim, self.records()["links"])
 
