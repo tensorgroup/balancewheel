@@ -8,13 +8,15 @@
 #   setup/backup.sh --paths FILE    use a different path list
 #
 # Backups land in $BALANCEWHEEL_BACKUP_ROOT (default ~/.balancewheel/backups) under a
-# UTC timestamp, preserving each path's layout relative to $HOME, plus:
+# UTC timestamp, preserving each path's layout relative to $HOME, plus, in the reserved
+# directory .bw-backup/ (a listed path that maps into it is refused):
 #   manifest.txt   one line per listed path: "present <path>" or "absent <path>"
 #   paths.txt      the list that was used, so restore.sh needs nothing from the repo
 #   clone.txt      the commit of the balancewheel clone this script ran from
 #                  (root, commit, dirty); written only for a balancewheel clone with git
+# A symlink is a present path, also when its target is gone: it is copied as a link.
 # Prints the backup directory on stdout. Exit 0 even if nothing existed (the manifest
-# records that), non-zero only on a copy failure.
+# records that), 2 on a listed path that maps into .bw-backup/, non-zero on a copy failure.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -88,6 +90,18 @@ dest="$root/$stamp"
 expand() { case "$1" in "~/"*) printf '%s\n' "$HOME/${1#"~/"}" ;; *) printf '%s\n' "$1" ;; esac; }
 # The path relative to $HOME, or the absolute path minus its leading "/" if outside it.
 relative() { case "$1" in "$HOME"/*) printf '%s\n' "${1#"$HOME"/}" ;; *) printf '%s\n' "${1#/}" ;; esac; }
+meta=".bw-backup"  # the reserved name for this script's own files; see the header
+
+# Refuse, before anything is copied, a listed path whose copy would land in the reserved directory and
+# overwrite or forge the manifest, the path list, or the clone record.
+while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+  [ -n "$line" ] || continue
+  rel="$(relative "$(expand "$line")")"
+  case "$rel" in
+    "$meta"|"$meta"/*) echo "backup.sh: refusing $line: it maps to $meta/, which holds the backup's own files" >&2; exit 2 ;;
+  esac
+done < "$paths_file"
 
 present=0; absent=0
 manifest=""
@@ -97,7 +111,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
   [ -n "$line" ] || continue
   src="$(expand "$line")"
-  if [ -e "$src" ]; then
+  if [ -e "$src" ] || [ -L "$src" ]; then
     present=$((present + 1))
     manifest="$manifest""present $line"$'\n'
     rel="$(relative "$src")"
@@ -119,9 +133,9 @@ if [ "$dry_run" -eq 1 ]; then
   exit 0
 fi
 
-mkdir -p "$dest"
-printf '%s' "$manifest" > "$dest/manifest.txt"
-cp "$paths_file" "$dest/paths.txt"
+mkdir -p "$dest/$meta"
+printf '%s' "$manifest" > "$dest/$meta/manifest.txt"
+cp "$paths_file" "$dest/$meta/paths.txt"
 
 # Record which commit of the clone these skills came from, so a restore can say how to
 # return to it. Only for a real balancewheel clone: git must name this very directory as
@@ -138,7 +152,7 @@ if command -v git >/dev/null 2>&1; then
      && [[ "$origin" =~ [/:]balancewheel(\.git)?/?$ ]]; then
     dirty=no
     if [ -n "$(git -C "$clone_root" status --porcelain 2>/dev/null || true)" ]; then dirty=yes; fi
-    printf 'root %s\ncommit %s\ndirty %s\n' "$clone_root" "$head" "$dirty" > "$dest/clone.txt" || true
+    printf 'root %s\ncommit %s\ndirty %s\n' "$clone_root" "$head" "$dirty" > "$dest/$meta/clone.txt" || true
   fi
 fi
 echo "backed up $present path(s) to $dest ($absent listed path(s) did not exist)" >&2

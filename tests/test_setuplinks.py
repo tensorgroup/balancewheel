@@ -215,16 +215,54 @@ class LinkTest(Base):
         self.assertEqual(code, 1)
         txt = self.text(lines)
         self.assertIn("refusing skill alpha: a symlink", txt)
-        self.assertRegex(txt, r"refusing skill beta: .*notes\.md resolves outside the clone")
+        self.assertIn("refusing skill beta: notes.md is a symlink", txt)
         for d in DIRS:
             for n in NAMES:
                 self.assertFalse(os.path.lexists(self.p(d, n)))
 
     def test_source_problem_directly(self):
         self.assertIsNone(setuplinks.source_problem(self.root, "alpha"))
+        # A link that stays in the clone is refused too: it can be pointed out of the clone later.
         os.symlink(os.path.join(self.root, "skills", "beta", "SKILL.md"),
                    os.path.join(self.root, "skills", "alpha", "inner.md"))
-        self.assertIsNone(setuplinks.source_problem(self.root, "alpha"))
+        self.assertEqual(setuplinks.source_problem(self.root, "alpha"), "inner.md is a symlink")
+
+    def test_a_directory_link_inside_a_skill_is_refused_with_its_descendants(self):
+        # os.walk does not follow a directory link, so the files behind it were never checked.
+        outside = os.path.join(self.t, "outside")
+        spit(os.path.join(outside, "deep", "x.md"))
+        os.makedirs(os.path.join(self.root, "skills", "alpha", "sub"))
+        os.symlink(outside, os.path.join(self.root, "skills", "alpha", "sub", "ref"))
+        self.assertEqual(setuplinks.source_problem(self.root, "alpha"), os.path.join("sub", "ref") + " is a symlink")
+        os.remove(os.path.join(self.root, "skills", "alpha", "sub", "ref"))
+        os.symlink(os.path.join(self.root, "skills", "beta"), os.path.join(self.root, "skills", "alpha", "sub", "ref"))
+        self.assertIsNotNone(setuplinks.source_problem(self.root, "alpha"))
+        os.remove(os.path.join(self.root, "skills", "alpha", "sub", "ref"))
+        os.symlink(os.path.join(self.t, "gone"), os.path.join(self.root, "skills", "alpha", "sub", "ref"))
+        self.assertIsNotNone(setuplinks.source_problem(self.root, "alpha"))
+
+    def test_a_dangling_skill_link_is_refused_not_ignored(self):
+        os.symlink(os.path.join(self.t, "gone"), os.path.join(self.root, "skills", "gamma"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 1, lines)
+        self.assertIn("refusing skill gamma: a symlink that is not a skill", self.text(lines))
+        for d in DIRS:  # the real skills are still linked
+            for n in NAMES:
+                self.assertTrue(os.path.islink(self.p(d, n)))
+            self.assertFalse(os.path.lexists(self.p(d, "gamma")))
+        self.assertEqual(self.run_links(check=True)[0], 1)
+
+    def test_a_link_run_takes_the_state_lock(self):
+        taken = []
+        real = setuplinks.locked_dir
+
+        def spy(d):
+            taken.append(d)
+            return real(d)
+        with mock.patch.object(setuplinks, "locked_dir", spy):
+            self.run_links()
+            self.run_links(check=True)
+        self.assertEqual(taken, [os.path.join(self.state, "links.lock.d")])
 
     def test_check_writes_nothing(self):
         code, lines = self.run_links(check=True)

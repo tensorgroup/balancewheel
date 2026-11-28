@@ -17,7 +17,7 @@ Run `git diff main --stat`. It covers committed and uncommitted edits. List each
 
 ## 3. Refresh the terminal output
 
-Run each changed command again. Set `HOME` to a new temporary directory. Pass the example config with `BALANCEWHEEL_CONFIG=<repo path>/balancewheel.example.json`, using the literal path. Copy terminal output only from a real run.
+Run each changed command again. For `bw start`, capture only `bw start --dry-run <path>`. Without `--dry-run`, bw start updates the real CLIs on this machine and runs a Homebrew upgrade. Set `HOME` to a new temporary directory. Pass the example config with `BALANCEWHEEL_CONFIG=<repo path>/balancewheel.example.json`, using the literal path. Copy terminal output only from a real run.
 
 Put that output into the README Quick start and into `docs/start/index.html`. Replace only the blocks that the change made stale.
 

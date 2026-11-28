@@ -129,7 +129,7 @@ Ask the human which repos to check. Never search the disk for repos. For each re
 
 ## 11. Link the skills
 
-Run `bw setup skills`. On a `refusing` line, show the line to the human. Then ask the human what to do. The step 2 backup holds `clone.txt`, so a restore can return the skills to this commit.
+Run `bw setup skills`. On a `refusing` line, show the line to the human. Then ask the human what to do. The step 2 backup holds the clone record, `.bw-backup/clone.txt`, so a restore can return the skills to this commit.
 
 ## 12. Report
 

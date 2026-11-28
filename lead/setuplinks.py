@@ -1,14 +1,20 @@
-"""setuplinks.py — `bw setup skills`: one link per user skill from this clone into the home skill dirs.
+"""setuplinks.py — `bw setup skills` and `bw setup commands`: links from this clone into the home.
 
-It owns the link step and its record (`links.json` in the state dir). A link is recorded only when it is an
-absolute link to the skill's real path, so cleanup can check it later. When the clone holds no skills,
-cleanup is skipped: a broken clone must not remove every recorded link. It decides what a path is
-(`lstat`, `readlink`) before it follows it, refuses a symlinked parent, a real directory, a foreign
-link, and a skill that leaves the clone, and removes only a link it recorded itself."""
+`bw setup skills` makes one link per user skill into the home skill dirs. `bw setup commands` links `bw` and
+`bw-statusline` into ~/.local/bin. Both own their link step and share one record (`links.json` in the state
+dir), read and written under the state dir's lock. A link is recorded only when it is an absolute link to
+the source's real path, so cleanup can check it later. When the clone holds no skills, cleanup is skipped: a
+broken clone must not remove every recorded link. It decides what a path is (`lstat`, `readlink`) before it
+follows it, refuses a symlinked parent, a real directory, a foreign link, a symlink anywhere in a source
+skill (a dangling one too), and a source that leaves the clone, and removes only a link it recorded itself.
+
+A path can change between the check and the unlink. That race is accepted: the linker runs in the user's
+own home, and by design nothing else writes there at the same time."""
+import contextlib
 import os
 
 from lead import paths
-from lead.paths import ConfigError, read_json, write_json_atomic  # noqa: F401  (ConfigError re-exported)
+from lead.paths import ConfigError, locked_dir, read_json, write_json_atomic  # noqa: F401  (ConfigError re-exported)
 import config  # noqa: E402  (metrics/config.py; lead.paths put metrics/ on sys.path)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -45,14 +51,29 @@ def _inside(path, real_root):
     return r == real_root or r.startswith(real_root + os.sep)
 
 
+def dangling_skills(root):
+    """Each entry under <root>/skills that is a symlink find_skills skips: a link to nothing, or to no skill."""
+    base = os.path.join(root, "skills")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return []
+    found = set(find_skills(root))
+    return [n for n in names if n not in found and os.path.islink(os.path.join(base, n))]
+
+
 def source_problem(root, name):
+    """Why a skill cannot be linked, or None. A symlink anywhere inside it is refused, whatever it points at: a
+    link that stays in the clone today can be pointed out of it later, and a skill never needs one."""
     d = os.path.join(root, "skills", name)
-    if os.path.islink(d) or os.path.islink(os.path.join(d, "SKILL.md")):
+    if os.path.islink(d):
         return "a symlink"
     real_root = os.path.realpath(root)
     for dirpath, dirnames, filenames in os.walk(d, followlinks=False):
         for entry in dirnames + filenames:
             p = os.path.join(dirpath, entry)
+            if os.path.islink(p):
+                return f"{os.path.relpath(p, d)} is a symlink"
             if not _inside(p, real_root):
                 return f"{os.path.relpath(p, d)} resolves outside the clone"
     return None
@@ -64,7 +85,7 @@ def parent_problem(home, rel):
     for part in rel.split("/"):
         cur = os.path.join(cur, part)
         try:
-            st = os.lstat(cur)
+            os.lstat(cur)
         except FileNotFoundError:
             return None  # nothing below a missing parent exists either; it is made later
         except OSError as e:
@@ -177,6 +198,26 @@ def link_skills(root=ROOT, home=None, state=None, check=False):
         say(f"no skills under {skills_dir}")
         say(f"source {skills_dir}")
         return 1, out
+    for name in dangling_skills(root):
+        say(f"refusing skill {name}: a symlink that is not a skill")
+        failed = True
+    with _records_lock(state, check):
+        failed |= _link_skills(root, home, state, check, names, skills_dir, say)
+    say(f"source {skills_dir}")
+    return (1 if failed else 0), out
+
+
+def _records_lock(state, check):
+    """The state dir's lock around a read-modify-write of links.json. --check writes nothing, so it takes none
+    (taking it would make the state dir)."""
+    if check:
+        return contextlib.nullcontext()
+    os.makedirs(state, mode=0o700, exist_ok=True)
+    return locked_dir(os.path.join(state, "links.lock.d"))  # both setup commands update the same file
+
+
+def _link_skills(root, home, state, check, names, skills_dir, say):
+    failed = False
     records, records_ok = _load_records(state)
     start = dict(records)
     if not records_ok:
@@ -214,8 +255,7 @@ def link_skills(root=ROOT, home=None, state=None, check=False):
 
     if not check and records_ok and records != start:
         failed |= _save_records(state, records, say)
-    say(f"source {skills_dir}")
-    return (1 if failed else 0), out
+    return failed
 
 
 def link_commands(root=ROOT, home=None, state=None, check=False):
@@ -248,7 +288,14 @@ def link_commands(root=ROOT, home=None, state=None, check=False):
     if not usable:
         say(f"source {bin_dir}")
         return 1, out
+    with _records_lock(state, check):
+        failed |= _link_commands(home, state, check, usable, bin_dir, say)
+    say(f"source {bin_dir}")
+    return (1 if failed else 0), out
 
+
+def _link_commands(home, state, check, usable, bin_dir, say):
+    failed = False
     records, records_ok = _load_records(state)
     start = dict(records)
     if not records_ok:
@@ -269,5 +316,4 @@ def link_commands(root=ROOT, home=None, state=None, check=False):
                        os.path.exists, check, say)
     if not check and records_ok and records != start:
         failed |= _save_records(state, records, say)
-    say(f"source {bin_dir}")
-    return (1 if failed else 0), out
+    return failed

@@ -17,6 +17,7 @@ from lead import setuplinks
 REPO = Path(__file__).resolve().parent.parent
 BACKUP = REPO / "setup" / "backup.sh"
 RESTORE = REPO / "setup" / "restore.sh"
+META = ".bw-backup"  # the reserved directory that holds a backup's own files
 
 PATHS = """\
 # test list
@@ -64,12 +65,12 @@ class SetupScriptsTest(Fixture):
         self.assertEqual((dest / ".claude" / "scripts" / "seat.sh").read_text(), "#!/bin/sh\necho seat\n")
         self.assertEqual((dest / ".codex" / "config.toml").read_text(), 'model = "old"\n')
         self.assertFalse((dest / ".config").exists())
-        manifest = (dest / "manifest.txt").read_text().splitlines()
+        manifest = (dest / META / "manifest.txt").read_text().splitlines()
         self.assertIn("present ~/.claude/CLAUDE.md", manifest)
         self.assertIn("present ~/.claude/scripts", manifest)
         self.assertIn("absent ~/.config/git/ignore", manifest)
         self.assertIn("absent ~/.pi/agent/models.json", manifest)
-        self.assertEqual((dest / "paths.txt").read_text(), PATHS)
+        self.assertEqual((dest / META / "paths.txt").read_text(), PATHS)
         self.assertIn("backed up 3 path(s)", r.stderr)
         # originals untouched
         self.assertEqual((self.home / ".claude" / "CLAUDE.md").read_text(), "original rules\n")
@@ -166,6 +167,73 @@ class SetupScriptsTest(Fixture):
         cc = [l for l in lines if l and not l.startswith("#") and l.startswith("~/.cc-switch")]
         self.assertEqual(cc, ["~/.cc-switch/settings.json"])
 
+    def test_restore_never_writes_through_a_link_at_the_target(self):
+        # A link at the target (such as ~/.local/bin/bw into the clone) is replaced, never written through.
+        outside = self.tmp / "clone-file"
+        outside.write_text("clone content\n")
+        dest, _ = self.backup()
+        md = self.home / ".claude" / "CLAUDE.md"
+        md.unlink()
+        md.symlink_to(outside)
+        scripts = self.home / ".claude" / "scripts"
+        shutil.rmtree(scripts)
+        (self.tmp / "clone-dir").mkdir()
+        scripts.symlink_to(self.tmp / "clone-dir")
+        time.sleep(1.1)
+        self.run_script(RESTORE, dest.name)
+        self.assertEqual(outside.read_text(), "clone content\n")
+        self.assertFalse(md.is_symlink())
+        self.assertEqual(md.read_text(), "original rules\n")
+        self.assertFalse(scripts.is_symlink())
+        self.assertEqual(list((self.tmp / "clone-dir").iterdir()), [])
+        self.assertEqual((scripts / "seat.sh").read_text(), "#!/bin/sh\necho seat\n")
+
+    def test_a_dangling_link_is_backed_up_and_restored(self):
+        link = self.home / ".config" / "git" / "ignore"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(self.tmp / "gone")
+        dest, _ = self.backup()
+        self.assertIn("present ~/.config/git/ignore", (dest / META / "manifest.txt").read_text().splitlines())
+        self.assertTrue((dest / ".config" / "git" / "ignore").is_symlink())
+        link.unlink()
+        time.sleep(1.1)
+        r = self.run_script(RESTORE, dest.name)
+        self.assertIn("restored 4 path(s)", r.stderr)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), str(self.tmp / "gone"))
+
+    def test_an_entry_that_maps_into_the_reserved_directory_is_refused(self):
+        for entry in ("~/" + META, "~/" + META + "/manifest.txt", "/" + META + "/x"):
+            with self.subTest(entry=entry):
+                self.paths.write_text(PATHS + entry + "\n")
+                r = self.run_script(BACKUP, "--paths", str(self.paths), expect=2)
+                self.assertIn("refusing " + entry, r.stderr)
+                self.assertFalse(self.root.exists(), "a refused list copies nothing")
+        # A name like the old top-level files is an ordinary path now.
+        (self.home / "clone.txt").write_text("mine\n")
+        self.paths.write_text(PATHS + "~/clone.txt\n")
+        dest, _ = self.backup()
+        self.assertEqual((dest / "clone.txt").read_text(), "mine\n")
+        self.assertIn("present ~/clone.txt", (dest / META / "manifest.txt").read_text().splitlines())
+
+    def test_a_backup_in_the_old_layout_still_restores(self):
+        dest, _ = self.backup()
+        for f in ("manifest.txt", "paths.txt", "clone.txt"):
+            if (dest / META / f).exists():
+                (dest / META / f).rename(dest / f)
+        (dest / META).rmdir()
+        (self.home / ".claude" / "CLAUDE.md").write_text("edited\n")
+        r = self.run_script(RESTORE, "--list")
+        self.assertIn(dest.name + "  3 path(s)", r.stdout)
+        time.sleep(1.1)
+        self.run_script(RESTORE, dest.name)
+        self.assertEqual((self.home / ".claude" / "CLAUDE.md").read_text(), "original rules\n")
+        safety = [b for b in self.root.iterdir() if b.name != dest.name]
+        self.assertEqual(len(safety), 1)
+        self.assertTrue((safety[0] / META / "safety").exists())
+        r = self.run_script(RESTORE, "--dry-run")
+        self.assertIn(dest.name, r.stderr, "a safety copy is not the default")
+
     def test_help_flags(self):
         for s in (BACKUP, RESTORE):
             r = self.run_script(s, "--help")
@@ -223,7 +291,7 @@ class CloneRecordTest(Fixture):
 
     def record(self, dest):
         out = {}
-        for line in (dest / "clone.txt").read_text().splitlines():
+        for line in (dest / META / "clone.txt").read_text().splitlines():
             k, _, v = line.partition(" ")
             out[k] = v
         return out
@@ -235,7 +303,7 @@ class CloneRecordTest(Fixture):
         self.assertEqual(os.path.realpath(rec["root"]), os.path.realpath(repo))
         self.assertEqual(rec["commit"], self.git(repo, "rev-parse", "HEAD"))
         self.assertEqual(rec["dirty"], "no")
-        self.assertEqual(len((dest / "clone.txt").read_text().splitlines()), 3)
+        self.assertEqual(len((dest / META / "clone.txt").read_text().splitlines()), 3)
 
     def test_backup_records_dirty_clone(self):
         repo = self.make_clone()
@@ -244,11 +312,11 @@ class CloneRecordTest(Fixture):
 
     def test_no_clone_record_for_other_remote(self):
         repo = self.make_clone(origin="https://example.com/x/other.git")
-        self.assertFalse((self.backup_from(repo) / "clone.txt").exists())
+        self.assertFalse((self.backup_from(repo) / META / "clone.txt").exists())
 
     def test_no_clone_record_without_origin(self):
         repo = self.make_clone(origin=None)
-        self.assertFalse((self.backup_from(repo) / "clone.txt").exists())
+        self.assertFalse((self.backup_from(repo) / META / "clone.txt").exists())
 
     def test_no_clone_record_when_setup_is_nested(self):
         outer = self.tmp / "outer"
@@ -260,15 +328,15 @@ class CloneRecordTest(Fixture):
         self.git(outer, "remote", "add", "origin", "https://example.com/x/balancewheel.git")
         self.git(outer, "add", "-A")
         self.git(outer, "commit", "-q", "-m", "one")
-        self.assertFalse((self.backup_from(inner) / "clone.txt").exists())
+        self.assertFalse((self.backup_from(inner) / META / "clone.txt").exists())
 
     def test_backup_without_git_writes_no_clone_record(self):
         plain = self.tmp / "plain"
         shutil.copytree(REPO / "setup", plain / "setup")
         shutil.copytree(REPO / "metrics", plain / "metrics", ignore=shutil.ignore_patterns("__pycache__"))
         dest = self.backup_from(plain)
-        self.assertTrue((dest / "manifest.txt").exists())
-        self.assertFalse((dest / "clone.txt").exists())
+        self.assertTrue((dest / META / "manifest.txt").exists())
+        self.assertFalse((dest / META / "clone.txt").exists())
         bindir = self.tmp / "bin"
         bindir.mkdir()
         for tool in "bash cp mkdir date sed cat mktemp rm dirname find".split():
@@ -281,8 +349,8 @@ class CloneRecordTest(Fixture):
                                env=dict(self.env, PATH=str(bindir)), capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             dest = Path(r.stdout.strip())
-            self.assertTrue((dest / "manifest.txt").exists())
-            self.assertFalse((dest / "clone.txt").exists())
+            self.assertTrue((dest / META / "manifest.txt").exists())
+            self.assertFalse((dest / META / "clone.txt").exists())
 
     def test_restore_prints_checkout_when_commit_differs(self):
         for i, name in enumerate(("balancewheel", "bw dir/balancewheel")):
@@ -327,7 +395,7 @@ class CloneRecordTest(Fixture):
                      "garbage\n"):
             with self.subTest(body=body):
                 dest = self.backup_from(repo)
-                (dest / "clone.txt").write_text(body)
+                (dest / META / "clone.txt").write_text(body)
                 (self.home / ".claude" / "CLAUDE.md").write_text("edited\n")
                 time.sleep(1.1)
                 r = self.restore_from(repo, dest.name)
@@ -352,7 +420,7 @@ class CloneRecordTest(Fixture):
     def test_help_shows_the_whole_header(self):
         r = self.run_script(BACKUP, "--help")
         self.assertIn("clone.txt", r.stdout)
-        self.assertIn("non-zero only on a copy failure.", r.stdout)
+        self.assertIn("non-zero on a copy failure.", r.stdout)
         self.assertNotIn("set -euo", r.stdout)
         r = self.run_script(RESTORE, "--help")
         self.assertIn("Restoring a directory replaces the current directory wholesale.", r.stdout)

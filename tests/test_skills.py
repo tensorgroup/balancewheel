@@ -166,6 +166,8 @@ REQUIRED = {
     "bw-regen-docs": [
         "python3 docs/usage-map/generate.py",
         "Copy terminal output only from a real run.",
+        # bw start without --dry-run updates the real CLIs and runs a Homebrew upgrade on the host.
+        "For `bw start`, capture only `bw start --dry-run <path>`.",
     ],
 }
 
