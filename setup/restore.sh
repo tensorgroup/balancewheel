@@ -104,6 +104,8 @@ while IFS= read -r line || [ -n "$line" ]; do
         mkdir -p "$(dirname "$target")"
         # Remove what is there first, whatever it is. cp onto a symlink would write through it, into the
         # file or directory it points at (a link into the clone would change the clone).
+        # Known limit: only the target itself is checked. A symlink in a parent directory (~/.claude linked
+        # elsewhere) is still followed, so the restore lands where that link points.
         if [ -e "$target" ] || [ -L "$target" ]; then rm -rf -- "$target"; fi
         cp -Rp "$from" "$target"
       fi

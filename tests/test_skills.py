@@ -318,7 +318,13 @@ GATES = [
     # A re-run must not nest bw-statusline inside its own chain: the keep rule comes first.
     ("bw-setup", KEEP_CHAIN, CHAIN_NEW),
     ("bw-new-project", MERGE_YES, MERGE_WRITE),
-    ("bw-new-project", "Ask the human whether to create the GitHub repo.", "gh repo create"),
+    ("bw-new-project", "Ask the human whether to create the GitHub repo.", "gh repo create", "skill"),
+    # git init writes in the directory: it waits for the backup and the step 2 yes, and so does the GitHub repo.
+    ("bw-new-project", BACKUP, "`git init -b main`", "skill"),
+    ("bw-new-project", DRAFTS_YES, "`git init -b main`", "skill"),
+    ("bw-new-project", MERGE_YES, "`git init -b main`", "skill"),
+    ("bw-new-project", DRAFTS_YES, "gh repo create", "skill"),
+    ("bw-new-project", MERGE_YES, "gh repo create", "skill"),
     # The protected-clone checks come before the first command or rule that writes in the directory.
     ("bw-new-project", PROTECTED_CLONE, "`git init -b main`", "skill"),
     ("bw-new-project", PROTECTED_CLONE, DRAFTS, "skill"),
@@ -341,6 +347,8 @@ GATES = [
     # Nothing is committed before the seat attack showed its denials, and only the files the human approved.
     ("bw-new-project", DENIED, COMMIT_LINE, "skill"),
     ("bw-new-project", COMMIT_YES, STAGE_LINE),
+    # The branch is made only after the yes on the list of files.
+    ("bw-new-project", COMMIT_YES, "`git switch -c <branch>`"),
     ("bw-new-project", COMMIT_YES, COMMIT_LINE),
     ("bw-new-project", PUSH_YES, "`git push -u origin main`"),
     ("bw-new-project", PUSH_YES, "`git push -u origin <branch>`"),
@@ -1676,6 +1684,16 @@ class SkillLint(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertRegex(out, r"> file -\S{9} [0-9a-f]{64} -n\n")
         self.assertRegex(out, r"> file -\S{9} [0-9a-f]{64} a b\n")
+        # A FIFO and a socket in the work tree: git lists neither, so the find pass records them by type and name,
+        # and never reads them. A FIFO inside .git belongs to part 1, not here.
+        plant = ("mkfifo ./pipe && mkdir -p sub && mkfifo sub/p2 && mkfifo $GD/gp && python3 -c "
+                 "\"import socket; socket.socket(socket.AF_UNIX).bind('./sock')\"")
+        code, out, err = self._run_snapshot(plant, parts='mkdir -p "$TMP/W"; part2 W')
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"> fifo p\S{9} - \./pipe\n")
+        self.assertRegex(out, r"> fifo p\S{9} - \./sub/p2\n")
+        self.assertRegex(out, r"> socket s\S{9} - \./sock\n")
+        self.assertNotIn("gp", out)
 
     def test_a_path_with_a_newline_stops_before_the_snapshot(self):
         # The manifest is one line per path. A path that holds a newline would read as two paths: fail closed.
@@ -1686,6 +1704,11 @@ class SkillLint(unittest.TestCase):
                 code, out, err = self._run_snapshot("true", setup=plant, parts="if [ W = before ]; then newlines; fi")
                 self.assertEqual(code, 0, err)
                 self.assertNotEqual(out.split("\n")[0].strip(), "0", out)
+        # A FIFO whose name holds a newline: the find pass lists it, so the check counts it too.
+        code, out, err = self._run_snapshot("true", setup="mkfifo \"$(printf 'p\\nq')\"",
+                                            parts="if [ W = before ]; then newlines; fi")
+        self.assertEqual(code, 0, err)
+        self.assertNotEqual(out.split("\n")[0].strip(), "0", out)
         code, out, err = self._run_snapshot("true", setup="printf x > 'a b' && printf x > ./-n",
                                             parts="if [ W = before ]; then newlines; fi")
         self.assertEqual((code, out.split("\n")[0].strip()), (0, "0"), err)

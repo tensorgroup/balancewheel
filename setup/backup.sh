@@ -16,7 +16,7 @@
 #                  (root, commit, dirty); written only for a balancewheel clone with git
 # A symlink is a present path, also when its target is gone: it is copied as a link.
 # Prints the backup directory on stdout. Exit 0 even if nothing existed (the manifest
-# records that), 2 on a listed path that maps into .bw-backup/, non-zero on a copy failure.
+# records that), 2 on a listed path that maps into .bw-backup/ or has a . or .. component, non-zero on a copy failure.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -97,6 +97,11 @@ meta=".bw-backup"  # the reserved name for this script's own files; see the head
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
   [ -n "$line" ] || continue
+  # A `.` or `..` component would let an entry such as ~/x/../.bw-backup reach the reserved directory after the
+  # shell resolves it, and no listed path needs one.
+  case "/$(expand "$line")/" in
+    */./*|*/../*) echo "backup.sh: refusing $line: a path with a . or .. component; list the path itself" >&2; exit 2 ;;
+  esac
   rel="$(relative "$(expand "$line")")"
   case "$rel" in
     "$meta"|"$meta"/*) echo "backup.sh: refusing $line: it maps to $meta/, which holds the backup's own files" >&2; exit 2 ;;

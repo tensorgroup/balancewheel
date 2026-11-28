@@ -288,5 +288,76 @@ class LoadErrors(unittest.TestCase):
                 self.rejects(json.dumps(obj).replace('"@"', bad).encode(), "plans.metered.budget_usd_month")
 
 
+
+class NoValueInMessages(unittest.TestCase):
+    """A config error or warning names the key path and the rule, never the value: a token pasted into the wrong
+    field must not reach an agent's output."""
+
+    TOKEN = "sk-synthetic-not-a-real-token-0123456789"
+
+    def v3(self):
+        return json.loads((HERE / "fixtures" / "config_v3.json").read_text())
+
+    def cases(self):
+        t = self.TOKEN
+        out = {}
+
+        def case(name, f):
+            o = self.v3()
+            f(o)
+            out[name] = o
+        case("seat runtime", lambda o: o["seats"]["alpha"].update(runtime=t))
+        case("seat tier", lambda o: o["seats"]["alpha"].update(tier=t))
+        case("seat role", lambda o: o["seats"]["alpha"].update(roles=[t]))
+        case("seat effort", lambda o: o["seats"]["alpha"].update(effort=t))
+        case("seat plan", lambda o: o["seats"]["alpha"].update(plan=t))
+        case("lead runtime", lambda o: o["leads"]["lead-cc"].update(runtime=t))
+        case("lead plan", lambda o: o["leads"]["lead-cc"].update(plan=t))
+        case("lead autonomy", lambda o: o["leads"]["lead-cc"].update(autonomy=t))
+        case("lead args", lambda o: o["leads"]["lead-cc"].update(args=["--dangerously-skip-permissions=" + t]))
+        case("lead order", lambda o: o["profiles"]["quick"].update(lead_order=[t]))
+        case("checkpoint seat", lambda o: o["profiles"]["careful"]["checkpoints"]["review"].update(seats=[t]))
+        case("checkpoint required", lambda o: o["profiles"]["careful"]["checkpoints"]["review"].update(required=[t]))
+        case("default profile", lambda o: o.update(default_profile=t))
+        case("project profile", lambda o: o.update(projects={"/work/x": t}))
+        case("guard mode", lambda o: o["guard"].update(mode={"quick": t}))
+        case("judge failure", lambda o: o["guard"].update(on_judge_failure=t))
+        case("guard model", lambda o: (o["guard"].update(model=t),
+                                       o["leads"]["lead-cc"].update(model=t, autonomy="guard")))
+        case("triage mode", lambda o: o.update(triage={"mode": {"quick": t}}))
+        case("schema version", lambda o: o.update(schema_version=t))
+        case("orca window", lambda o: o["plans"]["plan-a"].update(orca_windows={"w": [t]}))
+        return out
+
+    def test_no_error_line_holds_the_value(self):
+        for name, obj in self.cases().items():
+            with self.subTest(case=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaises(cfg.ConfigError) as e:
+                        cfg.load_config(write(tmp, obj))
+                self.assertNotIn(self.TOKEN, str(e.exception))
+                self.assertNotIn("synthetic", str(e.exception))
+
+    def test_the_cli_error_line_and_the_warnings_hold_no_value(self):
+        log = str(HERE.parent / "metrics" / "log.py")
+        run = __import__("subprocess").run
+        with tempfile.TemporaryDirectory() as tmp:
+            obj = self.v3()
+            obj["leads"]["lead-cc"]["plan"] = self.TOKEN
+            env = dict(os.environ, BALANCEWHEEL_CONFIG=write(tmp, obj))
+            r = run([sys.executable, log, "config", "--warnings"], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertTrue(r.stderr.startswith("config error: leads.lead-cc.plan:"), r.stderr)
+            self.assertNotIn(self.TOKEN, r.stdout + r.stderr)
+            obj = self.v3()
+            obj["tools"] = {"t": {"update": ["true"], self.TOKEN[:2] + "x": self.TOKEN}}
+            obj["plans"]["plan-a"]["quota"] = "cli"
+            env = dict(os.environ, BALANCEWHEEL_CONFIG=write(tmp, obj))
+            r = run([sys.executable, log, "config", "--warnings"], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("warning:", r.stdout)
+            self.assertNotIn(self.TOKEN, r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,9 +27,9 @@ Ask the human for the esc checkout path. Ask for the pack repo URL, or "none yet
 
 ## 1. git
 
-If the directory is not a git repo, run `git init -b main`.
+Note whether the directory is a git repo. When it is not, step 2b makes it one, after the step 2 backup and yes. Nothing in the directory changes before then.
 
-Skip this question when the repo has a remote. Ask the human whether to create the GitHub repo. With a yes, run `gh repo create --private --source . --remote origin`. Make it public only when the human says so. With a no, step 7 ends at a local branch.
+Skip this question when the repo has a remote. Ask the human whether to create the GitHub repo. Step 2b acts on the answer. Make it public only when the human says so. With a no, step 7 ends at a local branch.
 
 ## 2. Instruction files
 
@@ -45,11 +45,13 @@ If instruction files exist, do not overwrite them. Read each one. Leave every es
 
 Write the approved merges. esc keeps everything outside its managed block and reports it as a local amendment.
 
-## 2b. The first commit
+## 2b. git and the first commit
 
-Do this step only when the repo has no commit. It comes after the step 2 yes, so nothing is committed before the human approves the plan.
+This step comes after the step 2 backup and yes, so git writes nothing before the human approves the plan. If the directory is not a git repo, run `git init -b main`.
 
-List the index first: `git ls-files`. If it prints any file, show the list to the human. Then stop for the human. Make the first commit from an empty tree, with no index: `git commit-tree "$(git mktree </dev/null)" -m "initial commit"`. It prints a commit id. Point the branch at that commit: `git update-ref HEAD <commit id>`.
+Do the rest of this step only when the repo has no commit. List the index first: `git ls-files`. If it prints any file, show the list to the human. Then stop for the human. Make the first commit from an empty tree, with no index: `git commit-tree "$(git mktree </dev/null)" -m "initial commit"`. It prints a commit id. Point the branch at that commit: `git update-ref HEAD <commit id>`.
+
+With a yes to the step 1 question, run `gh repo create --private --source . --remote origin`.
 
 ## 3. esc
 
@@ -104,7 +106,7 @@ done | sort | while IFS= read -r f; do
 done > "$tmp/<when>/git"
 ```
 
-The second part lists the work tree from the file system. Its one git command lists the file names, with the file system monitor and the untracked cache off. That command runs no filter and no hook. It writes nothing. The part records each file by its mode and its content hash, and each symlink by the hash of its target text. It records any other entry by type and name only, and never reads it. It records the ignored files in the same way, into a file outside the snapshot directory.
+The second part lists the work tree from the file system. Its git command lists the file names, with the file system monitor and the untracked cache off. That command runs no filter and no hook. It writes nothing. Git does not list a FIFO, a socket, or a device, so a `find` pass lists each such entry outside `.git`. The part records each file by its mode and its content hash, and each symlink by the hash of its target text. It records each other entry by type and name only, and never reads it. It records the ignored files in the same way, into a file outside the snapshot directory.
 
 ```sh
 rec() {
@@ -119,6 +121,7 @@ rec() {
 }
 git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -co --exclude-standard | rec > "$tmp/<when>/files"
 git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -o -i --exclude-standard | rec > "$tmp/ignored-<when>"
+find . -path ./.git -prune -o ! -type f ! -type l ! -type d -print0 | rec > "$tmp/<when>/special"
 ```
 
 A manifest holds one path per line. Before the first snapshot, check that no path holds a newline. The check lists every path with NUL separators and counts the newlines in them:
@@ -127,6 +130,7 @@ A manifest holds one path per line. Before the first snapshot, check that no pat
 { git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -co --exclude-standard
   git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -o -i --exclude-standard
   find "<gitdir>" "<wtdir>" -print0
+  find . -path ./.git -prune -o ! -type f ! -type l ! -type d -print0
 } | tr -d -c '\n' | wc -l
 ```
 
@@ -164,7 +168,7 @@ After the panel ends, show the human the appended panel record. The bw-setup ski
 
 ## 7. Commit
 
-Commit the scaffold on a branch. Make the branch: `git switch -c <branch>`. Show the human `git status`. Show the human the exact list of files to commit. The list holds the files that this skill wrote and the files that esc wrote: `.escapement/`, the managed blocks, `.mcp.json`, and the installed skills. Leave out each file that neither wrote, such as a `.env` or a key file. Wait for the human's yes on the list of files to commit. Stage only those files: `git add -- <file>...`. Commit only those files: `git commit -m "<message>" -- <file>...`. Other staged changes stay staged and out of the commit.
+Commit the scaffold on a branch. Show the human `git status`. Show the human the exact list of files to commit. The list holds the files that this skill wrote and the files that esc wrote: `.escapement/`, the managed blocks, `.mcp.json`, and the installed skills. Leave out each file that neither wrote, such as a `.env` or a key file. Wait for the human's yes on the list of files to commit. Make the branch: `git switch -c <branch>`. Stage only those files: `git add -- <file>...`. Commit only those files: `git commit -m "<message>" -- <file>...`. Other staged changes stay staged and out of the commit.
 
 With no remote, stop at the local branch. Wait for the human's yes before each push. For a repo that step 1 created on GitHub, push main first: `git push -u origin main`. Push the branch: `git push -u origin <branch>`. Open a pull request with `gh pr create`, the same as every later change.
 

@@ -216,6 +216,20 @@ class SetupScriptsTest(Fixture):
         self.assertEqual((dest / "clone.txt").read_text(), "mine\n")
         self.assertIn("present ~/clone.txt", (dest / META / "manifest.txt").read_text().splitlines())
 
+    def test_an_entry_with_a_dot_component_is_refused(self):
+        # `~/./.bw-backup` and `~/x/../.bw-backup` map into the reserved directory after the shell resolves them.
+        good, _ = self.backup()
+        before = sorted(str(p.relative_to(good)) for p in good.rglob("*"))
+        for entry in ("~/./" + META, "~/x/../" + META, "~/.claude/./CLAUDE.md", "~/.claude/..", "./x", "~/a/.."):
+            with self.subTest(entry=entry):
+                self.paths.write_text(PATHS + entry + "\n")
+                r = self.run_script(BACKUP, "--paths", str(self.paths), expect=2)
+                self.assertIn("refusing " + entry + ": a path with a . or .. component", r.stderr)
+                self.assertEqual(sorted(p.name for p in self.root.iterdir()), [good.name], "nothing new was copied")
+                self.assertEqual(sorted(str(p.relative_to(good)) for p in good.rglob("*")), before)
+        self.paths.write_text(PATHS + "~/.claude/..hidden\n")  # a name that only starts with dots is fine
+        self.run_script(BACKUP, "--paths", str(self.paths))
+
     def test_a_backup_and_restore_round_trip_uses_the_new_layout(self):
         # A user path named like an old top-level file (~/manifest.txt) is data in the new layout, never the manifest.
         (self.home / "manifest.txt").write_text("my notes\n")

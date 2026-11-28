@@ -252,7 +252,7 @@ class PlanOrcaAndProbeKeys(unittest.TestCase):
         for bad in ("weekly", "bucket:", "bucket:a/b"):
             self.rejects(self.plan(orca_provider="claude", orca_windows={bad: ["alpha"]}), "plans.plan-b.orca_windows")
         self.rejects(self.plan(orca_provider="claude", orca_windows={"fableWeekly": ["nobody"]}),
-                     "plans.plan-b.orca_windows.fableWeekly", "nobody")
+                     "plans.plan-b.orca_windows.fableWeekly", "neither a lead nor a seat")
         self.rejects(self.plan(orca_provider="claude", orca_windows={"fableWeekly": "alpha"}), "plans.plan-b.orca_windows.fableWeekly")
         self.rejects(self.plan(orca_provider="claude", orca_windows=[]), "plans.plan-b.orca_windows")
 

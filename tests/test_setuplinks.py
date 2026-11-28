@@ -370,6 +370,20 @@ class CommandsTest(Base):
     def run_cmds(self, check=False):
         return setuplinks.link_commands(root=self.root, home=self.home, state=self.state, check=check)
 
+    def test_a_commands_run_takes_the_state_lock(self):
+        # The same lock as bw setup skills: both commands read and write the one links.json.
+        taken = []
+        real = setuplinks.locked_dir
+
+        def spy(d):
+            taken.append(d)
+            return real(d)
+        with mock.patch.object(setuplinks, "locked_dir", spy):
+            self.assertEqual(self.run_cmds()[0], 0)
+            self.run_cmds(check=True)
+        self.assertEqual(taken, [os.path.join(self.state, "links.lock.d")])
+        self.assertIs(setuplinks.locked_dir, __import__("lead.paths", fromlist=["locked_dir"]).locked_dir)
+
     def csrc(self, n):
         return os.path.realpath(os.path.join(self.root, "bin", n))
 
