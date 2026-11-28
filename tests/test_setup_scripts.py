@@ -300,6 +300,44 @@ class SetupScriptsTest(Fixture):
         self.assertEqual(manifest.count("present ~/.claude/scripts"), 1, manifest)
         self.assertEqual(sorted(p.name for p in (dest / ".claude" / "scripts").iterdir()), ["seat.sh"])
 
+    def _deep_run(self, deep, listed, *args):
+        """Run backup.sh with HOME two levels below the temp dir, as the N1 test does."""
+        env = {k: v for k, v in self.env.items() if k not in ("BW_STATE_DIR", "BALANCEWHEEL_CONFIG")}
+        env.update(HOME=str(deep), BALANCEWHEEL_BACKUP_ROOT=str(deep / "bk"),
+                   BALANCEWHEEL_LOCAL_PATHS=str(self.tmp / "no-local-list"))
+        paths = self.tmp / "dedup-paths.txt"
+        paths.write_text(listed)
+        return subprocess.run(["bash", str(BACKUP), *args, "--paths", str(paths)], env=env, capture_output=True,
+                              text=True, cwd=self.tmp)
+
+    def test_two_spellings_of_one_path_are_copied_once(self):   # P2
+        deep = self.tmp / "a" / "b" / "home"
+        (deep / "foo").mkdir(parents=True)
+        (deep / "foo" / "f").write_text("data\n")
+        listed = "~/foo\n" + str(deep) + "/foo\n"
+        r = self._deep_run(deep, listed, "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        copies = [line for line in r.stderr.splitlines() if line.startswith("would copy")]
+        self.assertEqual(len(copies), 1, r.stderr)
+        self.assertTrue(copies[0].endswith("/foo"), copies[0])
+        r = self._deep_run(deep, listed)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        dest = Path(r.stdout.strip())
+        self.assertTrue((dest / "foo" / "f").exists())
+        self.assertFalse((dest / "foo" / "foo").exists(), "the second spelling nested the directory")
+        manifest = (dest / META / "manifest.txt").read_text().splitlines()
+        self.assertEqual([m for m in manifest if m.endswith("foo")], ["present ~/foo"])
+
+    def test_two_paths_that_share_a_backup_path_are_refused(self):   # P2
+        deep = self.tmp / "a" / "b" / "home"
+        deep.mkdir(parents=True)
+        for first, second in (("/bw-collide-foo", "~/bw-collide-foo"), ("~/bw-collide-foo", "/bw-collide-foo")):
+            with self.subTest(first=first):
+                r = self._deep_run(deep, first + "\n" + second + "\n", "--dry-run")
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(f"refusing {second}: it and {first} map to the same backup path bw-collide-foo", r.stderr)
+                self.assertFalse((deep / "bk").exists(), "nothing was written before the refusal")
+
     def test_restore_refuses_a_bad_manifest_path_before_any_write(self):   # B1: the restore normalizes too
         dest, _ = self.backup()
         (self.home / ".claude" / "CLAUDE.md").write_text("edited\n")

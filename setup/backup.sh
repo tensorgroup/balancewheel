@@ -125,7 +125,12 @@ canon() {
 }
 
 # Refuse, before anything is copied, a listed path whose copy would land in the reserved directory and
-# overwrite or forge the manifest, the path list, or the clone record.
+# overwrite or forge the manifest, the path list, or the clone record. Also refuse two listed paths that are
+# different files but map to one backup path (for example /foo and ~/foo): the second copy would land on the first.
+# Two lines that name the same file (~/foo and the same path written in full) are fine; the copy pass copies once.
+# Each record is "rel US expanded path US listed line", one per line (macOS bash 3.2 has no associative arrays).
+us=$'\037'
+rels=$'\n'
 while IFS= read -r line || [ -n "$line" ]; do
   line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
   [ -n "$line" ] || continue
@@ -136,6 +141,13 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$rel" in
     "$meta"|"$meta"/*) echo "backup.sh: refusing $line: it maps to $meta/, which holds the backup's own files" >&2; exit 2 ;;
   esac
+  full="$(expand "$CANON")"
+  while IFS="$us" read -r r_rel r_full r_line; do
+    if [ "$r_rel" = "$rel" ] && [ "$r_full" != "$full" ]; then
+      echo "backup.sh: refusing $line: it and $r_line map to the same backup path $rel" >&2; exit 2
+    fi
+  done <<< "$rels"
+  rels="$rels$rel$us$full$us$line"$'\n'
 done < "$paths_file"
 
 present=0; absent=0
@@ -147,14 +159,15 @@ while IFS= read -r line || [ -n "$line" ]; do
   line="${line%%#*}"; line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
   [ -n "$line" ] || continue
   canon "$line"; line="$CANON"  # the check pass above refused every path canon refuses
-  # Once only: a second cp -Rp of a directory onto its own copy would nest it (dir/dir).
-  case "$seen" in *$'\n'"$line"$'\n'*) continue ;; esac
-  seen="$seen$line"$'\n'
   src="$(expand "$line")"
+  rel="$(relative "$src")"
+  # Once only: a second cp -Rp of a directory onto its own copy would nest it (dir/dir). The key is the backup
+  # path, so ~/foo and the same file written in full count as one. The check pass refused different files with one.
+  case "$seen" in *$'\n'"$rel"$'\n'*) continue ;; esac
+  seen="$seen$rel"$'\n'
   if [ -e "$src" ] || [ -L "$src" ]; then
     present=$((present + 1))
     manifest="$manifest""present $line"$'\n'
-    rel="$(relative "$src")"
     if [ "$dry_run" -eq 1 ]; then
       echo "would copy  $src  ->  $dest/$rel" >&2
     else
