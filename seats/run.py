@@ -145,7 +145,9 @@ def _contained(config, state, seat, project, home, scratch, argv):
     backend = "sandbox-exec" if adapter.backend == "sandbox-exec" else sandbox.backend()
     home_dir = home if rg.private_home else os.path.expanduser("~")
     env = grants.seat_env(os.environ, keep=adapter.env_keys)
-    env.update({"TMPDIR": scratch, "NODE_COMPILE_CACHE": scratch})
+    # Claude Code ignores TMPDIR: its shell tool makes its working dir under CLAUDE_CODE_TMPDIR, else /tmp,
+    # which the seat sandbox denies, so every shell call failed before it ran (checked on 2.1.332).
+    env.update({"TMPDIR": scratch, "NODE_COMPILE_CACHE": scratch, "CLAUDE_CODE_TMPDIR": scratch})
     env.update(adapter.home_env(home))
     seat_grants = grants.seat_grants(project, home, rg, state, scratch,
                                       credentials=[p for p, _, refreshes in adapter.credentials() if refreshes],

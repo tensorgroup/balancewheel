@@ -804,7 +804,7 @@ class SeatRun(unittest.TestCase):
     def test_tmpdir_in_scratch_root(self):
         self.seat()
         root = grants.seat_scratch_root()
-        for k in ("TMPDIR", "NODE_COMPILE_CACHE"):
+        for k in ("TMPDIR", "NODE_COMPILE_CACHE", "CLAUDE_CODE_TMPDIR"):
             self.assertTrue(self.fake.env[k].startswith(root + "/astra-"), self.fake.env[k])
 
     def test_scratch_removed(self):
