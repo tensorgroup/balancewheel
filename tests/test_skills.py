@@ -28,6 +28,10 @@ MAINTAINER_SKILLS = ()
 
 EXPLICIT = {("bw", "seat"): {"list", "verify"}, ("bw", "panel"): {"ask", "log", "amend", "status"}}
 
+KEEP_CHAIN = "If the existing command already runs bw-statusline, keep its `BW_STATUSLINE_CHAIN` value."
+CHAIN_NEW = "Otherwise, if a `statusLine` command exists, put it in `BW_STATUSLINE_CHAIN` in front of the new command."
+ESCAPE_CHAIN = "The previous command goes inside a JSON string, so escape each quote in it."
+
 REQUIRED = {
     "bw-setup": [
         "Read every skill from the clone, never from the GitHub page.",
@@ -42,6 +46,9 @@ REQUIRED = {
         "Never edit an esc managed block.",
         "Never search the disk for repos.",
         "Report with evidence: the command output, never your own account.",
+        KEEP_CHAIN,
+        "Replace only the plan name.",
+        ESCAPE_CHAIN,
     ],
 }
 
@@ -63,6 +70,8 @@ GATES = [
     ("bw-setup", YES, "`~/.local/bin/bw-statusline <plan>`"),
     ("bw-setup", YES, "`~/.local/share/balancewheel/bin/bw setup commands`"),
     ("bw-setup", YES, "`bw setup skills`"),
+    # A re-run must not nest bw-statusline inside its own chain: the keep rule comes first.
+    ("bw-setup", KEEP_CHAIN, CHAIN_NEW),
 ]
 # A flag the skills may name only to forbid it, in a prose sentence that says never.
 FORBIDDEN_FLAGS = ("--no-verify", "--changed")
@@ -157,26 +166,32 @@ def code_spans(text) -> list:
     return out
 
 
+# One shell piece: a quoted string, a separator (`&&`, `||`, `;`, `|`, `&`, `$(`, `(`, `)`), a run of
+# spaces, or a run of other characters. Separators split with or without spaces around them.
+PIECE_RE = re.compile(r'"[^"]*"|\'[^\']*\'|&&|\|\||\$\(|[;|&()]|\s+|(?:\$(?!\()|[^\s"\'&|;()$])+')
+PREFIX_WORDS = ("env", "sudo", "exec", "command", "time")
+
+
 def segments(span) -> list:
-    """The simple commands of one span: split at `&&`, `||`, `;`, and `|`, with env prefixes dropped."""
-    out, cur = [], []
-    for tok in TOKEN_RE.findall(span):
-        tail = tok.endswith(";") and tok[0] not in "\"'"
-        if tail:
-            tok = tok[:-1]
-        if tok in SEPARATORS:
-            out.append(cur)
-            cur = []
+    """The simple commands of one span, as token lists: split at `&&`, `||`, `;`, `|`, `&`, `$(`, and
+    parentheses, spaces or not; env assignments and prefix words such as `sudo` dropped."""
+    out, cur, word = [], [], ""
+    for piece in PIECE_RE.findall(span):
+        if piece.isspace() or piece in ("&&", "||", "$(", ";", "|", "&", "(", ")"):
+            if word:
+                cur.append(word)
+                word = ""
+            if not piece.isspace():
+                out.append(cur)
+                cur = []
             continue
-        if tok:
-            cur.append(tok)
-        if tail:
-            out.append(cur)
-            cur = []
+        word += piece  # quoted and plain parts with no space between are one word: A="x y"
+    if word:
+        cur.append(word)
     out.append(cur)
     cmds = []
     for seg in out:
-        while seg and (ENV_RE.match(seg[0]) or seg[0] == "env"):
+        while seg and (ENV_RE.match(seg[0]) or seg[0] in PREFIX_WORDS):
             seg = seg[1:]
         if seg:
             cmds.append(seg)
@@ -184,8 +199,8 @@ def segments(span) -> list:
 
 
 def bw_commands(text) -> list:
-    """Each bw command in a code span or fenced line, as text: a whole span, or one segment after
-    `&&`, `;`, `|`, or an env prefix. A path to bw is written as bw. Output lines are left out."""
+    """Each bw command in a code span or fenced line, as text: one segment of `segments`. A path to bw
+    is written as bw. Output lines are left out."""
     out = []
     for s in code_spans(text):
         if OUTPUT_RE.match(s):
@@ -358,6 +373,10 @@ def missing_commands(skill, text) -> list:
     return [c for c in REQUIRED_COMMANDS.get(skill, []) if not any(c in s for s in spans)]
 
 
+def missing_lines(skill, text) -> list:
+    return [line for line in REQUIRED.get(skill, []) if line not in text]
+
+
 def repeated_commands(text) -> list:
     seen, out = set(), []
     for c in command_texts(text):
@@ -408,6 +427,7 @@ def prose_sentences(text, keep_spans=False) -> list:
 
 def forbidden_flag_problems(text) -> list:
     """Each use of a FORBIDDEN_FLAGS flag that is not a plain-prose sentence with never in it."""
+    # This reads words, not meaning; test_required_lines is the guard that the true never lines stay.
     out = [f"code span {s!r}" for s in code_spans(text) if any(f in s for f in FORBIDDEN_FLAGS)]
     sentences = prose_sentences(text, keep_spans=True)
     for flag in FORBIDDEN_FLAGS:
@@ -586,12 +606,18 @@ class SkillLint(unittest.TestCase):
 
     def test_command_finder_reads_each_segment(self):
         for span in ("cd x && bw seat verfy <id>", "FOO=1 bw start --frob", "true; bw setup skils",
-                     "echo x | bw panel desgin", "env A=b ~/.local/bin/bw seat lst --json"):
+                     "echo x | bw panel desgin", "env A=b ~/.local/bin/bw seat lst --json", "cd x&&bw seat verfy <id>",
+                     "bw seat lst & bw setup skils", "$(bw seat lst)", "sudo bw setup skils", 'A="x y" bw frob',
+                     "true;bw panel desgin", "x||bw seat verfy", "(bw setup skils)"):
             with self.subTest(span=span):
                 text = f"---\nname: x\ndescription: y\n---\nRun `{span}`.\n"
                 found = bw_commands(text)
-                self.assertEqual(len(found), 1)
-                self.assertIsNotNone(check_command(found[0]))
+                self.assertGreaterEqual(len(found), 1)
+                self.assertEqual([c for c in found if check_command(c) is None], [])
+        self.assertEqual(bw_commands("`bw seat lst & bw setup skils`"), ["bw seat lst", "bw setup skils"])
+        self.assertEqual(bw_commands('`export PATH="$HOME/.local/bin:$PATH"`'), [])
+        self.assertEqual(bw_commands("`bw panel log <panel-id> < verdicts.json`"),
+                         ["bw panel log <panel-id> < verdicts.json"])
         fenced = "---\nname: x\ndescription: y\n---\n```sh\nA=1 bw seat verfy <id>\n```\n"
         self.assertIsNotNone(check_command(bw_commands(fenced)[0]))
         block = "---\nname: x\ndescription: y\n---\n```markdown\n- Log it: `bw panel lgo <panel-id>`.\n```\n"
@@ -706,11 +732,17 @@ class SkillLint(unittest.TestCase):
         self.assertEqual(long_sentences(text.replace(long, "Run `a b c d e f g h i j k l m n o p q r s t u v w x y z`.")),
                          [])
 
+    def test_required_lines_catch_a_deletion(self):
+        for skill, lines in REQUIRED.items():
+            text = read(os.path.join(ROOT, "skills", skill, "SKILL.md"))
+            for line in lines:
+                with self.subTest(skill=skill, line=line):
+                    self.assertIn(line, missing_lines(skill, text.replace(line, "")))
+
     def test_required_lines(self):
         for path, name, text in self.each():
-            for line in REQUIRED.get(name, []):
-                with self.subTest(skill=name, line=line):
-                    self.assertIn(line, text)
+            with self.subTest(skill=name):
+                self.assertEqual(missing_lines(name, text), [])
 
     def test_gates_come_first(self):
         for skill, gate, gated in GATES:

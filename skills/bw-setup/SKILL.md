@@ -85,7 +85,7 @@ The instruction-file block sits between `<!-- balancewheel:begin -->` and `<!-- 
 <!-- balancewheel:end -->
 ```
 
-Change the status line only when the human approved that part of the plan. Show the human the diff of `~/.claude/settings.json` before the write. Set only the `statusLine` command. The command is `~/.local/bin/bw-statusline <plan>`, with the Claude plan name from the config. If a `statusLine` command exists, put it in `BW_STATUSLINE_CHAIN` in front of the new command. Keep every other key as it is.
+Change the status line only when the human approved that part of the plan. Show the human the diff of `~/.claude/settings.json` before the write. Set only the `statusLine` command. The command is `~/.local/bin/bw-statusline <plan>`, with the Claude plan name from the config. If the existing command already runs bw-statusline, keep its `BW_STATUSLINE_CHAIN` value. Replace only the plan name. Otherwise, if a `statusLine` command exists, put it in `BW_STATUSLINE_CHAIN` in front of the new command. The previous command goes inside a JSON string, so escape each quote in it. Keep every other key as it is.
 
 Keep the existing Codex and pi profiles. The seat runner keeps the read-only profile of each seat in its own seat home, beside them. Never put a seat profile in the human's files.
 
