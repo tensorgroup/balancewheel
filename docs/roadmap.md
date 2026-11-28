@@ -21,6 +21,13 @@ commands, launchd sync, local dashboard). Goals of this phase:
   subscription route that exists only from a given pi version) to learn where the
   abstraction seams actually are.
 
+Codex seat: a reviewed repo's `.agents/skills` can load into a Codex seat (2026-11-27).
+Codex reads `.agents/skills` in a repo. `CODEX_PROJECT_CODE` in `seats/adapters.py` does not list
+that path, so a repo that has it is not refused. The fix adds `.agents/skills` to
+`CODEX_PROJECT_CODE`, or covers it with an ignore flag. Either way the fix changes every Codex seat
+key. It needs a fresh `bw seat verify` and an attack proof on a fresh session and on a resumed
+session. Maintainer skills in this repo stay in `.claude/skills/` until this is done.
+
 ## Extraction criteria (all must hold before code lands here)
 
 1. Design unchanged for ~a month of real use.
@@ -35,7 +42,7 @@ commands, launchd sync, local dashboard). Goals of this phase:
 
 ## Planned shape
 
-As of 2026-11-24 every directory below has landed (see the amendments). The list stays as the
+As of 2026-11-27 every directory below has landed (see the amendments). The list stays as the
 record of what each one owns.
 
 - `seats/` — a Python runner behind `bw seat`: headless argv per runtime, the brief,

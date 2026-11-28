@@ -2,7 +2,8 @@
 
 Written 2026-11-27. Status: design, waiting for approval. Revised the same day
 after a builder check and a five-seat design review, and again after phase 1
-was built (the privacy check stores hashes; the CI seed is pinned); the
+was built (the privacy check stores hashes; the CI seed is pinned), and again
+during phase 2 planning (the agent skills root is deferred); the
 "Review changes" section at the end lists what changed. Companion design for OpenEscapement:
 `docs/superpowers/specs/2026-11-27-ai-maintained-esc-design.md` in that repo.
 
@@ -259,3 +260,14 @@ Changes after phase 1 was built (2026-11-27):
     judges two readings of a command with a NUL byte: every NUL removed, and the
     text up to the first NUL. It keeps the stronger decision, and never less
     than `ask:nul-byte`, which the judge cannot lift. A block stays a block.
+
+Changes during phase 2 planning (2026-11-27):
+
+- Maintainer skills ship in `.claude/skills/` only. `.agents/skills/` waits until
+  agy can ignore project skills. An agy seat refuses a repo that has that
+  directory (`AGY_PROJECT_CODE` in `seats/adapters.py`).
+- The Codex seat has a gap. Codex reads a repo's `.agents/skills`, and
+  `CODEX_PROJECT_CODE` does not list it. The roadmap tracks the fix in
+  `docs/roadmap.md`.
+- `bw setup commands` and `bw setup skills` replace the `ln -sf` steps. They
+  refuse a link they did not make, and they record each link they make.
