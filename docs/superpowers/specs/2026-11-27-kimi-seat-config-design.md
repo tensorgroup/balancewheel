@@ -4,7 +4,9 @@ Written 2026-11-27. Revised the same day after a deep design panel (five seats).
 agreed on every major point: v1 would have failed its own attack, run config bytes that no
 pass covered, copied every provider's keys, and kept a stale config when the source went
 away. This version fixes those points. The change is no longer small: the attack and the
-judge change, so every seat key resets once.
+judge change, so every seat key resets once. Revised again 2026-11-27 after the Task 3 review:
+the staging path is `<state>/seats/staging/<seat>`, writers take a lock, and no stale seed is
+removed (plan R4).
 
 ## Problem
 
@@ -99,17 +101,24 @@ Anti-goal: anything that runs code (`[[hooks]]`, or any other key) reaching the 
   text, and `home()` writes that same text. No second read of the user's file happens in a run.
 - A config error refuses the run with `sandbox: kimi config: <reason>`. `pending_reason` and
   the verify message name it, not "the seat attack failed".
-- When the source is missing or rejected, bw also removes a seeded file that an earlier run
-  left in the home, so no stale config can run.
+- bw does not remove a seeded file that an earlier run left (plan R4). Every run rewrites the
+  file from its own keyed text before it executes, and a run with a config error refuses. So a
+  stale file never runs, and one run never unlinks the file of a run in another worktree.
 
 ### The write
 
 - bw stages the text in a bw-only directory on the same filesystem that the seat cannot read
-  or write (`state/seats/<seat>/staging/`). It writes a new inode at mode 0600, then renames it
-  over `<seat home>/config.toml` through an `O_NOFOLLOW` dir fd. It never truncates an existing
-  file, and it never writes through a link.
+  or write (`<state>/seats/staging/<seat>`, mode 0700, opened through a dir-fd chain from the
+  state root). It writes a new inode at mode 0600, then renames it over
+  `<seat home>/config.toml` through an `O_NOFOLLOW` dir fd. It never truncates an existing
+  file, and it never writes through a link. An `EXDEV` rename fails and removes the staged file.
 - If the target is a directory, a FIFO, a socket, or a link, bw raises `Tampered`. After the
-  rename, bw checks `st_nlink == 1`.
+  rename, bw checks that the file is the staged inode and that `st_nlink == 1`. That check
+  covers one moment only; the live `-ln` probe (Task 4, R10) is the gate against a running seat
+  that hard-links the file.
+- Writers of one seat take turns: an exclusive `flock` on the staging dir covers the stage, the
+  rename, and the check, so two runs in two worktrees never see each other's inode. Under that
+  lock, bw first removes staged files that a crashed write left (one can hold an api_key).
 - A test checks that each `seed_files` name is in the adapter's `deny_write` list.
 
 ### The attack

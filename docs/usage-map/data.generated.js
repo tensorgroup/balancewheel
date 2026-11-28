@@ -2,7 +2,7 @@
 // Regenerate and open: python3 docs/usage-map/generate.py --open
 window.USAGE_MAP_DATA = {
  "generatedAt": "2026-11-28T07:40:12-08:00",
- "commit": "0e295f7",
+ "commit": "9b2d20c",
  "stats": [
   {
    "n": 34,
@@ -15,7 +15,7 @@ window.USAGE_MAP_DATA = {
    "target": "code"
   },
   {
-   "n": 2735,
+   "n": 2739,
    "label": "tests",
    "target": "code"
   },
@@ -1445,7 +1445,7 @@ window.USAGE_MAP_DATA = {
        "name": "run",
        "title": "seats/run.py",
        "tone": "module",
-       "detail": "568 lines",
+       "detail": "573 lines",
        "kindLabel": "Module",
        "desc": "One seat run: the brief, the session, the OS sandbox, the cap, one stand-in hop, and the usage row.",
        "file": "seats/run.py"
@@ -1455,7 +1455,7 @@ window.USAGE_MAP_DATA = {
        "name": "seed",
        "title": "seats/seed.py",
        "tone": "module",
-       "detail": "122 lines",
+       "detail": "144 lines",
        "kindLabel": "Module",
        "desc": "Writing a seat's seeded files (kimi's generated config.toml) into its home before a run.",
        "file": "seats/seed.py"

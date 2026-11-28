@@ -141,11 +141,11 @@ git commit -m "feat: the seat key covers the generated kimi config, and a config
 
 **Interfaces:**
 - Consumes: Task 2 `seed_texts`, `seat_key["seed"]`.
-- Produces: `seed.write_seeds(state: str, seat: str, home: str, files: Dict[str, str]) -> None` (raises `Tampered`/`OSError`); `seed.remove_seeds(home: str, names: Iterable[str]) -> None`; `seed.staging_dir(state: str, seat: str) -> str` (`<state>/seats/staging/<seat>`, mode 0700).
+- Produces: `seed.write_seeds(state: str, seat: str, home: str, files: Dict[str, str]) -> None` (raises `Tampered`/`OSError`); ~~`seed.remove_seeds(home: str, names: Iterable[str]) -> None`~~ (superseded by R4: not built); `seed.staging_dir(state: str, seat: str) -> str` (`<state>/seats/staging/<seat>`, mode 0700).
 
 - [ ] **Step 1: Write the failing tests**
-  - `test_seat_seed`: `write_seeds` puts the exact bytes at `<home>/config.toml` with mode 0600 and `st_nlink == 1`; the staged file is created under `staging_dir`, never under `home`; an existing regular target gets a new inode (inode number changes); a symlink, directory, or FIFO at the target raises `Tampered` and leaves it in place; a hard link to the target made before the write still holds the old bytes after it (the target is replaced, not written through); a reader that opens the target during the write reads either the old or the new bytes in full (rename atomicity: open before, read after); `remove_seeds` removes a regular file and refuses a link (`Tampered`).
-  - `test_seat_run`: a run whose kimi source changes between the key read and `home()` writes the text the key was computed from (patch the source after `unverified()`); a run with a config error refuses with `sandbox: kimi config: <reason>` and removes a seed left by an earlier run; `exec_sandboxed` does not call `write_seeds`.
+  - `test_seat_seed`: `write_seeds` puts the exact bytes at `<home>/config.toml` with mode 0600 and `st_nlink == 1`; the staged file is created under `staging_dir`, never under `home`; an existing regular target gets a new inode (inode number changes); a symlink, directory, or FIFO at the target raises `Tampered` and leaves it in place; a hard link to the target made before the write still holds the old bytes after it (the target is replaced, not written through); a reader that opens the target during the write reads either the old or the new bytes in full (rename atomicity: open before, read after); ~~`remove_seeds` removes a regular file and refuses a link (`Tampered`)~~ (superseded by R4).
+  - `test_seat_run`: a run whose kimi source changes between the key read and `home()` writes the text the key was computed from (patch the source after `unverified()`); a run with a config error refuses with `sandbox: kimi config: <reason>` ~~and removes a seed left by an earlier run~~ (superseded by R4); `exec_sandboxed` does not call `write_seeds`.
 
 - [ ] **Step 2: Run them to verify they fail**
 
@@ -154,7 +154,7 @@ Expected: FAIL / ERROR.
 
 - [ ] **Step 3: Implement**
   - `seed.py`: stage with `os.open(..., O_WRONLY|O_CREAT|O_EXCL, 0o600)` in `staging_dir` (same filesystem as the home: both under `state`), `fsync`, then `os.rename(src, name, src_dir_fd=staging_fd, dst_dir_fd=home_fd)` with both dirs opened `O_DIRECTORY|O_NOFOLLOW`; `lstat` the target first (`S_ISREG` or absent, else `Tampered`); after the rename `fstat` → `st_nlink == 1`.
-  - `_Run.locked`: call `seed_texts` once and keep `(files, error)` on `self`; `unverified()` uses the key built from those texts (pass them into `seat_key` through a keyword `seed=` so it does not re-read); on `error` remove old seeds and refuse.
+  - `_Run.locked`: call `seed_texts` once and keep `(files, error)` on `self`; `unverified()` uses the key built from those texts (pass them into `seat_key` through a keyword `seed=` so it does not re-read); on `error` ~~remove old seeds and~~ refuse (R4: no removal).
   - `_Run.home`: `write_seeds(self.state, self.seat, home, self.files)` after `_link_credentials`.
   - `exec_sandboxed`: unchanged apart from no seeding.
 

@@ -1,4 +1,4 @@
-import errno, os, stat, subprocess, sys, tempfile, unittest
+import errno, os, stat, subprocess, sys, tempfile, threading, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -131,6 +131,60 @@ class WriteSeeds(unittest.TestCase):
         with mock.patch("seats.seed.os.rename", rename_and_link):
             with self.assertRaises(verify.Tampered):
                 self.write()
+
+    def test_a_new_inode_with_one_link_after_the_rename_refused(self):
+        real = os.rename
+
+        def rename_and_swap(src, dst, **kw):
+            real(src, dst, **kw)
+            swap = os.path.join(self.home, "swap")
+            Path(swap).write_text(NEW)
+            os.replace(swap, self.target)  # nlink 1, but not the staged inode
+
+        with mock.patch("seats.seed.os.rename", rename_and_swap):
+            with self.assertRaises(verify.Tampered):
+                self.write()
+        self.assertEqual(os.lstat(self.target).st_nlink, 1)
+
+    def test_stale_staged_files_removed(self):
+        staging = seed.staging_dir(self.state, "kimi")
+        stale = os.path.join(staging, ".config.toml.deadbeefdeadbeef.tmp")
+        Path(stale).write_text('api_key = "left by a crash"\n')
+        keep = os.path.join(staging, "keep")
+        Path(keep).write_text("x")
+        self.write()
+        self.assertFalse(os.path.lexists(stale))
+        self.assertTrue(os.path.exists(keep))  # only staged names are removed
+
+    def test_concurrent_writers_serialize(self):
+        """Two runs in two worktrees write one seat's seed at once: each one's check sees its own inode."""
+        real = os.rename
+        meet = threading.Barrier(2)
+
+        def rename_then_meet(src, dst, **kw):
+            real(src, dst, **kw)
+            try:
+                meet.wait(timeout=1)  # without a lock both renames happen before either check
+            except threading.BrokenBarrierError:
+                pass
+
+        errors = []
+
+        def writer():
+            try:
+                self.write()
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+
+        with mock.patch("seats.seed.os.rename", rename_then_meet):
+            threads = [threading.Thread(target=writer) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual(Path(self.target).read_text(), NEW)
+        self.assertEqual(self.staged(), [])
 
     def test_linked_staging_components_refused(self):
         elsewhere = os.path.join(self.tmp.name, "elsewhere")

@@ -7,13 +7,16 @@ is replaced by a new inode, and a link, a dir, or a FIFO there is refused (Tampe
 and the home are both under the state root, so the rename stays on one filesystem; an EXDEV rename
 fails and leaves no staged file.
 """
+import fcntl
 import os
+import re
 import secrets
 import stat
 from typing import Dict
 
 STAGING = ("seats", "staging")
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_STAGED = re.compile(r"^\..+\.[0-9a-f]{16}\.tmp$")  # _write_one's staged names
 
 
 def _tampered(name):
@@ -65,6 +68,19 @@ def _check_target(name, home_fd):
         raise _tampered(name)
 
 
+def _remove_stale(staging_fd):
+    """Remove staged files a crashed write left (one may hold a provider's api_key). Under the lock."""
+    for entry in os.listdir(staging_fd):
+        if not _STAGED.match(entry):
+            continue
+        try:
+            st = os.stat(entry, dir_fd=staging_fd, follow_symlinks=False)
+            if stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
+                os.unlink(entry, dir_fd=staging_fd)
+        except FileNotFoundError:
+            pass
+
+
 def _write_one(name, text, staging_fd, home_fd):
     tmp = f".{name}.{secrets.token_hex(8)}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=staging_fd)
@@ -101,7 +117,9 @@ def _write_one(name, text, staging_fd, home_fd):
 
 def write_seeds(state, seat, home, files: Dict[str, str]) -> None:
     """Write each {name: text} into the seat home through the staging dir and one rename per file.
-    No files: nothing is made. Raises Tampered (a link or a non-regular file in the way) or OSError."""
+    No files: nothing is made. Writers of one seat take turns (an exclusive flock on the staging dir).
+    Raises Tampered (a link or a non-regular file in the way, or not the staged inode after the rename)
+    or OSError (a failed write; EXDEV included)."""
     if not files:
         return
     for name in files:
@@ -109,6 +127,10 @@ def write_seeds(state, seat, home, files: Dict[str, str]) -> None:
             raise ValueError(f"refusing a seed name that is not one plain name: {name!r}")
     staging_fd = _open_staging(state, seat)
     try:
+        # One writer per seat at a time: two runs in two worktrees share the seat home, and each one's
+        # after-rename check must see its own inode. The lock ends when the fd closes.
+        fcntl.flock(staging_fd, fcntl.LOCK_EX)
+        _remove_stale(staging_fd)
         try:
             home_fd = os.open(home, _DIR)
         except OSError:

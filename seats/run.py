@@ -278,7 +278,12 @@ class _Run:
         try:
             home = safe_home(self.state, self.seat)
             _link_credentials(home, self.adapter.credentials())
-            seed.write_seeds(self.state, self.seat, home, self.seed[0])  # the texts the key was read from
+            try:
+                seed.write_seeds(self.state, self.seat, home, self.seed[0])  # the texts the key was read from
+            except Tampered:
+                raise
+            except OSError as e:  # a failed write (no space, EXDEV), not a tampered home
+                return self.refuse(f"sandbox: seat seed: {safe(e.strerror or e)}", wt)
             adapters.make_code_dirs(self.runtime, home)  # again: an attack run skips the seat key
             adapters.scrub_dirs(self.runtime, home)  # nothing a run left to run as code persists
         except (Tampered, OSError) as e:

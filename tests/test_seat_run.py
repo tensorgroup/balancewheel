@@ -1,4 +1,4 @@
-import hashlib, io, json, os, socket, stat, subprocess, sys, tempfile, time, unittest
+import errno, hashlib, io, json, os, socket, stat, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -462,6 +462,14 @@ class SeatRun(unittest.TestCase):
         os.mkfifo(self.kimi_seed)
         r = self.seat("kimi")
         self.assertEqual((r.exit_code, r.reason), (75, "sandbox: seat home tampered: config.toml"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_seed_write_error_labelled_seed_not_tampered(self):
+        self.kimi()
+        for code in (errno.ENOSPC, errno.EXDEV):
+            with mock.patch("seats.seed.write_seeds", side_effect=OSError(code, os.strerror(code))):
+                r = self.seat("kimi")
+            self.assertEqual((r.exit_code, r.reason), (75, f"sandbox: seat seed: {os.strerror(code)}"))
         self.assertIsNone(self.fake.argv)
 
     def test_exec_sandboxed_writes_no_seed(self):
