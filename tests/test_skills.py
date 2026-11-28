@@ -1944,13 +1944,20 @@ class SkillLint(unittest.TestCase):
         html = ('  <section id="a">\n<p><b>Ask your agent:</b> say it. Your agent follows the bw-setup skill.</p>\n'
                 '<details open>\n' + BY_HAND + '\n\n<pre>x</pre>\n</details>\n'
                 '  <section id="b">\n<details open>\n' + BY_HAND + '\n\n<pre>y</pre>\n</details>\n')
-        self.assertEqual(skill_first_problems(html, USER_SKILLS),
-                         ['  <section id="b">: a Do it by hand block with no Ask your agent: line before it'])
-        after = "## A\n\n<details>\n" + BY_HAND + "\n\n" + ASK + " bw-setup\n\n</details>\n"
-        self.assertEqual(skill_first_problems(after, USER_SKILLS),
-                         ["## A: a Do it by hand block with no Ask your agent: line before it"])
-        self.assertEqual(skill_first_problems("### B\n\n<summary>x</summary>", USER_SKILLS),
-                         ["### B: no blank line after <summary>"])
+        small = {  # text: the problems it must report, exactly
+            "a section with leading spaces": (html, ['  <section id="b">: a Do it by hand block with no Ask your '
+                                                     'agent: line before it']),
+            "an ask paragraph inside the block": ("## A\n\n<details>\n" + BY_HAND + "\n\n" + ASK + " bw-setup\n\n"
+                                                  "</details>\n",
+                                                  ["## A: a Do it by hand block with no Ask your agent: line before it"]),
+            "an ask paragraph below an indented details with attributes": (
+                "## C\n\n  <details class=\"x\">\n" + BY_HAND + "\n\n" + ASK + " bw-setup\n\n  </details>\n",
+                ["## C: a Do it by hand block with no Ask your agent: line before it"]),
+            "a summary on the last line": ("### B\n\n<summary>x</summary>", ["### B: no blank line after <summary>"]),
+        }
+        for name, (text, want) in small.items():
+            with self.subTest(small=name):
+                self.assertEqual(skill_first_problems(text, USER_SKILLS), want)
 
     def test_readme_holds_no_old_prompt(self):
         readme = read(README)
@@ -1965,12 +1972,15 @@ class SkillLint(unittest.TestCase):
             with self.subTest(anchor=name):
                 self.assertIn(name, slugs)
         # The slug rule, and a comment line in a fenced block is not a heading.
-        self.assertEqual(heading_slugs("## Seat: pi (`z-ai/glm-5.3` via OpenRouter)\n# What a panel looks like\n"),
-                         {"seat-pi-z-aiglm-53-via-openrouter", "what-a-panel-looks-like"})
+        with self.subTest(slug="the GitHub slug rule"):
+            self.assertEqual(heading_slugs("## Seat: pi (`z-ai/glm-5.3` via OpenRouter)\n# What a panel looks like\n"),
+                             {"seat-pi-z-aiglm-53-via-openrouter", "what-a-panel-looks-like"})
         gone = readme.replace("\n## Quick start\n", "\n## Quick begin\n") + "\n```sh\n# Quick start\n```\n"
         self.assertNotEqual(gone, readme)
-        self.assertNotIn("quick-start", heading_slugs(gone))
-        self.assertIn("quick-start", heading_slugs(gone.replace("```sh\n# Quick start", "\n# Quick start")))
+        with self.subTest(slug="a fenced comment line is not a heading"):
+            self.assertNotIn("quick-start", heading_slugs(gone))
+        with self.subTest(slug="the same line outside the fence is a heading"):
+            self.assertIn("quick-start", heading_slugs(gone.replace("```sh\n# Quick start", "\n# Quick start")))
 
     def test_quick_start_step_4_stays(self):
         # bw-setup step 8 points the agent at this step, so it must keep its number and the skill's token advice.
