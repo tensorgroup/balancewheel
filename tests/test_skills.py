@@ -296,42 +296,44 @@ REQUIRED_COMMANDS = {
 }
 
 YES = "Wait for the human's yes on the roster and the merge plan."
+# (skill, gate, gated[, scope]). Each occurrence of `gated` needs an earlier `gate`: in the same `##` section by
+# default, or anywhere earlier in the skill with scope "skill" (a gate that covers later steps on purpose).
 GATES = [
     ("bw-setup", YES, "Apply only the approved merges."),
     ("bw-setup", YES, "`mkdir -p ~/.config/balancewheel`"),
     ("bw-setup", YES, DRAFT_COPY),
-    ("bw-setup", "`" + KEY_DIFF + "`", YES),
-    ("bw-setup", "Check the draft: `" + DRAFT_CHECK + "`", YES),
+    ("bw-setup", "`" + KEY_DIFF + "`", YES, "skill"),
+    ("bw-setup", "Check the draft: `" + DRAFT_CHECK + "`", YES, "skill"),
     ("bw-setup", YES, "`~/.local/bin/bw-statusline <plan>`"),
-    ("bw-setup", YES, "`~/.local/share/balancewheel/bin/bw setup commands`"),
-    ("bw-setup", YES, "`bw setup skills`"),
+    ("bw-setup", YES, "`~/.local/share/balancewheel/bin/bw setup commands`", "skill"),
+    ("bw-setup", YES, "`bw setup skills`", "skill"),
     # A re-run must not nest bw-statusline inside its own chain: the keep rule comes first.
     ("bw-setup", KEEP_CHAIN, CHAIN_NEW),
     ("bw-new-project", MERGE_YES, MERGE_WRITE),
     ("bw-new-project", "Ask the human whether to create the GitHub repo.", "gh repo create"),
     # The protected-clone checks come before the first command or rule that writes in the directory.
-    ("bw-new-project", PROTECTED_CLONE, "`git init -b main`"),
-    ("bw-new-project", PROTECTED_CLONE, DRAFTS),
-    ("bw-new-project", LINKED, "`git init -b main`"),
-    ("bw-new-project", ESC_VERSION, "`esc init --yes`"),
+    ("bw-new-project", PROTECTED_CLONE, "`git init -b main`", "skill"),
+    ("bw-new-project", PROTECTED_CLONE, DRAFTS, "skill"),
+    ("bw-new-project", LINKED, "`git init -b main`", "skill"),
+    ("bw-new-project", ESC_VERSION, "`esc init --yes`", "skill"),
     # The backup comes before every write that can change an existing repo file.
     ("bw-new-project", BACKUP, DRAFTS),
     ("bw-new-project", BACKUP, MERGE_WRITE),
-    ("bw-new-project", BACKUP, "`esc sync`"),
+    ("bw-new-project", BACKUP, "`esc sync`", "skill"),
     ("bw-new-project", ESC_BLOCK_OUT, MERGE_WRITE),
     # What esc wrote is shown, and approved, before the next step.
     ("bw-new-project", "`esc status --check`", ESC_YES),
-    ("bw-new-project", ESC_YES, "## 4. Compare"),
+    ("bw-new-project", ESC_YES, "## 4. Compare", "skill"),
     # Nothing is committed before the seat attack showed its denials, and only the files the human approved.
-    ("bw-new-project", DENIED, COMMIT_LINE),
+    ("bw-new-project", DENIED, COMMIT_LINE, "skill"),
     ("bw-new-project", COMMIT_YES, STAGE_LINE),
     ("bw-new-project", COMMIT_YES, COMMIT_LINE),
     ("bw-new-project", PUSH_YES, "`git push -u origin main`"),
     ("bw-new-project", PUSH_YES, "`git push -u origin <branch>`"),
     # The first commit: after the step 2 yes, and the index is listed, and shown, before the empty-tree commit.
     ("bw-new-project", "`git ls-files`", FIRST_COMMIT),
-    ("bw-new-project", DRAFTS_YES, FIRST_COMMIT),
-    ("bw-new-project", MERGE_YES, FIRST_COMMIT),
+    ("bw-new-project", DRAFTS_YES, FIRST_COMMIT, "skill"),
+    ("bw-new-project", MERGE_YES, FIRST_COMMIT, "skill"),
     ("bw-new-project", BACKUP, NEW_GITIGNORE),
     # The hash part is written before the files part, and its diff runs before the files part runs after a run.
     ("bw-new-project", HASH_PART, FILES_PART),
@@ -349,13 +351,13 @@ GATES = [
     ("bw-new-project", "Show the human that plan and the backup path.", DRAFTS_YES),
     ("bw-new-project", DRAFTS_YES, DRAFTS_WRITE),
     # bw-configure: the backup, the diff, and a yes (a roster yes for a roster change) come before the write.
-    ("bw-configure", "`~/.local/share/balancewheel/setup/backup.sh`", CHANGE_WRITE),
+    ("bw-configure", "`~/.local/share/balancewheel/setup/backup.sh`", CHANGE_WRITE, "skill"),
     ("bw-configure", ROSTER_YES, CHANGE_WRITE),
     ("bw-configure", CHANGE_YES, CHANGE_WRITE),
-    ("bw-configure", DRAFT_DIR, CHANGE_WRITE),
+    ("bw-configure", DRAFT_DIR, CHANGE_WRITE, "skill"),
     # The draft passes the config check before the diff is shown and before it goes live.
-    ("bw-configure", DRAFT_CHECK, CHANGE_YES),
-    ("bw-configure", DRAFT_CHECK, DRAFT_COPY),
+    ("bw-configure", DRAFT_CHECK, CHANGE_YES, "skill"),
+    ("bw-configure", DRAFT_CHECK, DRAFT_COPY, "skill"),
     ("bw-configure", KEY_DIFF, CHANGE_YES),
     ("bw-configure", CHANGE_YES, DRAFT_COPY),
     ("bw-configure", CHANGE_WRITE, "`rm -r <tmp>`"),
@@ -698,14 +700,53 @@ def check_command(cmd: str):
     return reasons[0]
 
 
-def gate_before(text: str, gate: str, gated: str) -> bool:
-    """True when both are present and the first `gate` comes before the first `gated`."""
-    return gate in text and gated in text and text.index(gate) < text.index(gated)
+def _section_start(text, pos) -> int:
+    """Where the `##` section that holds `pos` starts (0 for the text before the first `##` heading). A `##` line
+    inside a fenced block, such as the markdown block a skill writes, is not a heading."""
+    start, at, fenced = 0, 0, False
+    for line in text.split("\n"):
+        if at > pos:
+            break
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and line.startswith("## "):
+            start = at
+        at += len(line) + 1
+    return start
 
 
-def missing_commands(skill, text) -> list:
-    spans = code_spans(text)
-    return [c for c in REQUIRED_COMMANDS.get(skill, []) if not any(c in s for s in spans)]
+def gate_before(text: str, gate: str, gated: str, scope: str = "section") -> bool:
+    """True when `gated` is present and each occurrence of it has a `gate` before it: in the same `##` section
+    (scope "section"), or anywhere earlier in the text (scope "skill"). Every occurrence counts, not the first:
+    a second copy of a gated command, in a later step with no gate of its own, fails."""
+    if gated not in text:
+        return False
+    pos = text.find(gated)
+    while pos >= 0:
+        lo = _section_start(text, pos) if scope == "section" else 0
+        if text.rfind(gate, lo, pos) < 0:
+            return False
+        pos = text.find(gated, pos + len(gated))
+    return True
+
+
+def command_forms(text) -> set:
+    """Each whole command a skill names: each code span and fenced line as written, and each simple command in it
+    (env assignments and prefix words dropped), with runs of spaces read as one."""
+    out = set()
+    for s in code_spans(text):
+        out.add(" ".join(s.split()))
+        for seg in segments(s):
+            out.add(" ".join(seg))
+    return out
+
+
+def missing_commands(skill, text, required=None) -> list:
+    """Each required command that the skill does not name as a whole command. `bw setup skills --check` does not
+    stand in for `bw setup skills`."""
+    forms = command_forms(text)
+    want = REQUIRED_COMMANDS.get(skill, []) if required is None else required
+    return [c for c in want if " ".join(c.split()) not in forms]
 
 
 def missing_lines(skill, text) -> list:
@@ -721,30 +762,37 @@ def repeated_commands(text) -> list:
     return out
 
 
-def prose_sentences(text, keep_spans=False) -> list:
+def prose_sentences(text, keep_spans=False, with_section=False) -> list:
     """Sentences outside frontmatter, fences, table rows, and headings. A code span counts as one word
-    (`keep_spans`: the span text stays in the sentence)."""
-    paras, cur, fenced = [], [], False
+    (`keep_spans`: the span text stays in the sentence). `with_section`: (n, sentence), where n counts the `##`
+    headings above the sentence."""
+    paras, cur, fenced, section = [], [], False, 0
     for line in body(text).split("\n"):
         s = line.strip()
         if s.startswith("```"):
             fenced = not fenced
+            continue
+        if not fenced and s.startswith("## "):
+            if cur:
+                paras.append((section, " ".join(cur)))
+            cur = []
+            section += 1
             continue
         if fenced or s.startswith("|") or s.startswith("#"):
             continue
         item = re.match(r"^(?:[-*]|\d+\.)\s+", s)
         if not s or item:
             if cur:
-                paras.append(" ".join(cur))
+                paras.append((section, " ".join(cur)))
             cur = []
             if not s:
                 continue
             s = s[item.end():]
         cur.append(s)
     if cur:
-        paras.append(" ".join(cur))
+        paras.append((section, " ".join(cur)))
     out = []
-    for p in paras:
+    for n, p in paras:
         spans = SPAN_RE.findall(p)
         p = SPAN_RE.sub("\x00", p)
         for x in re.split(r"(?<=[.!?])\s+", p):
@@ -756,7 +804,7 @@ def prose_sentences(text, keep_spans=False) -> list:
             else:
                 spans = spans[x.count("\x00"):]
                 x = x.replace("\x00", "X")
-            out.append(x)
+            out.append((n, x) if with_section else x)
     return out
 
 
@@ -926,18 +974,69 @@ def cross_call_vars(text) -> list:
     return out
 
 
-# A write instruction: the imperative verb write, at the start of a sentence or after a comma, a colon, or then.
-WRITE_RE = re.compile(r"(?:^|[,:]\s+|\b[Tt]hen\s+)[Ww]rite\b(?!\s+a prompt)")
+# A write instruction: an imperative write verb at the start of a sentence or after a comma, a colon, or then.
+WRITE_VERBS = ("write", "save", "put", "apply", "copy", "move", "replace", "overwrite", "remove", "delete", "install")
+WRITE_RE = re.compile(r"(?:^|[,:]\s+|\b[Tt]hen\s+)(?:" + "|".join(f"[{v[0].upper()}{v[0]}]{v[1:]}" for v in WRITE_VERBS)
+                      + r")\b(?!\s+a prompt)")
+# A command span that writes: cp, mv, rm, or install as a simple command in it.
+WRITE_COMMANDS = ("cp", "mv", "rm", "install")
 YES_RE = re.compile(r"\bWait for the human's yes\b")
+# Write sentences that need no yes of their own, each with its reason. A sentence matches by its start.
+EXEMPT_WRITES = {
+    "bw-setup": [
+        # The draft is a copy in a private scratch dir; the live config changes only after the yes.
+        "Leave out the tools, plans, leads, seats, and profiles",
+        # The scratch draft: its path, and its removal on a no and after the write.
+        "Put that literal path in place of `<tmp>`",
+        "Remove the draft directory with `rm -r <tmp>`.",
+        "Remove the draft directory with the command above.",
+        # Inside the approved status line change, which the sentence before gates.
+        "Replace only the plan name.",
+        "Otherwise, if a `statusLine` command exists, put it in",
+    ],
+    "bw-new-project": [
+        # The backup copies the files out before any edit; it writes only under ~/.balancewheel/project-backups.
+        "Before any edit, copy each existing file",
+        "Copy each one into",
+        # Edits to the plan and to the commands, not to a file.
+        "If a `.gitignore` exists, put the stack's lines in the merge plan.",
+        "In each command below, replace",
+        "When it is not the same path as `<gitdir>`, replace",
+        # A new pack repo next to this one, from the esc example, which the human asked for with "none yet".
+        "With no pack repo, copy",
+        "Remove its example rules",
+    ],
+    "bw-configure": [
+        # The draft is a copy in a private scratch dir; the live config changes only after the yes.
+        "Put that literal path in place of `<tmp>`",
+        "Run `cp ~/.config/balancewheel/config.json <tmp>/config.json`.",
+        # The scratch draft, after the write and on a no.
+        "Remove the draft directory.",
+        "Remove the draft directory after the write, and on a no.",
+        "The command is `rm -r <tmp>`.",
+    ],
+    "bw-maintain": [],
+}
 
 
-def unapproved_writes(text) -> list:
-    """Each write instruction that does not write approved content, or that comes before every human-yes gate."""
-    out, seen_yes = [], False
-    for s in prose_sentences(text):
-        if YES_RE.search(s):
-            seen_yes = True
-        if WRITE_RE.search(s) and not (seen_yes and "approved" in s):
+def _writes(sentence) -> bool:
+    """True when the sentence (code spans kept) has a WRITE_RE verb, or a WRITE_COMMANDS command in a span."""
+    if WRITE_RE.search(SPAN_RE.sub("X", sentence)):
+        return True
+    return any(seg[0] in WRITE_COMMANDS for span in SPAN_RE.findall(sentence) for seg in segments(span))
+
+
+def unapproved_writes(text, exempt=()) -> list:
+    """Each write instruction that does not write approved content, or that has no human-yes gate before it in its
+    own `##` section: a yes in an earlier section does not approve a later write. `exempt` holds sentence starts."""
+    out, seen = [], set()
+    for n, s in prose_sentences(text, keep_spans=True, with_section=True):
+        plain = SPAN_RE.sub("X", s)
+        if YES_RE.search(plain):
+            seen.add(n)
+        if not _writes(s) or any(s.startswith(e) for e in exempt):
+            continue
+        if not (n in seen and "approved" in plain):
             out.append(s)
     return out
 
@@ -1162,6 +1261,21 @@ class SkillLint(unittest.TestCase):
                 with self.subTest(skill=skill, cmd=cmd):
                     self.assertIn(cmd, missing_commands(skill, text.replace(cmd, "")))
 
+    def test_required_commands_match_whole_commands(self):
+        # Deleting only the install command is caught, though `bw setup skills --check` still holds its text.
+        text = read(skill_path("bw-maintain"))
+        self.assertIn("`bw setup skills --check`", text)
+        gone = text.replace("Run `bw setup skills`.", "Run the link step.")
+        self.assertNotEqual(gone, text)
+        self.assertEqual(missing_commands("bw-maintain", gone), ["bw setup skills"])
+        head = "---\nname: x\ndescription: y\n---\n"
+        want = ["bw setup skills", "git ls-files -z", "python3 x.py config"]
+        self.assertEqual(missing_commands(None, head + "Run `bw setup skills --check`. Run `git ls-files -z -o`.\n"
+                                                         "Run `python3 x.py config --warnings`.\n", want), want)
+        # A whole span, one simple command in a span, and an env-prefixed command all count.
+        self.assertEqual(missing_commands(None, head + "Run `cd y && bw setup skills`. Run `git ls-files -z | sort`.\n"
+                                                         "Run `A=1 python3 x.py config`.\n", want), [])
+
     def test_each_command_once(self):
         for path, name, text in self.each():
             with self.subTest(skill=name):
@@ -1273,30 +1387,51 @@ class SkillLint(unittest.TestCase):
                 self.assertEqual(missing_lines(name, text), [])
 
     def test_gates_come_first(self):
-        for skill, gate, gated in GATES:
+        for skill, gate, gated, *scope in GATES:
             with self.subTest(skill=skill, gate=gate):
-                self.assertTrue(gate_before(read(skill_path(skill)), gate, gated))
+                self.assertTrue(gate_before(read(skill_path(skill)), gate, gated, *scope))
 
     def test_gate_checker_catches_mutations(self):
-        for skill, gate, gated in GATES:
+        for skill, gate, gated, *scope in GATES:
             text = read(skill_path(skill))
             deleted, moved = _gate_mutations(text, gate, gated)
             with self.subTest(skill=skill, gated=gated, mutation="deleted"):
-                self.assertFalse(gate_before(deleted, gate, gated))
+                self.assertFalse(gate_before(deleted, gate, gated, *scope))
             with self.subTest(skill=skill, gated=gated, mutation="moved"):
-                self.assertFalse(gate_before(moved, gate, gated))
+                self.assertFalse(gate_before(moved, gate, gated, *scope))
         # Each gated text (a write command or rule) moved above the first step of its skill: its gate entry
         # catches it.
-        for skill, gate, gated in GATES:
+        for skill, gate, gated, *scope in GATES:
             text = read(skill_path(skill))
             with self.subTest(skill=skill, gated=gated, mutation="command moved up"):
                 self.assertIn("\n## ", text)
                 early = text.replace(gated, "", 1).replace("\n## ", "\n" + gated + "\n\n## ", 1)
-                self.assertFalse(gate_before(early, gate, gated))
+                self.assertFalse(gate_before(early, gate, gated, *scope))
+        # A second copy of a section-scoped gated text, added at the end of the skill: its section has no gate.
+        for skill, gate, gated, *scope in GATES:
+            if scope:
+                continue
+            text = read(skill_path(skill))
+            with self.subTest(skill=skill, gated=gated, mutation="copied to a later step"):
+                self.assertFalse(gate_before(text + "\n## 99. Later\n\n" + gated + "\n", gate, gated))
         synthetic = "Wait for a yes. Then run `x`."
         self.assertTrue(gate_before(synthetic, "Wait for a yes.", "`x`"))
         self.assertFalse(gate_before("Run `x`. Wait for a yes.", "Wait for a yes.", "`x`"))
         self.assertFalse(gate_before("Run `x`.", "Wait for a yes.", "`x`"))
+
+    def test_gate_checker_reads_every_occurrence_in_its_section(self):
+        gate = "Wait for a yes."
+        # Every occurrence: the first `x` is gated, the second, in a later step, is not.
+        twice = "## 1. A\n\nWait for a yes. Run `x`.\n\n## 2. B\n\nRun `x`.\n"
+        self.assertFalse(gate_before(twice, gate, "`x`"))
+        self.assertTrue(gate_before(twice, gate, "`x`", "skill"))
+        # Section scope: a gate in an earlier step does not gate a write in a later one.
+        apart = "## 1. A\n\nWait for a yes.\n\n## 2. B\n\nRun `x`.\n"
+        self.assertFalse(gate_before(apart, gate, "`x`"))
+        self.assertTrue(gate_before(apart, gate, "`x`", "skill"))
+        # A skill-scoped gate still has to come first.
+        self.assertFalse(gate_before("## 1. A\n\nRun `x`.\n\n## 2. B\n\nWait for a yes.\n", gate, "`x`", "skill"))
+        self.assertTrue(gate_before("## 1. A\n\nWait for a yes. Run `x`. Then run `x` again.\n", gate, "`x`"))
 
     def test_human_index_is_never_written_before_its_gate(self):
         for path, name, text in self.each():
@@ -1305,7 +1440,7 @@ class SkillLint(unittest.TestCase):
         for skill, cmds in ALLOWED_INDEX_WRITES.items():
             for cmd in cmds:
                 with self.subTest(gated=cmd):
-                    self.assertTrue(any(g == "`" + cmd + "`" for s, _, g in GATES if s == skill))
+                    self.assertTrue(any(g == "`" + cmd + "`" for s, _, g, *_ in GATES if s == skill))
         head = "---\nname: x\ndescription: y\n---\n"
         for bad in ("Run `git add -A`.", "Run `cd x && git add .`.", "Run `A=1 git stash`.", "Run `git reset`.",
                     "```sh\ngit add -A\n```", "Run `git commit -am x`.", "Run `true; git restore --staged x`.",
@@ -1386,9 +1521,18 @@ class SkillLint(unittest.TestCase):
         self.assertIn("tmp", cross_call_vars(text.replace(sentence, "")))
 
     def test_every_write_is_approved(self):
-        for path, name, text in self.each():
+        # The user skills write the human's files. The maintainer skills edit this repo, where git is the undo and
+        # the commit yes is the gate.
+        for name in USER_SKILLS:
             with self.subTest(skill=name):
-                self.assertEqual(unapproved_writes(text), [])
+                self.assertEqual(unapproved_writes(read(skill_path(name)), EXEMPT_WRITES[name]), [])
+        # Each exempt sentence is still in its skill: a stale entry would exempt a new sentence by accident.
+        for name, starts in EXEMPT_WRITES.items():
+            text = read(skill_path(name))
+            sentences = [s for _, s in prose_sentences(text, keep_spans=True, with_section=True)]
+            for e in starts:
+                with self.subTest(skill=name, exempt=e):
+                    self.assertTrue(any(s.startswith(e) for s in sentences))
         head = "---\nname: x\ndescription: y\n---\n"
         for bad in ("If neither file exists, write the two drafts. Wait for the human's yes on the drafts.",
                     "Write the approved drafts. Wait for the human's yes on the drafts.",
@@ -1401,13 +1545,29 @@ class SkillLint(unittest.TestCase):
                      "Both runs must show a denied write."):
             with self.subTest(text=good):
                 self.assertEqual(unapproved_writes(head + good + "\n"), [])
+        # Each write verb and each write command, before any yes: flagged.
+        for verb in WRITE_VERBS:
+            with self.subTest(verb=verb):
+                self.assertEqual(len(unapproved_writes(head + verb.capitalize() + " the config.\n")), 1)
+                self.assertEqual(len(unapproved_writes(head + "If it exists, " + verb + " the config.\n")), 1)
+        for cmd in ("cp a b", "mv a b", "rm -r <tmp>", "install -m 600 a b", "cd x && rm -f y"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(len(unapproved_writes(head + "Run `" + cmd + "`.\n")), 1)
+        # A yes in an earlier section does not approve a write in a later one.
+        apart = head + "## 1. Plan\n\nWait for the human's yes on the plan.\n\n## 2. Apply\n\nCopy the approved draft.\n"
+        self.assertEqual(unapproved_writes(apart), ["Copy the approved draft."])
+        self.assertEqual(unapproved_writes(apart.replace("## 2. Apply\n\n", "")), [])
+        # Every write in the section is read, not the first only.
+        both = head + "## 1. A\n\nWait for the human's yes on the plan. Copy the approved draft. Then remove the old one.\n"
+        self.assertEqual(unapproved_writes(both), ["Then remove the old one."])
+        self.assertEqual(unapproved_writes(both, exempt=("Then remove the old one.",)), [])
         # The real skill with the round 2 drafts path put back: two writes with no yes before them.
         text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
         back = text.replace(NEW_GITIGNORE, "If no `.gitignore` exists, write one for the stack.").replace(
             DRAFTS + " Show the human that plan and the backup path. " + DRAFTS_YES + " " + DRAFTS_WRITE,
             "If neither file exists, write the two drafts.")
         self.assertNotEqual(back, text)
-        self.assertEqual(len(unapproved_writes(back)), 2)
+        self.assertEqual(len(unapproved_writes(back, EXEMPT_WRITES["bw-new-project"])), 2)
 
     def _snapshot_script(self):
         """The skill's two snapshot blocks, its hash diff, and its ignored-names command as bash functions."""
