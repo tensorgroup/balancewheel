@@ -1069,6 +1069,7 @@ def restore_root_writes(text) -> list:
 # The old prompts live in tests/fixtures/old-readme-prompts.md; the README no longer holds them.
 STEP_MAP = os.path.join(ROOT, "skills", "README.md")
 README = os.path.join(ROOT, "README.md")
+START_PAGE = os.path.join(ROOT, "docs", "start", "index.html")
 OLD_PROMPTS = os.path.join(ROOT, "tests", "fixtures", "old-readme-prompts.md")
 MAP_HEADER = "| Old step | What it did | Skill | Anchor |"
 PROMPTS = {"S": ("Paste-in prompt: set up a balancewheel panel on this machine", 10),
@@ -2059,6 +2060,27 @@ class SkillLint(unittest.TestCase):
         for name, (text, want) in cases.items():
             with self.subTest(case=name):
                 self.assertEqual(skill_first_problems(text, USER_SKILLS), want)
+
+    def test_start_page_is_skill_first(self):
+        page = read(START_PAGE)
+        self.assertEqual(skill_first_problems(page, USER_SKILLS), [])
+        self.assertIn(ASK, page)
+        self.assertIn(BY_HAND, page)
+        self.assertLess(page.index(ASK), page.index(BY_HAND))
+        start = page.index('<section id="quickstart"')
+        qs = page[start:page.index("</section>", start)]
+        opened, closed = qs.index("<details"), qs.index("</details>")
+        for want in ('id="qslist"', 'id="qspane"'):
+            with self.subTest(id=want):
+                self.assertLess(opened, qs.index(want))
+                self.assertLess(qs.index(want), closed)
+        # Mutation: the ask paragraph moved below <details class="byhand"> (an indented <section>, a classed <details>).
+        ask = next(line for line in qs.split("\n") if ASK in line) + "\n"
+        opener = next(line for line in qs.split("\n") if line.lstrip().startswith("<details")) + "\n"
+        moved = page.replace(ask, "", 1).replace(opener, opener + ask, 1)
+        self.assertNotEqual(moved, page)
+        self.assertIn('  <section id="quickstart" aria-labelledby="t-qs">: a Do it by hand block with no Ask your '
+                      'agent: line before it', skill_first_problems(moved, USER_SKILLS))
 
     def test_readme_holds_no_old_prompt(self):
         readme = read(README)

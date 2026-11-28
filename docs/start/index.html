@@ -7,7 +7,8 @@
 <meta name="description" content="Balancewheel step by step: a review panel you can watch, the quick start with real output, and the scoreboard.">
 <!-- docs/start/index.html — the interactive getting-started guide. Hand-written, self-contained, no network.
      Written 2026-11-24. Terminal output on this page is copied from real runs of bw on the example config;
-     the panel, the timeline, and the scoreboard are illustrations with synthetic data. -->
+     the panel, the timeline, and the scoreboard are illustrations with synthetic data.
+     Updated 2026-11-28: the Quick start leads with the sentence to give your agent; the manual steps moved into a "Do it by hand" panel. -->
 <style>
 :root {
   --bg: #f6f5f2; --ground: #ecebe6; --surface: #ffffff; --ink: #16150b; --ink-2: #4b4a42; --ink-3: #85837a;
@@ -148,6 +149,17 @@ h2 { font-size: clamp(22px, 3vw, 28px); letter-spacing: -.015em; margin: 0 0 6px
 .summary.show { display: block; }
 
 /* quick start */
+.ask { color: var(--ink); margin: 0 0 16px; max-width: 760px; }
+details.byhand > summary {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 7px 16px; font-size: 14px; font-weight: 600;
+}
+details.byhand > summary::-webkit-details-marker { display: none; }
+details.byhand > summary::before { content: "\25B8"; color: var(--ink-3); }
+details.byhand[open] > summary::before { content: "\25BE"; }
+details.byhand > summary:hover { border-color: var(--accent); }
+details.byhand > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+details.byhand[open] > summary { margin-bottom: 18px; }
 .qs { display: grid; grid-template-columns: 260px 1fr; gap: 18px; }
 @media (max-width: 860px) { .qs { grid-template-columns: 1fr; } }
 .qs ol { list-style: none; margin: 0; padding: 8px; counter-reset: s; }
@@ -306,11 +318,16 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
   <section id="quickstart" aria-labelledby="t-qs">
     <div class="kicker">About 15 minutes</div>
     <h2 id="t-qs">Quick start, with what you should see</h2>
-    <p class="sub">Every output below is copied from a real run on the example config. Paths are shortened, and long outputs are cut. The steps assume macOS. You need Python 3.9+, git, and one vendor CLI you are logged in to.</p>
-    <div class="qs">
-      <div class="card"><ol id="qslist" aria-label="Quick start steps"></ol></div>
-      <div class="card pane" id="qspane" aria-live="polite"></div>
-    </div>
+    <p class="ask"><b>Ask your agent:</b> "Set up balancewheel from github.com/tensorgroup/balancewheel." Your agent follows the <code>bw-setup</code> skill. It backs up your files, waits for your yes before it writes, and verifies each seat by attack.</p>
+    <details class="byhand">
+      <summary>Do it by hand</summary>
+
+      <p class="sub">Every output below is copied from a real run on the example config. Paths are shortened, and long outputs are cut. The steps assume macOS. You need Python 3.9+, git, and one vendor CLI you are logged in to.</p>
+      <div class="qs">
+        <div class="card"><ol id="qslist" aria-label="Quick start steps"></ol></div>
+        <div class="card pane" id="qspane" aria-live="polite"></div>
+      </div>
+    </details>
   </section>
 
   <!-- ROTATION -->
