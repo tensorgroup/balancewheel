@@ -1066,8 +1066,10 @@ def restore_root_writes(text) -> list:
 
 
 # The step map: skills/README.md maps each step of the two old README paste-in prompts to a skill line.
+# The old prompts live in tests/fixtures/old-readme-prompts.md; the README no longer holds them.
 STEP_MAP = os.path.join(ROOT, "skills", "README.md")
 README = os.path.join(ROOT, "README.md")
+OLD_PROMPTS = os.path.join(ROOT, "tests", "fixtures", "old-readme-prompts.md")
 MAP_HEADER = "| Old step | What it did | Skill | Anchor |"
 PROMPTS = {"S": ("Paste-in prompt: set up a balancewheel panel on this machine", 10),
            "N": ("Paste-in prompt: start a new project with balancewheel and OpenEscapement", 8)}
@@ -1744,7 +1746,7 @@ class SkillLint(unittest.TestCase):
 
     def _step_map_inputs(self):
         texts = {s: read(os.path.join(ROOT, "skills", s, "SKILL.md")) for s in USER_SKILLS}
-        return read(STEP_MAP), read(README), texts
+        return read(STEP_MAP), read(OLD_PROMPTS), texts
 
     def test_step_map(self):
         self.assertEqual(step_map_problems(*self._step_map_inputs()), [])
@@ -1758,14 +1760,12 @@ class SkillLint(unittest.TestCase):
                          ["no index row for bw-maintain", "index row 'bw-maintian' is not a skill"])
         self.assertEqual(skill_index_problems("", USER_SKILLS), ["no skill index table"])
 
-    def test_step_map_reads_both_prompts(self):
-        _, readme, _ = self._step_map_inputs()
-        blocks = prompt_blocks(readme)
-        # While the README holds the prompts, both blocks are read; phase 4 removes both together.
-        if blocks:
-            self.assertEqual(sorted(blocks), ["N", "S"])
-            for key, block in blocks.items():
-                self.assertEqual(max(int(n) for n in re.findall(r"^\s*(\d+)\.\s", block, re.M)), PROMPTS[key][1])
+    def test_old_prompts_fixture_holds_both_prompts(self):
+        _, old, _ = self._step_map_inputs()
+        blocks = prompt_blocks(old)
+        self.assertEqual(sorted(blocks), ["N", "S"])
+        for key, block in blocks.items():
+            self.assertEqual(max(int(n) for n in re.findall(r"^\s*(\d+)\.\s", block, re.M)), PROMPTS[key][1])
 
     def test_step_map_checker_catches_mutations(self):
         smap, readme, texts = self._step_map_inputs()
