@@ -111,19 +111,58 @@ def read_regular(dir_fd, name, limit, mode=None):
         os.close(fd)
 
 
+def _open_owned_dir(parent_fd, name):
+    """Open the dir `name` under `parent_fd` (O_NOFOLLOW) and make it 0700. bw owns it: a seat that ran
+    `chmod 0` or `chmod 500` on it does not keep bw from removing it."""
+    try:
+        fd = os.open(name, _DIR, dir_fd=parent_fd)
+    except PermissionError:
+        os.chmod(name, 0o700, dir_fd=parent_fd, follow_symlinks=False)
+        fd = os.open(name, _DIR, dir_fd=parent_fd)
+    try:
+        os.fchmod(fd, 0o700)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def remove_at(dir_fd, name):
-    """Remove `name` under the open dir `dir_fd`, recursively, never through a symlink: a link is
-    unlinked, not followed."""
+    """Remove `name` under the open dir `dir_fd`, a whole tree, never through a symlink: a link is
+    unlinked, not followed. Iterative, with two dir fds open at most: each sub-dir's own sub-dirs are
+    moved up into the top dir before the sub-dir goes, so a deep tree never recurses."""
     st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
     if not stat.S_ISDIR(st.st_mode):
         os.unlink(name, dir_fd=dir_fd)
         return
-    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    top = _open_owned_dir(dir_fd, name)
     try:
-        for entry in list(os.scandir(fd)):
-            remove_at(fd, entry.name)
+        while True:
+            entries = os.listdir(top)
+            if not entries:
+                break
+            for entry in entries:
+                try:
+                    est = os.stat(entry, dir_fd=top, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISDIR(est.st_mode):
+                    os.unlink(entry, dir_fd=top)
+                    continue
+                sub = _open_owned_dir(top, entry)
+                try:
+                    for child in os.listdir(sub):
+                        cst = os.stat(child, dir_fd=sub, follow_symlinks=False)
+                        if stat.S_ISDIR(cst.st_mode):
+                            os.chmod(child, 0o700, dir_fd=sub, follow_symlinks=False)  # a moved dir needs w
+                            os.rename(child, f".bw-rm-{secrets.token_hex(8)}", src_dir_fd=sub, dst_dir_fd=top)
+                        else:
+                            os.unlink(child, dir_fd=sub)
+                finally:
+                    os.close(sub)
+                os.rmdir(entry, dir_fd=top)
     finally:
-        os.close(fd)
+        os.close(top)
     os.rmdir(name, dir_fd=dir_fd)
 
 

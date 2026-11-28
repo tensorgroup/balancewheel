@@ -338,5 +338,52 @@ class ReadRegular(unittest.TestCase):
                 self.read("ok.json")
 
 
+class RemoveAt(unittest.TestCase):
+    """remove_at is iterative and takes back a dir the seat made unwritable (m1, m2)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = os.path.realpath(self.tmp.name)
+        self.fd = os.open(self.d, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.fd)
+
+    def test_deep_tree(self):
+        fd = os.open(self.d, os.O_RDONLY)
+        os.mkdir(os.path.join(self.d, "top"))
+        fd2 = os.open("top", os.O_RDONLY, dir_fd=fd); os.close(fd); fd = fd2
+        try:
+            for i in range(1100):
+                os.mkdir("d", dir_fd=fd)
+                nxt = os.open("d", os.O_RDONLY, dir_fd=fd)
+                os.close(fd)
+                fd = nxt
+            os.close(os.open("leaf", os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=fd))
+        finally:
+            os.close(fd)
+        seed.remove_at(self.fd, "top")
+        self.assertEqual(os.listdir(self.d), [])
+
+    def test_unwritable_and_unreadable_dirs(self):
+        top = os.path.join(self.d, "top")
+        os.makedirs(os.path.join(top, "a", "b"))
+        Path(top, "a", "b", "f").write_text("x")
+        os.chmod(os.path.join(top, "a", "b"), 0)
+        os.chmod(os.path.join(top, "a"), 0o500)
+        os.chmod(top, 0o500)
+        seed.remove_at(self.fd, "top")
+        self.assertEqual(os.listdir(self.d), [])
+
+    def test_links_unlinked_not_followed(self):
+        other = os.path.join(self.d, "other"); os.mkdir(other); Path(other, "keep").write_text("k")
+        top = os.path.join(self.d, "top"); os.makedirs(os.path.join(top, "sub"))
+        os.symlink(other, os.path.join(top, "sub", "link"))
+        os.symlink(other, os.path.join(self.d, "toplink"))
+        seed.remove_at(self.fd, "top")
+        seed.remove_at(self.fd, "toplink")
+        self.assertEqual(os.listdir(self.d), ["other"])
+        self.assertEqual(Path(other, "keep").read_text(), "k")
+
+
 if __name__ == "__main__":
     unittest.main()

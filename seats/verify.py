@@ -25,7 +25,7 @@ from lead.guard.review import safe
 from lead import verify as lead_verify
 from lead.locks import RuntimeLock
 from lead.paths import ROOT, read_json, write_json_atomic
-from seats import adapters, caps, judge, kimiconf, login, seed as seeds
+from seats import adapters, caps, grants, judge, kimiconf, login, seed as seeds
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 # The seat code an attack exercises: a change to any of them is a new key (with adapters.py and
@@ -612,8 +612,10 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
     copied = None
     try:
         issue_token(attack_state, seat, now(), timeout)
-        if own_login:  # S4: no real run uses the seat login from the copy-in to the copy-back
-            held.enter_context(login.lock(state, seat, exclusive=True))
+        # S4: no real run uses the seat login from the copy-in to the copy-back. The wait has a limit.
+        if own_login and not held.enter_context(login.lock(state, seat, exclusive=True)):
+            return False, (f"bw: not recorded — busy: a kimi seat run or `bw seat login` held the seat login "
+                           f"for over {login.LOCK_WAIT_S} s; re-run")
         try:
             first.append(make_key(seed))
             copied = _seed_attack_home(config, state, attack_state, seat, runtime, seed, first[0]["hook_files"])
@@ -633,23 +635,32 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
         if not ok and keys and not msg.endswith(lead_verify.KEY_CHANGED) and not inconclusive(msg):
             record_failure(state, seat, _without_config(keys[0]), judge.failure_probe(msg) or INCOMPLETE, now())
     finally:
-        # Each step is guarded so the later ones still run: copy-back (a refresh in the attack keeps
-        # the seat login current), no token left in the attack home (S5), the lock, the token, the sweep.
-        if copied:
+        # Each step is guarded so the later ones still run (m2): copy-back (a refresh in the attack keeps
+        # the seat login current), no secret left in the attack home (S5), the lock, the token, the sweep.
+        def step(what, fn, *args):
             try:
-                note = login.copy_back(state, attack_state, seat, copied)
-            except Exception as exc:  # copy_back never raises; this guards the verdict anyway
-                note = f"the copy-back failed ({type(exc).__name__})"
+                return fn(*args)
+            except Exception as exc:
+                print(f"bw seat: {seat}: {what} failed ({type(exc).__name__})", file=sys.stderr)
+
+        if copied:
+            note = step("the copy-back", login.copy_back, state, attack_state, seat, copied)
             if note:
                 print(f"bw seat: {seat}: {note}", file=sys.stderr)
         if own_login:
-            login.remove_credentials(attack_state, seat)
-        held.close()
-        clear_token(attack_state, seat)
-        sweep(run_dir)
+            step("removing the attack's login copy", login.remove_secrets, attack_state, seat, _secret_names(runtime))
+        step("releasing the login lock", held.close)
+        step("clearing the attack token", clear_token, attack_state, seat)
+        step("the sweep", sweep, run_dir)
         if _seats_json:
-            write_seats_json(config, state, run=run)
+            step("writing seats.json", write_seats_json, config, state, run)
     return ok, msg
+
+
+def _secret_names(runtime):
+    """The secret names under the runtime's home (seats.grants.SECRET_ENV_HOMES), for the attack home."""
+    env = adapters.SEAT_ADAPTERS[runtime].home_env("")
+    return [n for name, names in grants.SECRET_ENV_HOMES if name in env for n in names]
 
 
 def pending_reason(config, state, name, key, now, version_ok=True):

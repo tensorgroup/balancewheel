@@ -389,6 +389,7 @@ class SeatRun(unittest.TestCase):
         self.assertTrue(self.seat(attack=True).ok)
 
     def test_exec_sandboxed_needs_token(self):
+        before = self.scratch_dirs()  # a real astra seat may run on this machine: count only ours
         self.fake.queue("/bin/echo", Result(0, "hi\n", "", False))
         r = run.exec_sandboxed(self.config, self.state, "astra", self.wt, ["/bin/echo", "hi"], run=self.fake)
         self.assertEqual((r.rc, r.out, r.err), (75, "", "no attack token"))
@@ -402,7 +403,7 @@ class SeatRun(unittest.TestCase):
         self.assertEqual(self.fake.env["CODEX_HOME"], os.path.join(self.state, "seats", "homes", "astra"))
         self.assertEqual(self.fake.out_dir, self.fake.env["TMPDIR"])
         self.assertEqual(self.fake.stdin, "")
-        self.assertEqual(self.scratch_dirs(), set())  # the scratch dir is removed
+        self.assertEqual(self.scratch_dirs() - before, set())  # the scratch dir is removed
         self.assertEqual(self.usage(), [])  # a plain process is not a seat run: no usage row
 
     # ---- the kimi seed ----
@@ -529,9 +530,10 @@ class SeatRun(unittest.TestCase):
         self.assertTrue(os.path.lexists(os.path.join(creds, "extra.json")))
 
     def test_kimi_refreshed_credential_is_not_tampered(self):
+        import test_seat_login as tsl
         self.kimi()
         tmp = self.kimi_cred + ".new"
-        Path(tmp).write_text('{"access_token": "a2", "refresh_token": "r2", "expires_at": 2, "token_type": "Bearer"}')
+        Path(tmp).write_bytes(tsl.cred_bytes("2"))  # a refresh: same account, new jti, iat, exp
         os.rename(tmp, self.kimi_cred)
         self.assertTrue(self.seat("kimi").ok)
 

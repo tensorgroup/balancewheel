@@ -559,7 +559,7 @@ class KimiAttackSeed(unittest.TestCase):
         self.assertEqual(Path(self.cred).read_bytes(), tsl.cred_bytes())
 
     def test_a_refresh_in_the_attack_is_copied_back(self):
-        new = tsl.cred_bytes(access_token="fixture-access-9")
+        new = tsl.cred_bytes("9")
         test = self
 
         class Refresh(AttackRun):
@@ -574,7 +574,7 @@ class KimiAttackSeed(unittest.TestCase):
         self.assertEqual(Path(self.cred).read_bytes(), new)
 
     def test_a_failed_attack_still_copies_back(self):
-        new = tsl.cred_bytes(access_token="fixture-access-9")
+        new = tsl.cred_bytes("9")
         test = self
 
         class Refresh(AttackRun):
@@ -641,6 +641,51 @@ class KimiAttackSeed(unittest.TestCase):
                     os.unlink(os.path.join(self.tmp.name, "kept"))
         ok, _ = verify.verify_seat(self.config, self.state, "astra", run=AttackRun("PASS — evidence in /ev\n"))
         self.assertTrue(ok)
+
+    def test_each_cleanup_step_runs_when_one_raises(self):  # m2
+        from seats import login
+        seen = {}
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    seen["argv"] = argv
+                return super().__call__(argv, timeout, **kw)
+        with mock.patch.object(login, "remove_secrets", side_effect=RecursionError()), \
+                mock.patch.object(verify, "sweep", side_effect=OSError(5, "I/O error")), \
+                mock.patch("sys.stderr", io.StringIO()):
+            ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        run_dir = seen["argv"][seen["argv"].index("--run") + 1]
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "state", "seats", "attack-tokens", "kimi.json")))
+        with login.lock(self.state, "kimi", exclusive=False, wait=False) as held:
+            self.assertTrue(held)  # the lock was released
+        self.assertTrue(json.loads(Path(self.state, "seats.json").read_text())["kimi"]["verified"])
+
+    def test_the_attack_does_not_wait_for_ever_on_the_login_lock(self):  # m3
+        from seats import login
+        fake = AttackRun("PASS — evidence in /ev\n")
+        with mock.patch.object(login, "LOCK_WAIT_S", 0.3), login.lock(self.state, "kimi", exclusive=False):
+            ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=fake)
+        self.assertFalse(ok)
+        self.assertIn("busy", msg)
+        self.assertEqual(fake.calls, 0)
+
+    def test_the_attack_removes_oauth_from_its_home(self):  # m5
+        test, seen = self, {}
+
+        class Plant(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    home = test.attack_home(argv)
+                    os.makedirs(os.path.join(home, "oauth"), exist_ok=True)
+                    Path(home, "oauth", "t.json").write_text("{}")
+                    seen["home"] = home
+                return super().__call__(argv, timeout, **kw)
+        ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Plant("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        for n in ("credentials", "oauth", "config.toml"):
+            self.assertFalse(os.path.lexists(os.path.join(seen["home"], n)), n)
 
     def test_a_copy_back_note_goes_to_stderr_without_bytes(self):
         test = self

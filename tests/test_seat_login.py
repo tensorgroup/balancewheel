@@ -4,7 +4,7 @@ Every hostile case is a file bw must not follow, copy, or move: a symlink to a f
 symlinked credentials dir, a FIFO, a hard link, an oversized file, a second file, a non-JSON file, a
 changed key set, and a file that changed after the copy-in (compare-and-swap).
 """
-import builtins, contextlib, fcntl, hashlib, io, json, os, stat, sys, tempfile, unittest
+import base64, builtins, contextlib, fcntl, hashlib, io, json, os, stat, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -15,13 +15,36 @@ KIMI_SOURCE = Path(__file__).resolve().parent / "fixtures" / "kimi" / "config.to
 KIMI_MODEL = "kimi-code/fixture-pro"
 CRED_ID = "fixture-login"  # the fixture's oauth.key is "oauth/fixture-login"
 CRED_NAME = CRED_ID + ".json"
-CRED = {"access_token": "fixture-access-0", "refresh_token": "fixture-refresh-0", "expires_at": 100,
-        "token_type": "Bearer"}
 HINT = "no login: run `bw seat login kimi`"
+# The account a synthetic login belongs to: the four claims bw binds the seat login to (M1). Every
+# value is invented; the tokens are synthetic JWTs (base64url header and payload, a dummy signature).
+ACCOUNT = {"iss": "https://auth.example.invalid", "sub": "fixture-sub-1", "user_id": "fixture-user-1",
+           "client_id": "fixture-client-1"}
 
 
-def cred_bytes(**changes):
-    return json.dumps(dict(CRED, **changes), sort_keys=True).encode("utf-8")
+def b64(obj):
+    return base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b"=").decode()
+
+
+def jwt(claims, sig):
+    return f"{b64({'alg': 'RS256', 'typ': 'JWT'})}.{b64(claims)}.{sig}"
+
+
+def tokens(gen="0", account=None):
+    """A synthetic access and refresh token pair. `gen` changes jti, iat, and exp (a refresh); the
+    signatures hold `fixture-access-<gen>` and `fixture-refresh-<gen>`, so a test can check no token
+    bytes reach a message."""
+    claims = dict(ACCOUNT, **(account or {}), device_id="fixture-device", region="global",
+                  jti=f"fixture-jti-{gen}", iat=1000 + len(gen), exp=5000 + len(gen))
+    return {"access_token": jwt(claims, f"fixture-access-{gen}"), "refresh_token": jwt(claims, f"fixture-refresh-{gen}")}
+
+
+def cred_bytes(gen="0", account=None, **changes):
+    obj = dict(tokens(gen, account), expires_at=100, expires_in=3600, scope="fixture-scope", token_type="Bearer")
+    return json.dumps(dict(obj, **changes), sort_keys=True).encode("utf-8")
+
+
+CRED = json.loads(cred_bytes())
 
 
 def make_login(state, seat="kimi", source=None, cred=None):
@@ -31,6 +54,7 @@ def make_login(state, seat="kimi", source=None, cred=None):
     os.makedirs(d, mode=0o700, exist_ok=True)
     Path(d, "config.toml").write_text(source if source is not None else KIMI_SOURCE.read_text())
     Path(d, login.KEYS).write_text(json.dumps({"id": CRED_ID, "keys": sorted(CRED)}))
+    Path(d, login.ACCOUNT).write_text(json.dumps(ACCOUNT))
     creds = os.path.join(verify.safe_home(state, seat), "credentials")
     os.makedirs(creds, mode=0o700, exist_ok=True)
     path = os.path.join(creds, CRED_NAME)
@@ -155,7 +179,58 @@ class CheckRun(Base):
         self.creds = os.path.dirname(self.cred)
 
     def check(self):
-        login.check_run(self.home, CRED_ID)
+        login.check_run(self.state, "kimi", self.home, CRED_ID)
+
+    # ---- M1: the login is bound to one account ----
+
+    def assert_tampered_quietly(self, data):
+        Path(self.cred).write_bytes(data)
+        with self.assertRaises(verify.Tampered) as c:
+            self.check()
+        for secret in ("fixture-access", "fixture-refresh", "fixture-sub", "fixture-user", "fixture-client",
+                       "example.invalid", "fixture-other"):
+            self.assertNotIn(secret, str(c.exception))
+
+    def test_a_token_for_another_account_is_tampered(self):
+        for claim in ACCOUNT:
+            with self.subTest(claim=claim):
+                self.assert_tampered_quietly(cred_bytes("1", account={claim: "fixture-other"}))
+
+    def test_a_refresh_token_for_another_account_is_tampered(self):
+        other = tokens("1", {"sub": "fixture-other"})["refresh_token"]
+        self.assert_tampered_quietly(cred_bytes("1", refresh_token=other))
+
+    def test_a_token_without_an_account_claim_is_tampered(self):
+        claims = dict(ACCOUNT); del claims["user_id"]
+        self.assert_tampered_quietly(cred_bytes("1", access_token=jwt(claims, "fixture-access-1")))
+
+    def test_a_token_that_is_not_a_jwt_is_tampered(self):
+        payload_list = f"{b64({'alg': 'none'})}.{b64(['x'])}.sig"
+        for bad in ("fixture-access-opaque", "a.b", "a.b.c.d", "a.!!!.c", f"a.{b64('text')}.c", payload_list,
+                    "a." + base64.urlsafe_b64encode(b"\xff\xfe").decode() + ".c", 7, None):
+            with self.subTest(bad=bad):
+                self.assert_tampered_quietly(cred_bytes("1", access_token=bad))
+
+    def test_a_named_file_that_is_not_json_or_too_big_is_tampered(self):
+        self.assert_tampered_quietly(b"fixture-access not json")
+        self.assert_tampered_quietly(cred_bytes("1", pad="x" * login.CRED_MAX))
+
+    def test_a_refresh_for_the_same_account_passes(self):  # new jti, iat, exp; same four claims
+        Path(self.cred).write_bytes(cred_bytes("refreshed-2"))
+        self.check()
+
+    def test_no_account_record_is_no_login(self):
+        os.unlink(os.path.join(login.login_dir(self.state, "kimi"), login.ACCOUNT))
+        with self.assertRaises(login.NoLogin):
+            self.check()
+
+    def test_a_linked_account_record_is_tampered(self):
+        rec = os.path.join(login.login_dir(self.state, "kimi"), login.ACCOUNT)
+        other = os.path.join(self.root, "acct.json")
+        Path(other).write_text(json.dumps(dict(ACCOUNT, sub="fixture-other")))
+        os.unlink(rec); os.symlink(other, rec)
+        with self.assertRaises(verify.Tampered):
+            self.check()
 
     def test_regular_file_passes(self):
         self.check()
@@ -164,11 +239,11 @@ class CheckRun(Base):
     def test_refreshed_file_is_not_tampered(self):  # kimi writes a new file and renames it over the old
         before = os.lstat(self.cred).st_ino
         tmp = os.path.join(self.creds, ".refresh.tmp")
-        Path(tmp).write_bytes(cred_bytes(access_token="fixture-access-1"))
+        Path(tmp).write_bytes(cred_bytes("1"))
         os.rename(tmp, self.cred)
         self.assertNotEqual(os.lstat(self.cred).st_ino, before)
         self.check()
-        self.assertEqual(Path(self.cred).read_bytes(), cred_bytes(access_token="fixture-access-1"))
+        self.assertEqual(Path(self.cred).read_bytes(), cred_bytes("1"))
 
     def test_extra_regular_files_are_kept(self):
         # Two kimi runs at once: one run's check must not delete the other's token-refresh temp file.
@@ -286,6 +361,63 @@ class Login(Base):
         self.assertIsNone(login.missing(self.state, "kimi", KIMI_MODEL))
         self.user_untouched()
 
+    def test_records_the_account_of_the_login(self):  # M1
+        code, out, _ = self.login()
+        self.assertEqual(code, 0, out)
+        rec = os.path.join(self.dir, login.ACCOUNT)
+        self.assertEqual(json.loads(Path(rec).read_text()), ACCOUNT)
+        self.assertEqual(stat.S_IMODE(os.lstat(rec).st_mode), 0o600)
+        for secret in ("fixture-sub", "fixture-user", "fixture-client", "example.invalid"):
+            self.assertNotIn(secret, out)
+
+    def test_refuses_a_login_without_an_account(self):
+        claims = dict(ACCOUNT); del claims["sub"]
+        cases = [cred_bytes(access_token="fixture-access-opaque"),
+                 cred_bytes(access_token=jwt(claims, "fixture-access-0")),
+                 cred_bytes(refresh_token=tokens("0", {"user_id": "fixture-other"})["refresh_token"])]
+        for data in cases:
+            with self.subTest(data=data[:40]):
+                code, out, _ = self.login(FakeKimiLogin(cred=data))
+                self.assertEqual(code, 1, out)
+                self.assertFalse(os.path.lexists(os.path.join(self.home_creds, CRED_NAME)))
+                for secret in ("fixture-access", "fixture-sub", "fixture-other"):
+                    self.assertNotIn(secret, out)
+
+    def test_a_second_login_starts_from_an_empty_login_dir(self):  # n2
+        code, out, _ = self.login()
+        self.assertEqual(code, 0, out)
+        Path(self.dir, "stale.txt").write_text("x")
+        os.makedirs(os.path.join(self.dir, "credentials"), exist_ok=True)
+        Path(self.dir, "credentials", "old.json").write_text("{}")
+        os.symlink(self.user_cred, os.path.join(self.dir, "user.json"))
+        seen = {}
+
+        class Look(FakeKimiLogin):
+            def __call__(self, argv, env, cwd):
+                seen["entries"] = sorted(os.listdir(cwd))
+                return super().__call__(argv, env, cwd)
+        code, out, _ = self.login(Look())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(seen["entries"], [])
+        self.user_untouched()
+
+    def test_kimi_login_gets_a_minimal_env(self):  # n4
+        with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "fixture-secret", "LC_ALL": "C", "LANG": "C",
+                                          "TERM": "xterm", "BW_STATE_DIR": "/x"}):
+            _, _, fake = self.login()
+        self.assertTrue(set(fake.env) <= {"PATH", "HOME", "KIMI_CODE_HOME", "LANG", "TERM"} | {
+            k for k in fake.env if k.startswith("LC_")}, sorted(fake.env))
+        self.assertEqual((fake.env["LC_ALL"], fake.env["LANG"], fake.env["TERM"]), ("C", "C", "xterm"))
+        self.assertIn("PATH", fake.env)
+
+    def test_a_held_lock_times_out_with_a_message(self):  # m3
+        with mock.patch.object(login, "LOCK_WAIT_S", 0.3):
+            with login.lock(self.state, "kimi", exclusive=False):
+                code, out, _ = self.login()
+        self.assertEqual(code, 1)
+        self.assertIn("busy", out)
+        self.assertFalse(os.path.lexists(os.path.join(self.home_creds, CRED_NAME)))
+
     def test_prints_what_it_runs_where_it_keeps_it_and_how_to_revoke(self):
         _, out, _ = self.login()
         self.assertIn("kimi login", out)
@@ -361,7 +493,7 @@ class Login(Base):
         def plant(home, creds):
             os.makedirs(creds)
             Path(creds, CRED_NAME).write_bytes(cred_bytes())
-            Path(creds, "other.json").write_bytes(cred_bytes(access_token="other"))
+            Path(creds, "other.json").write_bytes(cred_bytes("other"))
         code, out, _ = self.login(FakeKimiLogin(hostile=plant))
         self.assertEqual(code, 0, out)
         self.assertEqual(os.listdir(self.home_creds), [CRED_NAME])
@@ -426,6 +558,12 @@ class Lock(Base):
         with login.lock(self.state, "kimi", exclusive=False, wait=False) as other:
             self.assertTrue(other)
 
+    def test_a_wait_has_a_time_limit(self):  # m3: a lead or a stuck run cannot block bw for ever
+        with mock.patch.object(login, "LOCK_WAIT_S", 0.3):
+            with login.lock(self.state, "kimi", exclusive=True):
+                with login.lock(self.state, "kimi", exclusive=True) as other:
+                    self.assertFalse(other)
+
     def test_two_shared_holders(self):
         with login.lock(self.state, "kimi", exclusive=False, wait=False) as a:
             with login.lock(self.state, "kimi", exclusive=False, wait=False) as b:
@@ -461,6 +599,18 @@ class Copy(Base):
         self.assertEqual(record["name"], CRED_NAME)
         self.assertEqual(record["sha"], hashlib.sha256(cred_bytes()).hexdigest())
         self.assertIsNone(login.missing(self.attack, "kimi", KIMI_MODEL))  # the attack's runs find it
+
+    def test_copy_in_copies_the_account_record(self):
+        self.copy_in()
+        rec = os.path.join(self.attack, "seats", "logins", "kimi", login.ACCOUNT)
+        self.assertEqual(json.loads(Path(rec).read_text()), ACCOUNT)
+        login.check_run(self.attack, "kimi", os.path.join(self.attack, "seats", "homes", "kimi"), CRED_ID)
+
+    def test_copy_in_refuses_another_account(self):
+        Path(self.cred).write_bytes(cred_bytes("1", account={"sub": "fixture-other"}))
+        with self.assertRaises(verify.Tampered):
+            self.copy_in()
+        self.assertFalse(os.path.lexists(self.acred))
 
     def test_copy_in_only_the_named_file(self):
         Path(os.path.dirname(self.cred), "second.json").write_text("{}")
@@ -523,7 +673,7 @@ class Copy(Base):
 
     def test_changed_copy_written_back(self):
         record = self.copy_in()
-        new = cred_bytes(access_token="fixture-access-1", refresh_token="fixture-refresh-1")
+        new = cred_bytes("1")
         self.refresh(new)
         before = os.lstat(self.cred).st_ino
         with mock.patch.object(seed, "write_seeds", wraps=seed.write_seeds) as ws:
@@ -568,7 +718,7 @@ class Copy(Base):
 
     def test_hard_link_not_copied_back(self):
         record = self.copy_in()
-        self.refresh(cred_bytes(access_token="fixture-access-1"))
+        self.refresh(cred_bytes("1"))
         os.link(self.acred, os.path.join(self.root, "kept"))
         self.not_copied_back(record)
 
@@ -599,6 +749,15 @@ class Copy(Base):
         self.refresh(cred_bytes(access_token={"nested": "fixture"}))
         self.not_copied_back(record)
 
+    def test_another_account_not_copied_back(self):  # M1
+        record = self.copy_in()
+        for claim in ACCOUNT:
+            with self.subTest(claim=claim):
+                self.refresh(cred_bytes("1", account={claim: "fixture-other"}))
+                self.not_copied_back(record)
+        self.refresh(cred_bytes("1", refresh_token="fixture-refresh-opaque"))
+        self.not_copied_back(record)
+
     def test_second_file_never_copied_back(self):
         record = self.copy_in()
         Path(os.path.dirname(self.acred), "second.json").write_bytes(cred_bytes())
@@ -607,44 +766,92 @@ class Copy(Base):
 
     def test_cas_mismatch_drops_the_copy(self):
         record = self.copy_in()
-        self.refresh(cred_bytes(access_token="fixture-access-1"))
+        self.refresh(cred_bytes("1"))
         tmp = self.cred + ".tmp"  # the seat's own file changed after the copy-in
-        Path(tmp).write_bytes(cred_bytes(access_token="fixture-access-seat"))
+        Path(tmp).write_bytes(cred_bytes("seat"))
         os.rename(tmp, self.cred)
         note = self.copy_back(record)
         self.assertIn("changed", note)
-        self.assertEqual(Path(self.cred).read_bytes(), cred_bytes(access_token="fixture-access-seat"))
+        self.assertEqual(Path(self.cred).read_bytes(), cred_bytes("seat"))
 
     def test_same_inode_new_bytes_is_a_cas_mismatch(self):
         record = self.copy_in()
-        self.refresh(cred_bytes(access_token="fixture-access-1"))
-        Path(self.cred).write_bytes(cred_bytes(access_token="fixture-access-seat"))  # in place
+        self.refresh(cred_bytes("1"))
+        Path(self.cred).write_bytes(cred_bytes("seat"))  # in place
         self.assertIn("changed", self.copy_back(record))
-        self.assertEqual(Path(self.cred).read_bytes(), cred_bytes(access_token="fixture-access-seat"))
+        self.assertEqual(Path(self.cred).read_bytes(), cred_bytes("seat"))
 
     def test_key_record_id_mismatch_not_copied_back(self):
         record = self.copy_in()
         Path(login.login_dir(self.state, "kimi"), login.KEYS).write_text(json.dumps({"id": "other", "keys": sorted(CRED)}))
-        self.refresh(cred_bytes(access_token="fixture-access-1"))
+        self.refresh(cred_bytes("1"))
         self.not_copied_back(record)
 
     def test_copy_back_never_raises(self):
         record = self.copy_in()
-        self.refresh(cred_bytes(access_token="fixture-access-1"))
+        self.refresh(cred_bytes("1"))
         with mock.patch.object(seed, "write_seeds", side_effect=OSError(28, "No space left on device")):
             note = self.copy_back(record)
         self.assertIn("No space left on device", note)
         with mock.patch.object(seed, "read_regular", side_effect=RuntimeError("boom")):
             self.assertIsNotNone(self.copy_back(record))
 
-    def test_remove_credentials_does_not_follow(self):
+    SECRETS = ("credentials", "oauth", "config.toml")
+
+    def test_remove_secrets_does_not_follow(self):
         self.copy_in()
         d = os.path.dirname(self.acred)
         os.symlink(self.user_cred, os.path.join(d, "user.json"))
-        login.remove_credentials(self.attack, "kimi")
+        login.remove_secrets(self.attack, "kimi", self.SECRETS)
         self.assertFalse(os.path.lexists(d))
         self.user_untouched()
-        login.remove_credentials(self.attack, "kimi")  # absent: nothing to do, no error
+        login.remove_secrets(self.attack, "kimi", self.SECRETS)  # absent: nothing to do, no error
+
+    def test_remove_secrets_takes_oauth_and_the_config_too(self):  # m5
+        self.copy_in()
+        home = os.path.join(self.attack, "seats", "homes", "kimi")
+        os.makedirs(os.path.join(home, "oauth")); Path(home, "oauth", "t.json").write_text("{}")
+        Path(home, "config.toml").write_text("x = 1\n")
+        Path(home, "sessions.db").write_text("kept")
+        login.remove_secrets(self.attack, "kimi", self.SECRETS)
+        for n in self.SECRETS:
+            self.assertFalse(os.path.lexists(os.path.join(home, n)), n)
+        self.assertTrue(os.path.exists(os.path.join(home, "sessions.db")))
+
+    def test_remove_secrets_after_a_chmod_by_the_seat(self):  # m1
+        self.copy_in()
+        d = os.path.dirname(self.acred)
+        os.mkdir(os.path.join(d, "locked")); Path(d, "locked", "x").write_text("x")
+        os.chmod(os.path.join(d, "locked"), 0)
+        os.chmod(d, 0o500)
+        login.remove_secrets(self.attack, "kimi", self.SECRETS)
+        self.assertFalse(os.path.lexists(d))
+
+    def test_remove_secrets_of_a_deep_tree(self):  # m2: no RecursionError
+        self.copy_in()
+        fd = os.open(os.path.dirname(self.acred), os.O_RDONLY)
+        try:
+            for _ in range(1100):
+                os.mkdir("d", dir_fd=fd)
+                nxt = os.open("d", os.O_RDONLY, dir_fd=fd)
+                os.close(fd)
+                fd = nxt
+        finally:
+            os.close(fd)
+        login.remove_secrets(self.attack, "kimi", self.SECRETS)
+        self.assertFalse(os.path.lexists(os.path.dirname(self.acred)))
+
+    def test_a_failed_removal_is_a_note_on_stderr(self):
+        self.copy_in()
+        err = io.StringIO()
+        with mock.patch.object(seed, "remove_at", side_effect=OSError(13, "Permission denied")), \
+                mock.patch("sys.stderr", err):
+            login.remove_secrets(self.attack, "kimi", self.SECRETS)
+        self.assertIn("bw seat: kimi:", err.getvalue())
+        self.assertIn("credentials", err.getvalue())
+        self.assertNotIn("fixture-access", err.getvalue())
+        with mock.patch.object(seed, "remove_at", side_effect=RecursionError()), mock.patch("sys.stderr", io.StringIO()):
+            login.remove_secrets(self.attack, "kimi", self.SECRETS)  # never raises
 
 
 class NeverReadsTheUserKimiHome(Base):

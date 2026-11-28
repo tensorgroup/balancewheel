@@ -237,8 +237,9 @@ def lead_grants(project, runtime, state_dir):
     # (which holds its panels' view dirs and the wait helper).
     denied = [os.path.join(state, "sealed"), os.path.join(state, "inbox.jsonl"), views, os.path.join(state, "panels")]
     denied += [os.path.join(state, n) for n in GUARD_STATE]
-    # The seats' homes and logins (a seat's own OAuth login lives there) and the seat attack's run dirs.
-    denied += [os.path.join(state, "seats", "homes"), os.path.join(state, "seats", "logins"), _real(SEAT_ATTACK_ROOT)]
+    # All of bw's seat state (homes and logins hold a seat's own OAuth login; staging may hold staged
+    # token bytes; a lead that opened the login lock could hold it), and the seat attack's run dirs.
+    denied += [os.path.join(state, "seats"), _real(SEAT_ATTACK_ROOT)]
     return Grants(rules, reads, [check_path(p) for p in denied], [check_path(own_view)])
 
 

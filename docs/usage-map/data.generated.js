@@ -2,7 +2,7 @@
 // Regenerate and open: python3 docs/usage-map/generate.py --open
 window.USAGE_MAP_DATA = {
  "generatedAt": "2026-11-28T07:40:58-08:00",
- "commit": "856eeb0",
+ "commit": "6ac9153",
  "stats": [
   {
    "n": 35,
@@ -15,7 +15,7 @@ window.USAGE_MAP_DATA = {
    "target": "code"
   },
   {
-   "n": 2879,
+   "n": 2906,
    "label": "tests",
    "target": "code"
   },
@@ -956,7 +956,7 @@ window.USAGE_MAP_DATA = {
        "name": "sandbox",
        "title": "lead/sandbox.py",
        "tone": "module",
-       "detail": "371 lines",
+       "detail": "372 lines",
        "kindLabel": "Module",
        "desc": "sandbox.py \u2014 bw sandbox: OS-level containment for leads that have none of their own (pi, Kimi).",
        "file": "lead/sandbox.py"
@@ -1460,7 +1460,7 @@ window.USAGE_MAP_DATA = {
        "name": "login",
        "title": "seats/login.py",
        "tone": "module",
-       "detail": "377 lines",
+       "detail": "502 lines",
        "kindLabel": "Module",
        "desc": "The seat's own login, for a CLI whose login is one file (kimi): `bw seat login`, the check before",
        "file": "seats/login.py"
@@ -1470,7 +1470,7 @@ window.USAGE_MAP_DATA = {
        "name": "run",
        "title": "seats/run.py",
        "tone": "module",
-       "detail": "588 lines",
+       "detail": "589 lines",
        "kindLabel": "Module",
        "desc": "One seat run: the brief, the session, the OS sandbox, the cap, one stand-in hop, and the usage row.",
        "file": "seats/run.py"
@@ -1480,7 +1480,7 @@ window.USAGE_MAP_DATA = {
        "name": "seed",
        "title": "seats/seed.py",
        "tone": "module",
-       "detail": "223 lines",
+       "detail": "262 lines",
        "kindLabel": "Module",
        "desc": "Writing a seat's seeded files (kimi's generated config.toml) into its home before a run, and the",
        "file": "seats/seed.py"
@@ -1500,7 +1500,7 @@ window.USAGE_MAP_DATA = {
        "name": "verify",
        "title": "seats/verify.py",
        "tone": "module",
-       "detail": "701 lines",
+       "detail": "712 lines",
        "kindLabel": "Module",
        "desc": "This module keeps the seat verification state: reachable seats, seat keys, passes, and tokens.",
        "file": "seats/verify.py"

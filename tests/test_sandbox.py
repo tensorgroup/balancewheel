@@ -246,7 +246,7 @@ class Grants(unittest.TestCase):
     def test_seat_logins_homes_and_the_seat_attack_root_denied(self):  # S5, S6
         g = self.grants(self.wt)
         attack = os.path.realpath(os.path.expanduser(sandbox.SEAT_ATTACK_ROOT))
-        want = [str(self.state / "seats" / "homes"), str(self.state / "seats" / "logins"), attack]
+        want = [str(self.state / "seats"), attack]  # m3, m4: homes, logins, login-locks, staging
         prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
         raw = "".join(sandbox.nono_profile(g, str(self.root / "scratch"))["unsafe_macos_seatbelt_rules"])
         for p in want:
@@ -435,8 +435,15 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         (logins / "config.toml").write_text("seat-login-config\n")
         homes = self.state / "seats" / "homes" / "kimi" / "credentials"; homes.mkdir(parents=True)
         (homes / "x.json").write_text("seat-login-token\n")
-        r = self.sh(self.wt, f"cat {logins}/config.toml {homes}/x.json")
+        locks = self.state / "seats" / "login-locks"; locks.mkdir(parents=True)
+        (locks / "kimi.lock").write_text("")
+        staging = self.state / "seats" / "staging" / "kimi"; staging.mkdir(parents=True)
+        (staging / ".x.json.0123456789abcdef.tmp").write_text("seat-login-staged\n")
+        r = self.sh(self.wt, f"cat {logins}/config.toml {homes}/x.json {staging}/.x.json.0123456789abcdef.tmp;"
+                             f" python3 -c 'import fcntl,sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_SH); print(\"locked\")'"
+                             f" {locks}/kimi.lock")
         self.assertNotIn("seat-login", r.stdout)
+        self.assertNotIn("locked", r.stdout)  # m3: a lead cannot hold the seat login lock
 
     def test_linked_commondir_and_gitdir_pointers_denied(self):
         admin = self.repo / ".git" / "worktrees" / "wt"

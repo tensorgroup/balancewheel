@@ -54,11 +54,16 @@ not against the prose.
   source, records the login file's key names in `credentials.keys.json`, and moves the one file that
   `oauth.key` names (`credentials/<id>.json`) into the seat home's `credentials/`. bw refuses a login that is not
   kept in a file (`oauth.storage` is not `"file"`), and a login file that is a link, a FIFO, a hard link, over
-  16 KiB, or not a JSON object. The seat login is a separate OAuth session that may use the same account. To
+  16 KiB, or not a JSON object. It records the account the login belongs to (`credentials.account.json`: the
+  `iss`, `sub`, `user_id`, and `client_id` claims of both tokens, read without checking the signature), and
+  every later run, attack copy-in, and copy-back refuses a token for another account, or one that is not a JWT,
+  as tampered. `kimi login` gets only `PATH`, `LANG`, `TERM`, and `LC_*` from your env, and a second login
+  starts from an empty login dir. The seat login is a separate OAuth session that may use the same account. To
   revoke it, log out that device in the Kimi account settings, then delete both dirs. Any other seat id exits 2:
   its CLI's own login is used. `login` is now a reserved seat name.
 - **The seat login lock** (`state_dir/seats/login-locks/<id>.lock`). A kimi seat run holds it shared; a run
-  started while `bw seat verify kimi` or `bw seat login kimi` holds it is refused as `busy`.
+  started while `bw seat verify kimi` or `bw seat login kimi` holds it is refused as `busy`. Those two wait for
+  it at most 120 s, then stop with a `busy` message.
 
 - **The kimi seat no longer uses the user's kimi login.** No seat code path reads, links, or writes
   `~/.kimi-code` (or `$KIMI_CODE_HOME`). The seat's generated `config.toml` comes from
@@ -69,10 +74,12 @@ not against the prose.
   `bw seat list`, and a panel). The link bw made to the user's login file is removed by `bw seat login`.
 - **The attack works on a copy of the seat login.** `bw seat verify` copies the one login file into the attack's
   seat home, holds the login lock exclusive for the attack, and copies a refreshed file back only when it is a
-  regular JSON object with the same keys and the seat's own file did not change meanwhile. It then removes the
-  copy. A copy-back problem is a line on stderr and never changes the verdict.
-- **More read denies.** No lead that bw contains (`bw sandbox`: pi, Kimi) reads `state_dir/seats/homes`,
-  `state_dir/seats/logins`, or `~/.cache/bw-seat-attack`; no seat reads `~/.cache/bw-seat-attack` except its own attack's target and home.
+  regular JSON object with the same keys and account, and the seat's own file did not change meanwhile. It then
+  removes the copy and kimi's other secret names (`oauth/`, `config.toml`) from the attack home, also from a dir
+  the seat made unwritable; a name it cannot remove is a line on stderr. A copy-back or cleanup problem is a
+  line on stderr and never changes the verdict, and each cleanup step runs even when an earlier one fails.
+- **More read denies.** No lead that bw contains (`bw sandbox`: pi, Kimi) reads any of `state_dir/seats/` (the
+  seat homes and logins, the staging dir, the login locks) or `~/.cache/bw-seat-attack`; no seat reads `~/.cache/bw-seat-attack` except its own attack's target and home.
   Every seat key and the containment key of each `bw sandbox` lead reset once: run `bw seat verify --all` and
   `bw sandbox verify <runtime>` (or let `bw start` do it).
 

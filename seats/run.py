@@ -298,7 +298,8 @@ class _Run:
             adapters.make_code_dirs(self.runtime, home)  # again: an attack run skips the seat key
             adapters.scrub_dirs(self.runtime, home)  # nothing a run left to run as code persists
             if self.adapter.own_login:  # S8: exactly the one login file the seeded config names
-                login.check_run(home, kimiconf.credential_id(self.seed[0]["config.toml"], self.s["model"]))
+                login.check_run(self.state, self.seat, home,
+                                kimiconf.credential_id(self.seed[0]["config.toml"], self.s["model"]))
         except login.NoLogin:
             return self.refuse(login.hint(self.seat), wt)
         except (Tampered, OSError) as e:
