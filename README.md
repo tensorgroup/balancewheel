@@ -90,11 +90,12 @@ setup, and every seat must still pass `bw seat verify`.
 **1. Get `bw`.** Clone it to a place that no lead edits, and link the command.
 
 ```sh
-mkdir -p ~/.local/bin
 git clone https://github.com/tensorgroup/balancewheel ~/.local/share/balancewheel
-ln -sf ~/.local/share/balancewheel/bin/bw ~/.local/bin/bw
-ln -sf ~/.local/share/balancewheel/bin/bw-statusline ~/.local/bin/bw-statusline
+~/.local/share/balancewheel/bin/bw setup commands
 ```
+
+`bw setup commands` links `bw` and `bw-statusline` into `~/.local/bin`. It never replaces a file
+or a link it did not make, so another program named `bw` stays as it is.
 
 If your shell does not find `bw`, add the folder to your `PATH` (and to your shell profile,
 so that new terminals get it too). The second command lists the commands:
@@ -426,6 +427,7 @@ is a liability. In the reference setup the paths are:
 | `~/.config/balancewheel/config.json` | seats, state dir, watches | creates from `balancewheel.example.json` (a setup built before `metrics/` was extracted may still have these paths built into its own scripts instead) |
 | `~/.claude/CLAUDE.md`, `~/.claude/settings.json` | moderator rules, permissions | appends / edits |
 | `~/.claude/commands/`, `~/.claude/skills/` | the panel and seat slash commands; the balancewheel user skills | creates files; `bw setup skills` adds one link per balancewheel skill and leaves your own skills as they are |
+| `~/.local/bin/bw`, `~/.local/bin/bw-statusline` | the two commands, linked into the clone | one link each (`bw setup commands`); refuses a file or a link it did not make |
 | `~/.agents/skills/` | Agent Skills that Codex CLI and pi read | one link per balancewheel skill (`bw setup skills`) |
 | `~/.claude/scripts/` | seat wrappers, guards, driver launcher | creates files |
 | `~/.claude/state/` | metrics JSONL, session tables, seat agent dirs, dashboard | creates; grows. The directory is not backed up wholesale — dashboards and indexes rebuild, and seat agent dirs hold credentials — but **the metrics log inside it is**, resolved from your config's `metrics_log`. It is the one thing here you cannot regenerate |

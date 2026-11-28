@@ -27,6 +27,10 @@
 ~/.claude/skills
 ~/.claude/scripts
 
+# The bw commands, linked into the clone by `bw setup commands` (never over a file it did not make)
+~/.local/bin/bw
+~/.local/bin/bw-statusline
+
 # Codex CLI: default profile and the read-only review profile
 ~/.codex/config.toml
 ~/.codex/review.config.toml

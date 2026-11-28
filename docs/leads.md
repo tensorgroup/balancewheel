@@ -38,6 +38,7 @@ outside a git worktree it shows `bw status`.
     bw seat <id> "prompt"    # run one read-only seat by hand
     bw seat verify [<id>...] # attack-test each seat, fresh and resumed, and record a pass per seat id
     bw setup cc-switch       # write cc-switch's settings before its first launch (optional usage view)
+    bw setup commands [--check] # link bw and bw-statusline from this clone into ~/.local/bin
     bw setup skills [--check] # link the user skills from this clone into ~/.claude/skills and ~/.agents/skills
 
 First time? See "Start leading" at the end of this page.
@@ -321,10 +322,13 @@ once for each bw-contained lead runtime.
    of the next `bw lead`. Keep a separate clone you only ever update:
 
        git clone https://github.com/tensorgroup/balancewheel ~/.local/share/balancewheel
-       ln -sf ~/.local/share/balancewheel/bin/bw ~/.local/bin/bw
-       ln -sf ~/.local/share/balancewheel/bin/bw-statusline ~/.local/bin/bw-statusline
+       ~/.local/share/balancewheel/bin/bw setup commands
 
-   Update it with `git -C ~/.local/share/balancewheel pull`. A clone you develop
+   `bw setup commands` links `bw` and `bw-statusline` into `~/.local/bin`. It refuses a file or a
+   link it did not make (another program may own a `bw`), a symlinked `~/.local` or `~/.local/bin`,
+   and a command that leaves the clone. `bw setup commands --check` writes nothing and exits 1
+   while a link is missing. It records its links in `links.json` with the skill links and removes
+   only a recorded link whose command is gone from the clone. Update with `git -C ~/.local/share/balancewheel pull`. A clone you develop
    balancewheel in stays separate. `bw` needs Python 3.9+; a guarded pi lead also needs
    Node 22.6+.
 2. **Link the user skills.** Run `bw setup skills`. It links each directory under the clone's

@@ -493,8 +493,8 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
   /* ── QUICK START ──────────────────────────────────────────────── */
   const qs = [
     { t: 'Get bw', why: 'Clone it to a place that no lead edits, and link the command.',
-      cmd: 'mkdir -p ~/.local/bin\ngit clone https://github.com/tensorgroup/balancewheel ~/.local/share/balancewheel\nln -sf ~/.local/share/balancewheel/bin/bw ~/.local/bin/bw\nln -sf ~/.local/share/balancewheel/bin/bw-statusline ~/.local/bin/bw-statusline',
-      out: [['dim', "Cloning into '~/.local/share/balancewheel'..."]],
+      cmd: 'git clone https://github.com/tensorgroup/balancewheel ~/.local/share/balancewheel\n~/.local/share/balancewheel/bin/bw setup commands',
+      out: [['dim', "Cloning into '~/.local/share/balancewheel'..."], ['', 'bw setup commands: linked ~/.local/bin/bw -> ~/.local/share/balancewheel/bin/bw\nbw setup commands: linked ~/.local/bin/bw-statusline -> ~/.local/share/balancewheel/bin/bw-statusline\nbw setup commands: source ~/.local/share/balancewheel/bin']],
       means: '<b>Shell does not find <code>bw</code>?</b> Run <code>export PATH="$HOME/.local/bin:$PATH"</code>, and add it to your shell profile. Why a separate clone? A lead can edit its own worktree. If <code>bw</code> ran from there, the lead could change the guard of its next session.' },
     { t: 'Make a config', why: 'Start from the example. Then check it.',
       cmd: 'mkdir -p ~/.config/balancewheel\ncp ~/.local/share/balancewheel/balancewheel.example.json ~/.config/balancewheel/config.json\npython3 ~/.local/share/balancewheel/metrics/log.py config',

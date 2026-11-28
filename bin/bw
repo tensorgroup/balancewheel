@@ -22,6 +22,7 @@
   bw sandbox verify <runtime> [--lead <lead>]     attack-test a bw-contained runtime, record a pass
   bw setup cc-switch                              pre-write cc-switch's settings (before its first launch)
   bw setup skills [--check]                       link the user skills from this clone into ~/.claude/skills and ~/.agents/skills
+  bw setup commands [--check]                     link bw and bw-statusline from this clone into ~/.local/bin
   bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"   run one read-only seat (the panel runs seats for you)
   bw seat list [--json]                           seats, verification, caps
   bw seat verify [<id>...] [--all]                attack-test each seat (no ids: every reachable seat),
@@ -459,9 +460,10 @@ def cmd_pack(a, config, state):
 
 
 def cmd_setup(a):
-    if a.what == "skills":
+    if a.what in ("skills", "commands"):
+        fn = setuplinks.link_skills if a.what == "skills" else setuplinks.link_commands
         try:
-            code, lines = setuplinks.link_skills(check=a.check)
+            code, lines = fn(check=a.check)
         except ConfigError as e:
             print(f"bw setup: config error: {e}", file=sys.stderr)
             return 2
@@ -521,7 +523,7 @@ def main(argv=None):
     pk = sub.add_parser("pack"); pks = pk.add_subparsers(dest="sub", required=True)
     pe = pks.add_parser("export"); pe.add_argument("--to", required=True, metavar="DIR")
     pe.add_argument("--dry-run", action="store_true")
-    st = sub.add_parser("setup"); st.add_argument("what", choices=["cc-switch", "skills"])
+    st = sub.add_parser("setup"); st.add_argument("what", choices=["cc-switch", "skills", "commands"])
     st.add_argument("--check", action="store_true")
     sub.add_parser("seat", add_help=False)  # listed for --help; `bw seat` parses its own argv
     sub.add_parser("panel", add_help=False)  # likewise

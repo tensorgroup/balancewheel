@@ -322,6 +322,93 @@ class StateTest(unittest.TestCase):
                     setuplinks.resolve_state(t)
 
 
+class CommandsTest(Base):
+    def setUp(self):
+        super().setUp()
+        for n in setuplinks.COMMANDS:
+            spit(os.path.join(self.root, "bin", n), "#!/bin/sh\n")
+        self.bin = os.path.join(self.home, ".local", "bin")
+
+    def run_cmds(self, check=False):
+        return setuplinks.link_commands(root=self.root, home=self.home, state=self.state, check=check)
+
+    def csrc(self, n):
+        return os.path.realpath(os.path.join(self.root, "bin", n))
+
+    def test_links_both_commands(self):
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 0, lines)
+        for n in setuplinks.COMMANDS:
+            self.assertEqual(os.readlink(os.path.join(self.bin, n)), self.csrc(n))
+            self.assertEqual(self.records()["links"][os.path.join(self.bin, n)], self.csrc(n))
+        self.assertTrue(all(l.startswith("bw setup commands: ") for l in lines))
+        self.assertEqual(lines[-1], f"bw setup commands: source {self.root}/bin")
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 0)
+        self.assertEqual(len([l for l in lines if " ok " in l]), 2, lines)
+
+    def test_refuses_foreign_bw(self):
+        spit(os.path.join(self.bin, "bw"), "#!/bin/sh\necho other\n")
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 1)
+        self.assertIn(f"bw setup commands: refusing {self.bin}/bw: not a link; another program may own it", lines)
+        self.assertEqual(slurp(os.path.join(self.bin, "bw")), "#!/bin/sh\necho other\n")
+        self.assertFalse(os.path.islink(os.path.join(self.bin, "bw")))
+        self.assertEqual(os.readlink(os.path.join(self.bin, "bw-statusline")), self.csrc("bw-statusline"))
+        self.assertNotIn(os.path.join(self.bin, "bw"), self.records()["links"])
+
+    def test_refuses_link_to_other_clone(self):
+        other = os.path.join(self.t, "other", "bin", "bw")
+        spit(other, "x\n")
+        os.makedirs(self.bin)
+        os.symlink(other, os.path.join(self.bin, "bw"))
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 1)
+        self.assertIn(f"bw setup commands: refusing {self.bin}/bw: links to {other}", lines)
+        self.assertEqual(os.readlink(os.path.join(self.bin, "bw")), other)
+
+    def test_refuses_symlinked_bin_dir(self):
+        real = os.path.join(self.t, "dotfiles-bin")
+        os.makedirs(real)
+        os.makedirs(os.path.join(self.home, ".local"))
+        os.symlink(real, self.bin)
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 1)
+        self.assertTrue(any(f"refusing {self.bin}: {self.bin} is a symlink" in l for l in lines), lines)
+        self.assertEqual(os.listdir(real), [])
+
+    def test_check_writes_nothing(self):
+        code, lines = self.run_cmds(check=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(len([l for l in lines if "would link" in l]), 2)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local")))
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_missing_source_is_refused(self):
+        os.unlink(os.path.join(self.root, "bin", "bw-statusline"))
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 1)
+        self.assertTrue(any("refusing command bw-statusline" in l for l in lines), lines)
+        self.assertTrue(os.path.islink(os.path.join(self.bin, "bw")))
+
+    def test_removes_only_its_own_dangling_link(self):
+        self.run_cmds()
+        spit(os.path.join(self.bin, "mine"), "x\n")
+        os.unlink(os.path.join(self.root, "bin", "bw-statusline"))
+        code, lines = self.run_cmds()
+        self.assertTrue(any("removed stale link" in l for l in lines), lines)
+        self.assertFalse(os.path.lexists(os.path.join(self.bin, "bw-statusline")))
+        self.assertTrue(os.path.exists(os.path.join(self.bin, "mine")))
+        self.assertTrue(os.path.islink(os.path.join(self.bin, "bw")))
+
+    def test_skills_and_commands_share_one_record(self):
+        self.run_links()
+        self.run_cmds()
+        self.assertEqual(len(self.records()["links"]), 6)
+        self.run_links()
+        self.assertEqual(len(self.records()["links"]), 6)
+
+
 class CliTest(unittest.TestCase):
     def bw(self, t, *args, config=None, state=True):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BW_", "BALANCEWHEEL"))}
@@ -351,6 +438,17 @@ class CliTest(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
             self.assertIn("bw setup: --check applies to skills and commands only", r.stdout + r.stderr)
             self.assertFalse(os.path.exists(os.path.join(t, ".cc-switch")))
+
+    def test_cli_setup_commands(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.bw(t, "commands", "--check")
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(r.stdout.count("would link"), 2, r.stdout)
+            self.assertEqual(os.listdir(t), [])
+
+    def test_help_lists_setup_commands(self):
+        with open(BW) as f:
+            self.assertIn("  bw setup commands [--check]", f.read())
 
     def test_help_lists_setup_skills(self):
         with open(BW) as f:
