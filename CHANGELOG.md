@@ -100,9 +100,10 @@ not against the prose.
   an attack run with a live attack token (`seats.grants.seat_grants(..., attack_run=)`): its profile denies the
   other run dirs and its own evidence, and leaves its state dir to the `state` rule alone, so the attack's state
   probes test that rule.
-- **Every seat key and the containment key of each `bw sandbox` lead reset once** (seat code, the seat attack
-  script, `seats/grants.py`, and `lead/sandbox.py` changed). Run `bw seat login kimi` once, then
-  `bw seat verify --all` and `bw sandbox verify <runtime>` (or let `bw start` do it).
+- **Every seat key, and the containment key and the guard key of each `bw sandbox` lead, reset once** (seat code,
+  the seat attack script, `seats/grants.py`, and `lead/sandbox.py` changed; the guard key holds the sandbox
+  sha). Run `bw seat login kimi` once, then `bw seat verify --all`, `bw sandbox verify <runtime>`, and
+  `bw guard verify <runtime>` (or let `bw start` do it).
 - **The kimi seat runs on a config bw generates** (`seats/kimiconf.py`, `seats/seed.py`). Kimi Code reads its
   providers only from `$KIMI_CODE_HOME/config.toml`, and the login's config can also hold hooks (Kimi Code 2.3.2
   runs a `[[hooks]]` `SessionStart` command in `-p` mode), services, and other providers' keys. Before each run
