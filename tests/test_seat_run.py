@@ -1,4 +1,4 @@
-import io, json, os, socket, stat, subprocess, sys, tempfile, time, unittest
+import hashlib, io, json, os, socket, stat, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -7,13 +7,15 @@ from lead import containment, proc, runs, sandbox  # noqa: E402
 from lead.locks import RuntimeLock  # noqa: E402
 from lead.paths import load_config  # noqa: E402
 from lead.proc import Result  # noqa: E402
-from seats import adapters, brief, caps, grants, run, sessions, verify  # noqa: E402
+from seats import adapters, brief, caps, grants, kimiconf, run, seed, sessions, verify  # noqa: E402
 from metrics import store  # noqa: E402
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "balancewheel.example.json"
 FIX = Path(__file__).resolve().parent / "fixtures" / "seats"
 CLI_RUNTIME = {"codex": "codex", "claude": "claude-code", "agy": "agy", "pi": "pi", "kimi": "kimi"}
 OK_FIXTURES = ("ok", "resume")
+KIMI_SOURCE = Path(__file__).resolve().parent / "fixtures" / "kimi" / "config.toml"
+KIMI_MODEL = "kimi-code/fixture-pro"
 
 
 class FakeRun:
@@ -401,6 +403,81 @@ class SeatRun(unittest.TestCase):
         self.assertEqual(self.fake.stdin, "")
         self.assertEqual(self.scratch_dirs(), set())  # the scratch dir is removed
         self.assertEqual(self.usage(), [])  # a plain process is not a seat run: no usage row
+
+    # ---- the kimi seed ----
+
+    def kimi(self):
+        """An enabled kimi seat on the fixture source, with a pass on its current key."""
+        src = os.path.join(self.tmp.name, "kimi-src")
+        os.makedirs(src)
+        Path(src, "config.toml").write_text(KIMI_SOURCE.read_text())
+        os.environ["KIMI_CODE_HOME"] = src  # setUp's patch.dict restores the env
+        self.config["seats"]["kimi"].update(enabled=True, model=KIMI_MODEL)
+        self.kimi_src = os.path.join(src, "config.toml")
+        self.kimi_seed = os.path.join(self.state, "seats", "homes", "kimi", "config.toml")
+        return self._pass("kimi")
+
+    def test_kimi_run_writes_the_keyed_text_after_a_source_change(self):
+        self.kimi()
+        keyed = kimiconf.seat_config(KIMI_SOURCE.read_text(), KIMI_MODEL)
+        real_key, real_read = verify.seat_key, kimiconf.read_source
+        keys, reads = [], []
+
+        def key_then_edit(*a, **kw):
+            k = real_key(*a, **kw)
+            keys.append(k)
+            Path(self.kimi_src).write_text(KIMI_SOURCE.read_text().replace('model = "fixture-pro"',
+                                                                            'model = "fixture-pro-2"'))
+            return k
+
+        def counted(path):
+            reads.append(path)
+            return real_read(path)
+
+        with mock.patch("seats.verify.seat_key", key_then_edit), mock.patch("seats.kimiconf.read_source", counted):
+            r = self.seat("kimi")
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(Path(self.kimi_seed).read_text(), keyed)
+        self.assertEqual(keys[0]["seed"]["config.toml"],
+                         hashlib.sha256(Path(self.kimi_seed).read_bytes()).hexdigest())
+        self.assertEqual(len(reads), 1)  # one read of the user's config per run
+        st = os.lstat(self.kimi_seed)
+        self.assertEqual((stat.S_IMODE(st.st_mode), st.st_nlink), (0o600, 1))
+
+    def test_kimi_config_error_refuses_and_runs_nothing(self):
+        self.kimi()
+        os.remove(self.kimi_src)
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason, r.ran), (75, "sandbox: kimi config: no kimi config", False))
+        self.assertIsNone(self.fake.argv)
+        self.assertEqual(self.usage()[-1]["ran"], False)
+        verify.issue_token(self.state, "kimi", time.time(), 600)  # an attack run refuses too
+        r = self.seat("kimi", attack=True)
+        self.assertEqual((r.exit_code, r.reason), (75, "sandbox: kimi config: no kimi config"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_seed_tampered_refuses(self):
+        self.kimi()
+        os.makedirs(os.path.dirname(self.kimi_seed), exist_ok=True)
+        os.mkfifo(self.kimi_seed)
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason), (75, "sandbox: seat home tampered: config.toml"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_exec_sandboxed_writes_no_seed(self):
+        self.kimi()
+        verify.issue_token(self.state, "kimi", time.time(), 600)
+        self.fake.queue("/bin/echo", Result(0, "hi\n", "", False))
+        with mock.patch("seats.seed.write_seeds") as w:
+            r = run.exec_sandboxed(self.config, self.state, "kimi", self.wt, ["/bin/echo", "hi"], run=self.fake)
+        self.assertEqual(r.rc, 0)
+        w.assert_not_called()
+        self.assertFalse(os.path.lexists(self.kimi_seed))
+
+    def test_non_kimi_seat_writes_no_seed(self):
+        self.assertTrue(self.seat().ok)
+        self.assertFalse(os.path.lexists(os.path.join(self.state, "seats", "staging")))
+        self.assertFalse(os.path.lexists(os.path.join(self.state, "seats", "homes", "astra", "config.toml")))
 
     def test_exec_control_argv_drops_ignore_flags(self):
         verify.issue_token(self.state, "opus", time.time(), 600)

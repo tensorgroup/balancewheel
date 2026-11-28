@@ -22,7 +22,7 @@ from lead.guard.review import safe
 from lead.paths import load_config, state_dir
 from lead.projects import resolve_project
 from metrics import store
-from seats import adapters, caps, grants, live, sessions, verify
+from seats import adapters, caps, grants, live, seed, sessions, verify
 from seats import brief as seat_brief
 
 SeatResult = namedtuple("SeatResult",
@@ -166,6 +166,7 @@ class _Run:
         self.s = config["seats"][seat]
         self.runtime = self.s["runtime"]
         self.adapter = adapters.SEAT_ADAPTERS[self.runtime]
+        self.seed = ({}, None)  # (files, error) from verify.seed_texts, read once in locked()
         self.base = {"seat": seat, "requested": standin_for or seat, "stand_in_for": standin_for,
                      "runtime": self.runtime, "model": self.s["model"]}
         self.run_id = None
@@ -233,7 +234,11 @@ class _Run:
                 # The home and its code dirs exist before any seat key reads the hook manifests
                 # (verify.seat_home makes them; it raises OSError on a tampered home).
                 safe_home(self.state, self.seat)
-                why = self.unverified()
+                # One read of the seeded texts per run: the key check and home() use this snapshot.
+                self.seed = verify.seed_texts(self.config, self.seat)
+                error = self.seed[1]
+                why = (f"sandbox: {safe(verify.config_reason({'runtime': self.runtime, 'seed': f'error: {error}'}))}"
+                       if error else self.unverified())  # before the attack-token skip: no stale seed runs
             except (Tampered, OSError) as e:
                 return self.refuse(f"sandbox: seat home tampered: {safe(e)}")
             return self.refuse(why) if why else self.target()
@@ -244,7 +249,7 @@ class _Run:
         """The refusal reason when the seat has no pass on its current key, else None."""
         if self.opts["attack"] and verify.check_token(self.state, self.seat, self.now()):
             return None
-        key = verify.seat_key(self.config, self.state, self.seat, self.run)  # read once
+        key = verify.seat_key(self.config, self.state, self.seat, self.run, seed=self.seed)  # read once
         if verify._status(self.state, self.seat, key)[0] is not None:
             return None
         if key.get("runtime_version") == "unreadable":
@@ -273,6 +278,7 @@ class _Run:
         try:
             home = safe_home(self.state, self.seat)
             _link_credentials(home, self.adapter.credentials())
+            seed.write_seeds(self.state, self.seat, home, self.seed[0])  # the texts the key was read from
             adapters.make_code_dirs(self.runtime, home)  # again: an attack run skips the seat key
             adapters.scrub_dirs(self.runtime, home)  # nothing a run left to run as code persists
         except (Tampered, OSError) as e:
