@@ -24,7 +24,7 @@ BW = os.path.join(ROOT, "bin", "bw")
 EXAMPLE = os.path.join(ROOT, "balancewheel.example.json")
 CLONE = "~/.local/share/balancewheel/"
 
-USER_SKILLS = ("bw-setup", "bw-new-project")
+USER_SKILLS = ("bw-setup", "bw-new-project", "bw-configure", "bw-maintain")
 MAINTAINER_SKILLS = ()
 
 EXPLICIT = {("bw", "seat"): {"list", "verify"}, ("bw", "panel"): {"ask", "log", "amend", "status"}}
@@ -53,6 +53,15 @@ FIRST_COMMIT = '`git commit-tree "$(git mktree </dev/null)" -m "initial commit"`
 NEW_GITIGNORE = "If no `.gitignore` exists, the plan holds a new one for the stack."
 MERGE_YES = "Wait for the human's yes on the merge plan."
 MERGE_WRITE = "Write the approved merges."
+ROSTER_YES = "A roster change needs the human's yes."
+EXIT_0 = "Exit 0 alone does not mean verified."
+NOT_A_PASS = "Stop on any line that is not a recorded pass."
+CHANGE_YES = "Wait for the human's yes on the diff."
+CHANGE_WRITE = "Write the approved change."
+SKILLS_DIFF = "Show the human the diff of skills/."
+SKILLS_YES = "Wait for the human's yes on the diff of skills/."
+RESTORE_YES = "A restore replaces whole directories, so it needs the human's yes."
+CLONE_BACK = "Ask the human before you return the clone to the backup's commit."
 
 REQUIRED = {
     "bw-setup": [
@@ -100,6 +109,28 @@ REQUIRED = {
         "Show each line of a file in `before` or `after` only when it has 50 lines or fewer.",
         "If a `.gitignore` exists, put the stack's lines in the merge plan.",
     ],
+    "bw-configure": [
+        ROSTER_YES,
+        EXIT_0,
+        NOT_A_PASS,
+        CHANGE_YES,
+        "Show the human the backup directory.",
+        "Report with evidence: the command output, never your own account.",
+    ],
+    "bw-maintain": [
+        RESTORE_YES,
+        SKILLS_DIFF,
+        SKILLS_YES,
+        CLONE_BACK,
+        ROSTER_YES,
+        EXIT_0,
+        NOT_A_PASS,
+        "Never fetch again between the yes and the move.",
+        "Tell the human to run bw start; do not run it.",
+        "Never run bw start with --no-verify.",
+        "Only the inside file may exist.",
+        "Report with evidence: the command output, never your own account.",
+    ],
 }
 
 REQUIRED_COMMANDS = {
@@ -131,6 +162,36 @@ REQUIRED_COMMANDS = {
         "git update-ref HEAD <commit id>",
         "diff -r $tmp/before $tmp/after",
         "git push -u origin main",
+    ],
+    "bw-configure": [
+        "bw seat verify <id>",
+        "bw seat list --json",
+        "python3 ~/.local/share/balancewheel/metrics/log.py config",
+        "~/.local/share/balancewheel/setup/backup.sh",
+        "bw sandbox verify <runtime>",
+        "bw guard verify pi",
+    ],
+    "bw-maintain": [
+        "bw seat list --json",
+        "bw seat verify <id>",
+        "bw setup skills",
+        "bw setup skills --check",
+        "bw setup commands --check",
+        "bw sandbox verify <runtime>",
+        "bw guard verify pi",
+        "bw start --dry-run <path>",
+        "python3 ~/.local/share/balancewheel/metrics/log.py watches",
+        "python3 ~/.local/share/balancewheel/metrics/log.py resolve <id>",
+        "~/.local/share/balancewheel/setup/backup.sh",
+        "git -C ~/.local/share/balancewheel status --porcelain",
+        "git -C ~/.local/share/balancewheel fetch origin",
+        "git -C ~/.local/share/balancewheel diff HEAD <commit> -- skills/",
+        "git -C ~/.local/share/balancewheel merge-base --is-ancestor HEAD <commit>",
+        "git -C ~/.local/share/balancewheel merge --ff-only <commit>",
+        "git -C ~/.local/share/balancewheel checkout -B main <commit>",
+        "~/.local/share/balancewheel/setup/restore.sh --list",
+        "~/.local/share/balancewheel/setup/restore.sh --dry-run <stamp>",
+        "~/.local/share/balancewheel/setup/restore.sh <stamp>",
     ],
 }
 
@@ -174,6 +235,22 @@ GATES = [
     ("bw-new-project", BACKUP, DRAFTS_YES),
     ("bw-new-project", "Show the human that plan and the backup path.", DRAFTS_YES),
     ("bw-new-project", DRAFTS_YES, DRAFTS_WRITE),
+    # bw-configure: the backup, the diff, and a yes (a roster yes for a roster change) come before the write.
+    ("bw-configure", "`~/.local/share/balancewheel/setup/backup.sh`", CHANGE_WRITE),
+    ("bw-configure", ROSTER_YES, CHANGE_WRITE),
+    ("bw-configure", CHANGE_YES, CHANGE_WRITE),
+    # bw-maintain: the skills diff and its yes come before each move of the clone; the ancestor check too.
+    ("bw-maintain", SKILLS_DIFF, "merge --ff-only"),
+    ("bw-maintain", SKILLS_YES, "merge --ff-only"),
+    ("bw-maintain", SKILLS_YES, "checkout -B main"),
+    ("bw-maintain", "merge-base --is-ancestor", "merge --ff-only"),
+    ("bw-maintain", "merge-base --is-ancestor", "checkout -B main"),
+    ("bw-maintain", "`~/.local/share/balancewheel/setup/backup.sh`", "fetch origin"),
+    ("bw-maintain", "status --porcelain", "fetch origin"),
+    ("bw-maintain", RESTORE_YES, "`~/.local/share/balancewheel/setup/restore.sh <stamp>`"),
+    ("bw-maintain", "restore.sh --dry-run <stamp>", "`~/.local/share/balancewheel/setup/restore.sh <stamp>`"),
+    ("bw-maintain", CLONE_BACK, "run the printed checkout line"),
+    ("bw-maintain", ROSTER_YES, "Make the change with the bw-configure skill."),
 ]
 # The only commands a skill may run that change the human's git index, each behind its GATES entry. A command
 # with a GIT_INDEX_FILE= prefix writes a throwaway index and is not listed.
@@ -715,6 +792,23 @@ def step_map_rows(text):
     return rows, problems
 
 
+INDEX_HEADER = "| Skill | Use it when |"
+
+
+def skill_index_problems(map_text, names) -> list:
+    """Each user skill with no row in the skill index table of skills/README.md, and each row with no skill."""
+    lines = map_text.split("\n")
+    if INDEX_HEADER not in lines:
+        return ["no skill index table"]
+    listed = []
+    for line in lines[lines.index(INDEX_HEADER) + 2:]:
+        if not line.startswith("|"):
+            break
+        listed.append(line.strip("|").split("|")[0].strip().strip("`"))
+    return ([f"no index row for {n}" for n in names if n not in listed]
+            + [f"index row {n!r} is not a skill" for n in listed if n not in names])
+
+
 def prompt_blocks(readme):
     """{"S" or "N": the text of that paste-in prompt's code block}, for each summary the README holds."""
     out = {}
@@ -1164,6 +1258,15 @@ class SkillLint(unittest.TestCase):
 
     def test_step_map(self):
         self.assertEqual(step_map_problems(*self._step_map_inputs()), [])
+
+    def test_skill_index(self):
+        smap = read(STEP_MAP)
+        self.assertEqual(skill_index_problems(smap, USER_SKILLS), [])
+        row = next(line for line in smap.split("\n") if line.startswith("| `bw-maintain` |"))
+        self.assertEqual(skill_index_problems(smap.replace(row + "\n", ""), USER_SKILLS), ["no index row for bw-maintain"])
+        self.assertEqual(skill_index_problems(smap.replace("`bw-maintain`", "`bw-maintian`"), USER_SKILLS),
+                         ["no index row for bw-maintain", "index row 'bw-maintian' is not a skill"])
+        self.assertEqual(skill_index_problems("", USER_SKILLS), ["no skill index table"])
 
     def test_step_map_reads_both_prompts(self):
         _, readme, _ = self._step_map_inputs()

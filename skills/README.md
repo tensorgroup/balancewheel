@@ -2,6 +2,17 @@
 
 These skills are the instructions an agent follows to set up and run balancewheel: one directory per skill, each with a `SKILL.md`. `bw setup skills` links them into the user-level skills directories of the agents that read them.
 
+## Skill index
+
+| Skill | Use it when |
+|---|---|
+| `bw-setup` | the human sets up a balancewheel review panel on this machine |
+| `bw-new-project` | the human starts a new repo, or adds balancewheel and esc to a repo |
+| `bw-configure` | the human changes seats, plans, leads, profiles, or a model in the config |
+| `bw-maintain` | a harness or CLI was upgraded, a watch prints, or the human asks to update the clone or restore a backup |
+
+`tests/test_skills.py` (`test_skill_index`) fails when a user skill has no row here.
+
 ## Step map
 
 The table maps each step of the two old README paste-in prompts, and the text before step 0 of each, to the skill line that does it now. `S` is the prompt "set up a balancewheel panel on this machine". `N` is the prompt "start a new project with balancewheel and OpenEscapement". Each anchor is verbatim text in that skill. `tests/test_skills.py` (`test_step_map`) fails on a missing row or a missing anchor.
