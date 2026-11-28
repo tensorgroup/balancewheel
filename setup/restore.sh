@@ -20,7 +20,8 @@
 # Each restored path replaces what is at the target first (a file, a directory, or a symlink),
 # so a link at the target is never written through. A dangling link in the backup is restored.
 # Each manifest path is normalized first (repeated slashes collapse, trailing slashes go). A path that names the
-# whole home directory or the root, or has a . or .. component, stops the restore with exit 2 before any write.
+# home directory or a folder that contains it, has a . or .. component, or maps into .bw-backup/ stops the
+# restore with exit 2 before any write.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -80,9 +81,13 @@ src="$root/$stamp"
 meta="$(meta_of "$src")"
 [ -f "$meta/manifest.txt" ] || { echo "restore.sh: no backup named '$stamp' under $root (see --list)" >&2; exit 1; }
 
+# HOME in the normal form of a listed path, set once: a HOME of "/u/me/" or "/u//me" must still match "/u/me".
+home="$HOME"; two="//"; one="/"
+while [ "$home" != "${home//$two/$one}" ]; do home="${home//$two/$one}"; done
+while [ "${#home}" -gt 1 ] && [ "$home" != "${home%/}" ]; do home="${home%/}"; done
 # shellcheck disable=SC2088  # literal "~/" prefix match on the manifest text
-expand() { case "$1" in "~/"*) printf '%s\n' "$HOME/${1#"~/"}" ;; *) printf '%s\n' "$1" ;; esac; }
-relative() { case "$1" in "$HOME"/*) printf '%s\n' "${1#"$HOME"/}" ;; *) printf '%s\n' "${1#/}" ;; esac; }
+expand() { case "$1" in "~/"*) printf '%s\n' "$home/${1#"~/"}" ;; *) printf '%s\n' "$1" ;; esac; }
+relative() { case "$1" in "$home"/*) printf '%s\n' "${1#"$home"/}" ;; *) printf '%s\n' "${1#/}" ;; esac; }
 # The same normal form as backup.sh's canon: a manifest written before backup.sh normalized its paths can hold
 # "~/dir/", and `rm -rf -- ~/dir/` deletes through a link at ~/dir into its target.
 canon() {
@@ -97,8 +102,10 @@ canon() {
   esac
   while [ "$body" != "${body//$two/$one}" ]; do body="${body//$two/$one}"; done
   body="${body#/}"; body="${body%/}"
-  if [ -z "$body" ] || [ "$lead$body" = "$HOME" ]; then
-    CANON_ERR="it names the whole home directory or the root"; return 1
+  # The home directory, the root, or a folder that holds the home directory: a backup would copy the home into
+  # itself, and a restore would run rm -rf on it.
+  if [ -z "$body" ] || { [ "$lead" = "/" ] && { [ "/$body" = "$home" ] || [ "${home#"/$body"/}" != "$home" ]; }; }; then
+    CANON_ERR="names the home directory or a folder that contains it"; return 1
   fi
   case "/$body/" in
     */./*|*/../*) CANON_ERR="a path with a . or .. component"; return 1 ;;
@@ -111,7 +118,13 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     "present "*|"absent "*)
       p="${line#* }"
-      canon "$p" || { echo "restore.sh: refusing $p: $CANON_ERR; nothing restored" >&2; exit 2; } ;;
+      canon "$p" || { echo "restore.sh: refusing $p: $CANON_ERR; nothing restored" >&2; exit 2; }
+      # The reserved name, as backup.sh checks it: a manifest line must never restore the backup's own files.
+      case "$(relative "$(expand "$CANON")")" in
+        ".bw-backup"|".bw-backup"/*)
+          echo "restore.sh: refusing $p: it maps to .bw-backup/, which holds the backup's own files; nothing restored" >&2
+          exit 2 ;;
+      esac ;;
   esac
 done < "$meta/manifest.txt"
 

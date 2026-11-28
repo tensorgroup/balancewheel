@@ -266,11 +266,32 @@ class SetupScriptsTest(Fixture):
         for entry in ("~", "~/", "~//", "/", "//", str(self.home), str(self.home) + "/"):
             with self.subTest(entry=entry):
                 self.paths.write_text(PATHS + entry + "\n")
-                r = self.run_script(BACKUP, "--paths", str(self.paths), expect=2)
-                self.assertIn("refusing " + entry + ": ", r.stderr)
+                r = self.run_script(BACKUP, "--dry-run", "--paths", str(self.paths), expect=2)
+                self.assertIn("refusing " + entry + ": names the home directory or a folder that contains it", r.stderr)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), [good.name], "nothing new was copied")
         self.assertEqual(sorted(str(p.relative_to(good)) for p in good.rglob("*")), before)
         self.assertFalse((good / META / "safety").exists(), "no listed path forged the safety mark")
+        # N1: a folder that contains HOME, and HOME itself however the HOME variable is spelled. Every run here is a
+        # --dry-run with HOME two levels below the temp dir, so even a regression copies and deletes nothing.
+        deep = self.tmp / "a" / "b" / "home"
+        stamp = "20260101T000000Z"
+        (deep / "bk" / stamp / META).mkdir(parents=True)
+        listed = self.tmp / "n1-paths.txt"
+        for home_var in (str(deep), str(deep) + "/", str(deep) + "//", str(self.tmp / "a" / "b") + "//home/"):
+            env = dict(self.env, HOME=home_var, BALANCEWHEEL_BACKUP_ROOT=str(deep / "bk"),
+                       BALANCEWHEEL_LOCAL_PATHS=str(self.tmp / "no-local-list"))
+            for entry in (str(deep.parent), str(deep.parent) + "/", str(self.tmp / "a"), str(self.tmp), "/", "//",
+                          str(deep), str(deep) + "/", str(deep.parent) + "//home"):
+                with self.subTest(home=home_var, entry=entry):
+                    listed.write_text(entry + "\n")
+                    (deep / "bk" / stamp / META / "manifest.txt").write_text("present " + entry + "\n")
+                    for script, args in ((BACKUP, ["--dry-run", "--paths", str(listed)]), (RESTORE, ["--dry-run", stamp])):
+                        r = subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True,
+                                           cwd=self.tmp)
+                        self.assertEqual(r.returncode, 2, f"{script.name}: {r.stderr}")
+                        self.assertIn("refusing " + entry + ": names the home directory or a folder that contains it",
+                                      r.stderr)
+        self.assertEqual(sorted(p.name for p in (deep / "bk").iterdir()), [stamp])
         # Repeated and trailing slashes collapse to the one path, which is copied once.
         self.paths.write_text(PATHS + "~/.claude//CLAUDE.md\n~/.claude/scripts/\n~/.claude/scripts//\n")
         dest, _ = self.backup()
@@ -285,8 +306,17 @@ class SetupScriptsTest(Fixture):
         for entry in ("~/", "~", "/", "~/a/../.claude"):
             with self.subTest(entry=entry):
                 (dest / META / "manifest.txt").write_text("present ~/.claude/CLAUDE.md\npresent " + entry + "\n")
-                r = self.run_script(RESTORE, dest.name, expect=2)
+                r = self.run_script(RESTORE, "--dry-run", dest.name, expect=2)   # dry run: a regression deletes nothing
                 self.assertIn("refusing " + entry + ": ", r.stderr)
+        # Obs 4: the reserved name, as in backup.sh, also after normalization.
+        (self.home / META).mkdir()
+        (self.home / META / "keep.txt").write_text("mine\n")
+        for entry in ("~/" + META + "/manifest.txt", "~//" + META, "~/" + META + "/"):
+            with self.subTest(entry=entry):
+                (dest / META / "manifest.txt").write_text("present ~/.claude/CLAUDE.md\npresent " + entry + "\n")
+                r = self.run_script(RESTORE, dest.name, expect=2)
+                self.assertIn("refusing " + entry + ": it maps to " + META + "/", r.stderr)
+                self.assertEqual(sorted(p.name for p in (self.home / META).iterdir()), ["keep.txt"])
                 self.assertEqual((self.home / ".claude" / "CLAUDE.md").read_text(), "edited\n")
                 self.assertEqual(sorted(p.name for p in self.root.iterdir()), [dest.name], "no safety backup either")
 

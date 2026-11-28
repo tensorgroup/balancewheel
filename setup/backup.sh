@@ -16,8 +16,8 @@
 #                  (root, commit, dirty); written only for a balancewheel clone with git
 # A symlink is a present path, also when its target is gone: it is copied as a link.
 # Prints the backup directory on stdout. Exit 0 even if nothing existed (the manifest
-# records that), 2 on a listed path that maps into .bw-backup/, has a . or .. component, or names the whole home
-# directory or the root, non-zero on a copy failure. Each listed path is normalized first: repeated slashes
+# records that), 2 on a listed path that maps into .bw-backup/, has a . or .. component, or names the home
+# directory or a folder that contains it, non-zero on a copy failure. Each listed path is normalized first: repeated slashes
 # collapse and trailing slashes go, so ~/dir/ and ~//dir name the same path as ~/dir.
 set -euo pipefail
 
@@ -86,17 +86,21 @@ if [ -e "$root/$stamp" ]; then
 fi
 dest="$root/$stamp"
 
+# HOME in the normal form of a listed path, set once: a HOME of "/u/me/" or "/u//me" must still match "/u/me".
+home="$HOME"; two="//"; one="/"
+while [ "$home" != "${home//$two/$one}" ]; do home="${home//$two/$one}"; done
+while [ "${#home}" -gt 1 ] && [ "$home" != "${home%/}" ]; do home="${home%/}"; done
 # Expand a leading "~/" to $HOME; anything else is used as written. (The quoted tilde is
 # a literal pattern match on the list's text, not a failed expansion.)
 # shellcheck disable=SC2088
-expand() { case "$1" in "~/"*) printf '%s\n' "$HOME/${1#"~/"}" ;; *) printf '%s\n' "$1" ;; esac; }
+expand() { case "$1" in "~/"*) printf '%s\n' "$home/${1#"~/"}" ;; *) printf '%s\n' "$1" ;; esac; }
 # The path relative to $HOME, or the absolute path minus its leading "/" if outside it.
-relative() { case "$1" in "$HOME"/*) printf '%s\n' "${1#"$HOME"/}" ;; *) printf '%s\n' "${1#/}" ;; esac; }
+relative() { case "$1" in "$home"/*) printf '%s\n' "${1#"$home"/}" ;; *) printf '%s\n' "${1#/}" ;; esac; }
 meta=".bw-backup"  # the reserved name for this script's own files; see the header
 # The normal form of a listed path, in CANON; restore.sh has the same function. Repeated slashes collapse and
 # trailing slashes go: "~/dir/" would make restore.sh run `rm -rf -- ~/dir/`, which deletes through a link at
 # ~/dir into its target, and "~//.bw-backup" would pass the reserved-name check below. A path that names the
-# whole home directory or the root, or has a `.` or `..` component, sets CANON_ERR and returns 1.
+# home directory or a folder that contains it, or has a `.` or `..` component, sets CANON_ERR and returns 1.
 canon() {
   local p="$1" lead="" body two="//" one="/"
   CANON=""; CANON_ERR=""
@@ -109,8 +113,10 @@ canon() {
   esac
   while [ "$body" != "${body//$two/$one}" ]; do body="${body//$two/$one}"; done
   body="${body#/}"; body="${body%/}"
-  if [ -z "$body" ] || [ "$lead$body" = "$HOME" ]; then
-    CANON_ERR="it names the whole home directory or the root; list the paths inside it"; return 1
+  # The home directory, the root, or a folder that holds the home directory: a backup would copy the home into
+  # itself, and a restore would run rm -rf on it.
+  if [ -z "$body" ] || { [ "$lead" = "/" ] && { [ "/$body" = "$home" ] || [ "${home#"/$body"/}" != "$home" ]; }; }; then
+    CANON_ERR="names the home directory or a folder that contains it"; return 1
   fi
   case "/$body/" in
     */./*|*/../*) CANON_ERR="a path with a . or .. component; list the path itself"; return 1 ;;

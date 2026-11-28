@@ -19,7 +19,7 @@ not against the prose.
 
 ### Fixed (setup scripts and loaders)
 
-- **`setup/backup.sh` and `setup/restore.sh` normalize every listed path** before any check or write. Repeated slashes collapse and trailing slashes go. A trailing slash made a restore delete through a symlink into its target, outside the home directory. A doubled slash slipped past the reserved `.bw-backup/` check. Both scripts refuse a path that names the whole home directory or the root (exit 2). `restore.sh` checks the whole manifest before its safety backup.
+- **`setup/backup.sh` and `setup/restore.sh` normalize every listed path** before any check or write. Repeated slashes collapse and trailing slashes go. A trailing slash made a restore delete through a symlink into its target, outside the home directory. A doubled slash slipped past the reserved `.bw-backup/` check. Both scripts refuse a path that names the home directory or a folder that contains it, with HOME normalized the same way (exit 2). `restore.sh` checks the whole manifest before its safety backup, with the same reserved-name check as `backup.sh`.
 - **An integer over 4300 digits** in the config, a log line, or a `config_diff.py` input is now a one-line error or a skipped-line warning, on every Python version, not a traceback.
 - **`bw setup skills` and `bw setup commands`** print one `cannot write` line and exit 1 when the state directory cannot hold the lock. `bw setup commands` refuses a symlink at `bin/<name>`, also one that points into the clone, as `bw setup skills` does for a skill.
 
