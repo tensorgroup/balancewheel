@@ -14,6 +14,7 @@ lives in `README.md` and `docs/`; `docs/superpowers/` holds the specs and plans 
 extraction. `balancewheel.example.json` is the annotated config example. `setup/` holds `paths.txt` (the
 home-directory paths a setup touches) and the `backup.sh` / `restore.sh` pair around it;
 `tests/test_setup_scripts.py` runs both against a temporary `HOME`.
+`skills/` holds the user skills; `bw setup skills` links them. `.claude/skills/` holds the maintainer skills.
 
 This is a **design repo, pre-extraction**: the reference implementation runs outside this repo
 and is being dogfooded, and code lands here only once the four criteria in `docs/roadmap.md`
@@ -76,6 +77,15 @@ way, and check your diff before committing.
 Two more that shape every change: **no preview or stealth model ids in interfaces** (models are
 a one-line config detail and they get retired), and **markdown in git is the only canonical
 store** — search indexes are derived, disposable caches.
+
+## Maintainer skills
+
+These skills live in `.claude/skills/` only, for agents that maintain this repo. They are not user skills.
+There is no `.agents/skills/` here, because an agy seat refuses a repo that has one.
+
+- `bw-regen-docs`: regenerate the usage map and refresh the docs a change makes stale.
+- `bw-privacy-check`: run the privacy check on a branch and fix each hit.
+- `bw-test`: run the suite, replay a fuzz seed, and add a regression test.
 
 ## Agent-Specific Instructions
 

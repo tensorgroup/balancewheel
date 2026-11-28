@@ -22,7 +22,8 @@ The suite includes seeded randomized tests (`tests/test_fuzz_*.py`). `BW_FUZZ_SE
 run and `BW_FUZZ_ITERATIONS=<n>` sets its length (default 300). CI pins the seed to 20261127 on
 pull requests and runs a weekly job with a new seed and 5000 iterations. Run
 `python3 tests/privacy_check.py` before a commit; it keeps private terms only as SHA-256 digests
-(`--hash TERM` makes one).
+(`--hash TERM` makes one). Maintainer skills for the docs, the privacy check, and the tests are in
+`.claude/skills/`; `skills/` holds the user skills.
 
 `metrics/` holds the config loader, the JSONL store (the only reader/appender), the roster
 watches, the logger CLI, the dashboard generator, and `summary.py` (the pure seat and lead

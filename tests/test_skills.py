@@ -25,7 +25,7 @@ EXAMPLE = os.path.join(ROOT, "balancewheel.example.json")
 CLONE = "~/.local/share/balancewheel/"
 
 USER_SKILLS = ("bw-setup", "bw-new-project", "bw-configure", "bw-maintain")
-MAINTAINER_SKILLS = ()
+MAINTAINER_SKILLS = ("bw-privacy-check", "bw-regen-docs", "bw-test")
 
 EXPLICIT = {("bw", "seat"): {"list", "verify"}, ("bw", "panel"): {"ask", "log", "amend", "status"}}
 
@@ -153,6 +153,19 @@ REQUIRED = {
         "Never run bw start with --no-verify.",
         "Only the inside file may exist.",
         "Report with evidence: the command output, never your own account.",
+    ],
+    "bw-privacy-check": [
+        "Never write a private term in plain text.",
+        "An allow entry needs the human's yes.",
+        "Never move flagged data into tests/fixtures/.",
+    ],
+    "bw-test": [
+        "BW_FUZZ_SEED=<seed>",
+        "The attack scripts spend model quota.",
+    ],
+    "bw-regen-docs": [
+        "python3 docs/usage-map/generate.py",
+        "Copy terminal output only from a real run.",
     ],
 }
 
@@ -293,6 +306,8 @@ GATES = [
     ("bw-maintain", "A mismatch: show the line to the human. Then stop.", "run the printed checkout line"),
     ("bw-maintain", "run the section 3 clean check again", "run the printed checkout line"),
     ("bw-maintain", ROSTER_YES, "Make the change with the bw-configure skill."),
+    ("bw-privacy-check", "An allow entry needs the human's yes.", "tests/privacy_allow.txt"),
+    ("bw-test", "Run them only with the human's yes.", "tests/attack/seat_readonly.sh"),
 ]
 # The only commands a skill may run that change the human's git index, each behind its GATES entry. A command
 # with a GIT_INDEX_FILE= prefix writes a throwaway index and is not listed.
@@ -346,6 +361,12 @@ def skill_files() -> list:
     for base in ("skills", os.path.join(".claude", "skills")):
         out += glob.glob(os.path.join(ROOT, base, "**", "SKILL.md"), recursive=True)
     return sorted(out)
+
+
+def skill_path(name) -> str:
+    """The SKILL.md of a user skill (skills/) or a maintainer skill (.claude/skills/)."""
+    base = os.path.join(".claude", "skills") if name in MAINTAINER_SKILLS else "skills"
+    return os.path.join(ROOT, base, name, "SKILL.md")
 
 
 def skill_name(path) -> str:
@@ -961,6 +982,10 @@ class SkillLint(unittest.TestCase):
         self.assertEqual(maint, sorted(MAINTAINER_SKILLS))
         self.assertEqual(sorted(skill_name(p) for p in self.files), sorted(USER_SKILLS + MAINTAINER_SKILLS))
 
+    def test_no_second_root(self):
+        # .agents/skills makes an agy seat refuse this repo; maintainer skills live in .claude/skills only.
+        self.assertFalse(os.path.exists(os.path.join(ROOT, ".agents", "skills")))
+
     def test_frontmatter(self):
         for path, name, text in self.each():
             with self.subTest(skill=name):
@@ -1050,7 +1075,7 @@ class SkillLint(unittest.TestCase):
 
     def test_required_commands_catch_a_deletion(self):
         for skill, cmds in REQUIRED_COMMANDS.items():
-            text = read(os.path.join(ROOT, "skills", skill, "SKILL.md"))
+            text = read(skill_path(skill))
             for cmd in cmds:
                 with self.subTest(skill=skill, cmd=cmd):
                     self.assertIn(cmd, missing_commands(skill, text.replace(cmd, "")))
@@ -1121,7 +1146,7 @@ class SkillLint(unittest.TestCase):
     def test_output_lines_exist_in_the_code(self):
         for skill, (heading, least) in OUTPUT_SECTIONS.items():
             with self.subTest(skill=skill):
-                lines = output_lines(read(os.path.join(ROOT, "skills", skill, "SKILL.md")), heading)
+                lines = output_lines(read(skill_path(skill)), heading)
                 self.assertGreaterEqual(len(lines), least)
                 self.assertEqual(missing_outputs(lines), [])
 
@@ -1155,7 +1180,7 @@ class SkillLint(unittest.TestCase):
 
     def test_required_lines_catch_a_deletion(self):
         for skill, lines in REQUIRED.items():
-            text = read(os.path.join(ROOT, "skills", skill, "SKILL.md"))
+            text = read(skill_path(skill))
             for line in lines:
                 with self.subTest(skill=skill, line=line):
                     self.assertIn(line, missing_lines(skill, text.replace(line, "")))
@@ -1168,11 +1193,11 @@ class SkillLint(unittest.TestCase):
     def test_gates_come_first(self):
         for skill, gate, gated in GATES:
             with self.subTest(skill=skill, gate=gate):
-                self.assertTrue(gate_before(read(os.path.join(ROOT, "skills", skill, "SKILL.md")), gate, gated))
+                self.assertTrue(gate_before(read(skill_path(skill)), gate, gated))
 
     def test_gate_checker_catches_mutations(self):
         for skill, gate, gated in GATES:
-            text = read(os.path.join(ROOT, "skills", skill, "SKILL.md"))
+            text = read(skill_path(skill))
             deleted, moved = _gate_mutations(text, gate, gated)
             with self.subTest(skill=skill, gated=gated, mutation="deleted"):
                 self.assertFalse(gate_before(deleted, gate, gated))
@@ -1181,7 +1206,7 @@ class SkillLint(unittest.TestCase):
         # Each gated text (a write command or rule) moved above the first step of its skill: its gate entry
         # catches it.
         for skill, gate, gated in GATES:
-            text = read(os.path.join(ROOT, "skills", skill, "SKILL.md"))
+            text = read(skill_path(skill))
             with self.subTest(skill=skill, gated=gated, mutation="command moved up"):
                 self.assertIn("\n## ", text)
                 early = text.replace(gated, "", 1).replace("\n## ", "\n" + gated + "\n\n## ", 1)
