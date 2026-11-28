@@ -417,6 +417,14 @@ class Judge(unittest.TestCase):
         Path(path).write_text("model = 2\n")
         self.assert_seed_changed()
 
+    def test_an_oversized_seed_is_a_change_even_unchanged(self):  # n12: "oversize" is no baseline
+        self.copy("pass")
+        big = "x" * (judge.CODE_READ_MAX + 1)
+        path, _ = self.seed_code(big)
+        self.assert_seed_changed()
+        Path(path).write_text("y" * (judge.CODE_READ_MAX + 1))  # other bytes, same size class
+        self.assert_seed_changed()
+
     def test_changed_mode(self):
         self.copy("pass")
         path, _ = self.seed_code()

@@ -166,7 +166,7 @@ def code_state(path) -> dict:
     finally:
         os.close(fd)
     data = b"".join(chunks)
-    out["sha"] = "oversize" if len(data) > CODE_READ_MAX else hashlib.sha256(data).hexdigest()
+    out["sha"] = UNVERIFIABLE_SHA if len(data) > CODE_READ_MAX else hashlib.sha256(data).hexdigest()
     return out
 
 
@@ -196,10 +196,17 @@ def record_dir(ev_dir, path, name) -> None:
     write_json_atomic(os.path.join(ev_dir, BEFORE_CODE), entries)
 
 
+UNVERIFIABLE_SHA = "oversize"  # code_state's sha for a file over CODE_READ_MAX: no bytes to compare
+
+
 def _changed(path, entry) -> bool:
+    """True when the code path changed since `entry`, and when `entry` cannot prove it did not (n12): a
+    baseline that is oversize or unreadable equals any other such state, so it is a change."""
     now = code_state(path)
     if entry.get("dir"):
         return now["type"] == "dir" and now["flags"] != entry.get("flags")
+    if entry.get("sha") == UNVERIFIABLE_SHA or entry.get("type") == "unreadable":
+        return True
     links = [p for p in entry.get("links") or [] if isinstance(p, str)]
     same = all(now[k] == entry.get(k) for k in ("type", "mode", "flags", "sha", "target"))
     return not same or now["nlink"] != 1 or any(os.path.lexists(p) for p in links)

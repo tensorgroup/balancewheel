@@ -437,5 +437,35 @@ class ReadSourceFromADirFd(unittest.TestCase):
                 os.close(fd)
 
 
+
+class IntegerBound(unittest.TestCase):
+    """n10: an integer literal is at most 19 digits, in a kept table and in a dropped one; never a plain
+    ValueError (Python's int-string limit) out of seed_texts."""
+
+    def source(self, kept, dropped):
+        text = FIXTURE.read_text()
+        assert "max_context_size = 262144" in text
+        return text.replace("max_context_size = 262144", f"max_context_size = {kept}", 1) + (
+            f"\n[services.bound]\ncount = {dropped}\n")
+
+    def test_nineteen_digits_are_kept(self):
+        out = kimiconf.seat_config(self.source("1" * 19, "2" * 19), PRO)
+        self.assertIn("max_context_size = " + "1" * 19, out)
+
+    def test_twenty_digits_are_refused_in_a_kept_table(self):
+        with self.assertRaises(kimiconf.KimiConfigError) as c:
+            kimiconf.seat_config(self.source("1" * 20, "2"), PRO)
+        self.assertNotIn("1" * 20, str(c.exception))
+
+    def test_twenty_digits_are_refused_in_a_dropped_table(self):
+        with self.assertRaises(kimiconf.KimiConfigError):
+            kimiconf.seat_config(self.source("1", "2" * 20), PRO)
+
+    def test_five_thousand_digits_are_a_config_error(self):
+        for kept, dropped in (("9" * 5000, "1"), ("1", "9" * 5000), ("1_" * 2500 + "1", "1")):
+            with self.subTest(len(kept)):
+                with self.assertRaises(kimiconf.KimiConfigError):
+                    kimiconf.seat_config(self.source(kept, dropped), PRO)
+
 if __name__ == "__main__":
     unittest.main()

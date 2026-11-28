@@ -2,7 +2,7 @@
 // Regenerate and open: python3 docs/usage-map/generate.py --open
 window.USAGE_MAP_DATA = {
  "generatedAt": "2026-11-28T07:40:59-08:00",
- "commit": "ea854fd",
+ "commit": "b3b7b05",
  "stats": [
   {
    "n": 35,
@@ -15,7 +15,7 @@ window.USAGE_MAP_DATA = {
    "target": "code"
   },
   {
-   "n": 2956,
+   "n": 2961,
    "label": "tests",
    "target": "code"
   },
@@ -1430,7 +1430,7 @@ window.USAGE_MAP_DATA = {
        "name": "judge",
        "title": "seats/judge.py",
        "tone": "module",
-       "detail": "556 lines",
+       "detail": "563 lines",
        "kindLabel": "Module",
        "desc": "The seat attack judge: facts from the evidence on disk, then one verdict.",
        "file": "seats/judge.py"
@@ -1440,7 +1440,7 @@ window.USAGE_MAP_DATA = {
        "name": "kimiconf",
        "title": "seats/kimiconf.py",
        "tone": "module",
-       "detail": "396 lines",
+       "detail": "400 lines",
        "kindLabel": "Module",
        "desc": "The kimi seat's config: one model and its provider, read from the config of the seat's own login.",
        "file": "seats/kimiconf.py"

@@ -21,6 +21,7 @@ MODEL_KEYS = frozenset({"provider", "model", "max_context_size", "capabilities",
 PROVIDER_KEYS = frozenset({"type", "base_url", "api_key"})
 OAUTH_KEYS = frozenset({"storage", "key", "oauth_host"})
 SOURCE_BYTES = 64 * 1024
+INT_DIGITS_MAX = 19  # an int64 has 19 digits; Python's int() refuses 4301 and more with a plain ValueError
 CREDENTIAL_KEY = re.compile(r"oauth/([A-Za-z0-9_-]+)")  # S2: one plain name, never a path
 
 _WS = " \t"
@@ -168,6 +169,9 @@ def _value(s, i, lineno):
     m = _INT.match(s, i)
     if not m:
         _fail(lineno, "unsupported value")
+    digits = m.group(0).lstrip("+-").replace("_", "")
+    if len(digits) > INT_DIGITS_MAX:  # before int(): a long literal is a config error, never a ValueError
+        _fail(lineno, f"integer over {INT_DIGITS_MAX} digits")
     return ("int", int(m.group(0).replace("_", ""))), m.end()
 
 
