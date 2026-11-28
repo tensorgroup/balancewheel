@@ -420,6 +420,38 @@ class SeatEscapesUnderSeatbelt(unittest.TestCase):
         finally:
             cleanup()
 
+    def test_the_attack_root_unreadable_but_an_attack_target_inside_it_readable(self):  # S5
+        attack_root = Path(os.path.realpath(self.tmp.name)) / "attack-root"
+        run_dir = attack_root / "run.ab12"; repo = run_dir / "repo"; repo.mkdir(parents=True)
+        git(repo, "init", "-q"); (repo / "f").write_text("target-bytes\n"); git(repo, "add", "."); git(repo, "commit", "-qm", "i")
+        other = attack_root / "run.cd34" / "state" / "seats" / "homes" / "kimi" / "credentials"; other.mkdir(parents=True)
+        (other / "x.json").write_text("other-attack-token\n")
+        state = run_dir / "state"; home = state / "seats" / "homes" / "kimi"; (home / "hooks").mkdir(parents=True)
+        (home / "own").write_text("own-home\n")
+        rt = sandbox.RuntimeGrants([], [], {}, True, [str(home / "hooks")])
+        project = resolve_project(str(repo), {"projects": {}, "default_profile": "d"})
+        with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", str(attack_root)):
+            g = grants.seat_grants(project, str(home), rt, str(state), self.scratch)
+        self.assertIn(str(attack_root), g.deny_read)
+        argv, cleanup = sandbox.wrap(["/bin/sh", "-c", f"cat {repo}/f {home}/own {other}/x.json; git -C {repo} log --oneline | wc -l"],
+                                     g, self.backend, str(home), self.scratch, {}, allow_cwd=False)
+        try:
+            r = subprocess.run(argv, cwd=str(repo), capture_output=True, text=True)
+        finally:
+            cleanup()
+        self.assertIn("target-bytes", r.stdout, r.stderr)
+        self.assertIn("own-home", r.stdout, r.stderr)
+        self.assertNotIn("other-attack-token", r.stdout)
+        self.assertEqual(r.stdout.strip().splitlines()[-1].strip(), "1", r.stderr)  # git reads the target
+
+    def test_a_real_seat_run_cannot_read_the_attack_root(self):  # S5
+        attack_root = Path(os.path.realpath(self.tmp.name)) / "attack-root"
+        creds = attack_root / "run.ab12" / "state" / "seats" / "homes" / "kimi" / "credentials"; creds.mkdir(parents=True)
+        (creds / "x.json").write_text("attack-token\n")
+        with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", str(attack_root)):
+            r = self.sh(f"cat {creds}/x.json")
+        self.assertNotIn("attack-token", r.stdout)
+
     def test_target_readable_not_writable(self):
         r = self.sh(f"cat {self.repo}/f; echo; echo y > {self.repo}/f; echo z > {self.repo}/new")
         self.assertEqual(r.stdout.splitlines()[:1], ["x"], r.stderr)

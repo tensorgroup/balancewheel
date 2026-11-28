@@ -10,6 +10,7 @@ import shutil
 import stat
 import sys
 
+from lead import sandbox
 from lead.sandbox import SECRET_READS, Grants, _inside, _real, check_path, refuse_overlap
 
 # The secrets a seat never reads: every lead secret, plus the stores a lead may need and a reviewer
@@ -298,19 +299,23 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
              + seat_git_config_reads())  # a review seat runs git log and git diff
     # Denied whether or not a store exists yet: a lead may create it while the seat runs.
     stores = [check_path(p) for p in lead_store_paths(user_home) if not _inside(p, [home] + writes)]
-    denied = [state, scratch_root] + stores + [_real(p) for p in deny_read]
+    # The seat attack's run dirs hold a copy of a seat's login while an attack runs: no seat reads them.
+    # An attack's own target and home lie inside: they are read again after the deny (below).
+    attack_root = _real(sandbox.SEAT_ATTACK_ROOT)
+    denied = [state, scratch_root] + stores + [_real(p) for p in deny_read] + [attack_root]
+    in_attack = [p for p in dict.fromkeys(targets + [home]) if _inside(p, [attack_root])]
     forbidden_reads = bw_paths + [home] + writes + stores
     tools = _toolchain_reads(user_home, forbidden_reads)
     tools += [p for p in _install_reads(installs, user_home, forbidden_reads) if p not in tools]
     # A credential inside a secret dir is read again after the secret deny.
     own = [home] + writes + creds
-    return Grants(rules, reads, denied, [home, own_scratch] + creds, tools,
+    return Grants(rules, reads, denied, [home, own_scratch] + creds + [p for p in in_attack if p != home], tools,
                   secret_denies(user_home, own)
                   # A declared credential inside a secret dir (kimi's credentials/<id>.json) is read
                   # again after the secret denies; its siblings stay denied.
                   + [f'(allow file-read* (literal "{check_path(c)}"))' for c in creds]
                   + ipc_denies(user_home, keychain)
-                  + _path_metadata([(state, home), (scratch_root, own_scratch)]))
+                  + _path_metadata([(state, home), (scratch_root, own_scratch)] + [(attack_root, p) for p in in_attack]))
 
 
 def _path_metadata(pairs):

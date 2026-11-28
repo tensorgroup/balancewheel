@@ -6,7 +6,8 @@ a terminal, says what it is waiting for before a slow step and every 15 s while 
 for a runtime lock, lists the repositories to start when the folder is not one, and starts the lead in this
 terminal when you run it there with no path; it also pulls its own install clone and starts again on a new
 version. `bw lead` prints nothing into a running lead's terminal; a new
-question sends a desktop notification instead.
+question sends a desktop notification instead. Also 2026-11-27: the kimi seat has its own login (`bw seat login kimi`, in the
+seat-login list of "Start leading").
 Written 2026-11-24: moved here, unchanged, from the README's "Leads and rotation" section, so the README
 stays a short entry point. The README's Quick start is the short path; this page is the full reference for
 `bw`. Interactive walk-through: [docs/start/](https://tensorgroup.github.io/balancewheel/start/).
@@ -560,6 +561,19 @@ once for each bw-contained lead runtime.
      conversation files. When the lead is agy, the panel leaves the agy seat out.
    - **pi seat.** It needs `OPENROUTER_API_KEY` in the environment. OpenRouter is the only
      backend for now.
+   - **kimi seat.** It has its own Kimi login. bw never reads, links, or writes your own
+     `~/.kimi-code` login. Run `bw seat login kimi` once, on a terminal. It runs Kimi Code's
+     own `kimi login` (a device code: open the link it prints and sign in). Add
+     `--region mainland-cn` if your account is on the mainland service. Kimi writes the login
+     in `<state>/seats/logins/kimi`. bw keeps the config there and moves the one login file
+     into the seat home, `<state>/seats/homes/kimi/credentials/`. The seat refreshes its own
+     token there. Until you run it, the kimi seat is absent with the reason
+     ``no login: run `bw seat login kimi` ``. The seat login is a separate OAuth session. It can
+     use the same Kimi account as yours. To revoke it, log out that device in your Kimi
+     account settings. Then delete `<state>/seats/logins/kimi` and
+     `<state>/seats/homes/kimi/credentials`. Leads and other seats cannot read either dir.
+     While `bw seat verify kimi` runs, a kimi seat run is refused as busy: the attack works
+     on a copy of the login and copies a refreshed token back when it ends.
 
    A seat refuses a repo whose project files load code, unless the seat's own "ignore project
    config" flags cover those files. The seat attack proves each flag with a positive control.

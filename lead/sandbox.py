@@ -71,6 +71,9 @@ def denied_ports(config=None):
     return sorted(ports)
 
 
+# Where `bw seat verify` runs its attacks: each run dir holds a copy of a seat's login while it runs.
+# A lead never reads it, and a seat reads only its own attack's target and home (seats.grants).
+SEAT_ATTACK_ROOT = os.path.join("~", ".cache", "bw-seat-attack")
 # bw's guard log and guard state files under state_dir: a lead never reads them
 GUARD_STATE = ("guard.jsonl", "guard-mode.json", "guard-verify.json", "guard-eval.json", "guard-offer.json",
                "guard-interactive.json")
@@ -234,6 +237,8 @@ def lead_grants(project, runtime, state_dir):
     # (which holds its panels' view dirs and the wait helper).
     denied = [os.path.join(state, "sealed"), os.path.join(state, "inbox.jsonl"), views, os.path.join(state, "panels")]
     denied += [os.path.join(state, n) for n in GUARD_STATE]
+    # The seats' homes and logins (a seat's own OAuth login lives there) and the seat attack's run dirs.
+    denied += [os.path.join(state, "seats", "homes"), os.path.join(state, "seats", "logins"), _real(SEAT_ATTACK_ROOT)]
     return Grants(rules, reads, [check_path(p) for p in denied], [check_path(own_view)])
 
 

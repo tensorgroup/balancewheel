@@ -249,5 +249,94 @@ class StagingOutsideTheSeatSandbox(unittest.TestCase):
         self.assertTrue(any(inside(staging, [p]) for p in g.deny_read))
 
 
+class WriteSeedsIntoADirFd(unittest.TestCase):
+    """The copy-back and the login move write bytes into a dir bw opened itself (S3)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = os.path.join(os.path.realpath(self.tmp.name), "state")
+        verify.safe_home(self.state, "kimi")
+
+    def test_bytes_into_a_dir_fd(self):
+        fd = seed.open_dir(self.state, ("seats", "homes", "kimi", "credentials"))
+        try:
+            seed.write_seeds(self.state, "kimi", None, {"x.json": b"{}"}, home_fd=fd)
+        finally:
+            os.close(fd)
+        path = os.path.join(self.state, "seats", "homes", "kimi", "credentials", "x.json")
+        self.assertEqual(Path(path).read_bytes(), b"{}")
+        self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.lstat(os.path.dirname(path)).st_mode), 0o700)
+        self.assertEqual(os.listdir(seed.staging_dir(self.state, "kimi")), [])
+
+    def test_open_dir_without_make(self):
+        with self.assertRaises(FileNotFoundError):
+            seed.open_dir(self.state, ("seats", "logins", "kimi"), make=False)
+        self.assertFalse(os.path.lexists(os.path.join(self.state, "seats", "logins")))
+
+    def test_open_dir_refuses_a_link(self):
+        other = os.path.join(os.path.realpath(self.tmp.name), "other")
+        os.makedirs(other)
+        os.symlink(other, os.path.join(self.state, "seats", "logins"))
+        for make in (True, False):
+            with self.assertRaises(verify.Tampered):
+                seed.open_dir(self.state, ("seats", "logins", "kimi"), make=make)
+        self.assertEqual(os.listdir(other), [])
+
+
+class ReadRegular(unittest.TestCase):
+    """S1: a credential read never follows a link, never blocks on a FIFO, and takes one regular file."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = os.path.realpath(self.tmp.name)
+        self.fd = os.open(self.d, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, self.fd)
+        Path(self.d, "ok.json").write_bytes(b'{"a": 1}')
+
+    def read(self, name, limit=64):
+        return seed.read_regular(self.fd, name, limit)
+
+    def test_reads_bytes_and_stat(self):
+        data, st = self.read("ok.json")
+        self.assertEqual(data, b'{"a": 1}')
+        self.assertEqual(st.st_ino, os.lstat(os.path.join(self.d, "ok.json")).st_ino)
+
+    def test_mode_set_on_the_open_file(self):
+        os.chmod(os.path.join(self.d, "ok.json"), 0o644)
+        seed.read_regular(self.fd, "ok.json", 64, mode=0o600)
+        self.assertEqual(stat.S_IMODE(os.lstat(os.path.join(self.d, "ok.json")).st_mode), 0o600)
+
+    def test_missing(self):
+        with self.assertRaises(FileNotFoundError):
+            self.read("nope.json")
+
+    def test_hostile(self):
+        secret = os.path.join(self.d, "secret")
+        Path(secret).write_text("secret-bytes")
+        os.symlink(secret, os.path.join(self.d, "link.json"))
+        os.mkfifo(os.path.join(self.d, "fifo.json"))
+        os.mkdir(os.path.join(self.d, "dir.json"))
+        Path(self.d, "hard.json").write_text("{}")
+        os.link(os.path.join(self.d, "hard.json"), os.path.join(self.d, "hard2"))
+        Path(self.d, "big.json").write_bytes(b"x" * 65)
+        for name in ("link.json", "fifo.json", "dir.json", "hard.json", "big.json"):
+            with self.assertRaises(seed.Unsafe, msg=name) as c:
+                self.read(name)
+            self.assertNotIn("secret-bytes", str(c.exception))
+            self.assertNotIn("xxxx", str(c.exception))
+
+    def test_other_owner_refused(self):
+        real = os.fstat
+        def fake(fd):
+            st = real(fd)
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid + 1) + tuple(st[5:10]))
+        with mock.patch("seats.seed.os.fstat", fake):
+            with self.assertRaises(seed.Unsafe):
+                self.read("ok.json")
+
+
 if __name__ == "__main__":
     unittest.main()

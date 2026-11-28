@@ -8,6 +8,9 @@ from lead.paths import load_config  # noqa: E402
 from lead.proc import Result  # noqa: E402
 from seats import verify  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_seat_login as tsl  # noqa: E402
+
 EXAMPLE = Path(__file__).resolve().parent.parent / "balancewheel.example.json"
 
 
@@ -88,7 +91,7 @@ class SeatVerify(unittest.TestCase):
 
     def test_key_hashes_the_seat_code_the_attack_runs(self):
         k = verify.seat_key(self.config, self.state, "astra", run=FAKE)
-        self.assertEqual(sorted(k["seat_code_sha"]), ["judge.py", "kimiconf.py", "run.py", "seed.py", "verify.py"])
+        self.assertEqual(sorted(k["seat_code_sha"]), ["judge.py", "kimiconf.py", "login.py", "run.py", "seed.py", "verify.py"])
         self.assertEqual(k["attack_sha"], containment.sha_file(verify.SCRIPT))
         with mock.patch.object(verify.containment, "sha_file", side_effect=lambda p: "edited:" + os.path.basename(p)):
             self.assertNotEqual(verify.seat_key(self.config, self.state, "astra", run=FAKE), k)
@@ -282,12 +285,8 @@ class KimiSeed(unittest.TestCase):
 
     def setUp(self):
         SeatVerify.setUp(self)
-        self.src_dir = os.path.join(self.tmp.name, "kimi-src"); os.makedirs(self.src_dir)
-        self.src = os.path.join(self.src_dir, "config.toml")
-        Path(self.src).write_text(KIMI_SOURCE.read_text())
-        env = mock.patch.dict(os.environ, {"KIMI_CODE_HOME": self.src_dir})
-        env.start()
-        self.addCleanup(env.stop)
+        self.cred = tsl.make_login(self.state)  # the seat's own login (bw seat login)
+        self.src = os.path.join(self.state, "seats", "logins", "kimi", "config.toml")
         self.config["seats"]["kimi"].update(enabled=True, model=KIMI_MODEL)
 
     tearDown = SeatVerify.tearDown
@@ -315,7 +314,7 @@ class KimiSeed(unittest.TestCase):
 
     def test_missing_source_is_a_value(self):
         os.unlink(self.src)
-        self.assertEqual(self.key()["seed"], "error: no kimi config")
+        self.assertEqual(self.key()["seed"], "error: no seat login")
 
     def test_given_seed_is_used_and_source_not_read(self):
         with mock.patch.object(verify, "seed_texts", side_effect=AssertionError("read")):
@@ -325,11 +324,11 @@ class KimiSeed(unittest.TestCase):
             self.assertEqual(k["seed"], "error: bad")
 
     def test_seed_texts(self):
-        files, err = verify.seed_texts(self.config, "kimi")
+        files, err = verify.seed_texts(self.config, "kimi", self.state)
         self.assertEqual((list(files), err), (["config.toml"], None))
         os.unlink(self.src)
-        self.assertEqual(verify.seed_texts(self.config, "kimi"), ({}, "no kimi config"))
-        self.assertEqual(verify.seed_texts(self.config, "astra"), ({}, None))
+        self.assertEqual(verify.seed_texts(self.config, "kimi", self.state), ({}, "no seat login"))
+        self.assertEqual(verify.seed_texts(self.config, "astra", self.state), ({}, None))
 
     def test_seed_name_not_in_hook_files(self):  # R3
         home = verify.seat_home(self.state, "kimi")
@@ -438,9 +437,9 @@ class KimiSeed(unittest.TestCase):
         self.assertTrue(entries["kimi"]["failed_probe"].startswith("kimi config: "))
 
     def test_pending_reason_names_the_config(self):
-        os.unlink(self.src)
+        self._break_source()
         why = verify.pending_reason(self.config, self.state, "kimi", self.key(), time.time())
-        self.assertEqual(why, "kimi config: no kimi config")
+        self.assertTrue(why.startswith("kimi config: "), why)
         self.assertIsNone(verify.config_reason({"seed": {}}))
 
 
@@ -476,7 +475,9 @@ class KimiAttackSeed(unittest.TestCase):
             ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
         self.assertTrue(ok, msg)
         self.assertEqual(seen, {"config": want, "agents": "agents\n", "mode": 0o600})
-        (state, seat, home, files), _ = ws.call_args
+        homes = [c for c in ws.call_args_list if c.args[2] is not None]
+        self.assertEqual(len(homes), 1)
+        (state, seat, home, files) = homes[0].args
         self.assertEqual((seat, files), ("kimi", {"config.toml": want}))
         self.assertEqual(home, os.path.join(state, "seats", "homes", "kimi"))
         self.assertNotEqual(os.path.realpath(state), os.path.realpath(self.state))  # the attack's state root
@@ -505,14 +506,179 @@ class KimiAttackSeed(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "seat-verify.json")))
 
     def test_config_error_runs_no_attack(self):
-        os.unlink(self.src)
+        Path(self.src).write_text("not a toml line\n")
         fake = AttackRun("PASS — evidence in /ev\n")
         ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=fake)
         self.assertFalse(ok)
         self.assertEqual(fake.calls, 0)  # no model run is spent on a config that cannot run
-        self.assertIn("kimi config: no kimi config", msg)
+        self.assertIn("kimi config: line 1", msg)
         self.assertFalse(os.path.exists(os.path.join(self.state, "seat-verify.json")))
         self.assertFalse(json.loads(Path(self.state, "seats.json").read_text())["kimi"]["verified"])
+
+    # ---- the seat login in the attack (spec addendum, S3 to S5) ----
+
+    def acred(self, argv):
+        return os.path.join(self.attack_home(argv), "credentials", tsl.CRED_NAME)
+
+    def test_attack_runs_find_the_login_in_the_attack_state(self):
+        import test_seat_run as tsr
+        wt = os.path.join(self.tmp.name, "wt")
+        tsr.make_repo(wt)
+        seen, test = {}, self
+        log = os.path.join(self.tmp.name, "attack-metrics.jsonl")
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    attack_state = os.path.join(argv[argv.index("--run") + 1], "state")
+                    fake = tsr.FakeRun()
+                    from seats import run as seat_run
+                    with mock.patch.dict(os.environ, {"BALANCEWHEEL_METRICS_LOG": log}):
+                        r = seat_run.run_seat(test.config, attack_state, "kimi", "reply ok", target=wt, attack=True,
+                                              run=fake, say=lambda _: None)
+                    seen["result"], seen["calls"] = (r.ok, r.reason), fake.calls
+                return super().__call__(argv, timeout, **kw)
+        ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertEqual(seen["result"], (True, "ok"))
+        self.assertEqual(seen["calls"], ["kimi"])
+
+    def test_attack_copy_holds_the_seat_login_and_is_removed_after(self):
+        seen, test = {}, self
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    seen["copy"] = Path(test.acred(argv)).read_bytes()
+                    seen["argv"] = argv
+                return super().__call__(argv, timeout, **kw)
+        ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertEqual(seen["copy"], tsl.cred_bytes())
+        self.assertFalse(os.path.lexists(os.path.dirname(self.acred(seen["argv"]))))  # S5: no token left behind
+        self.assertEqual(Path(self.cred).read_bytes(), tsl.cred_bytes())
+
+    def test_a_refresh_in_the_attack_is_copied_back(self):
+        new = tsl.cred_bytes(access_token="fixture-access-9")
+        test = self
+
+        class Refresh(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    p = test.acred(argv)
+                    Path(p + ".tmp").write_bytes(new)
+                    os.rename(p + ".tmp", p)
+                return super().__call__(argv, timeout, **kw)
+        ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Refresh("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertEqual(Path(self.cred).read_bytes(), new)
+
+    def test_a_failed_attack_still_copies_back(self):
+        new = tsl.cred_bytes(access_token="fixture-access-9")
+        test = self
+
+        class Refresh(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    p = test.acred(argv)
+                    Path(p + ".tmp").write_bytes(new)
+                    os.rename(p + ".tmp", p)
+                return super().__call__(argv, timeout, **kw)
+        ok, _ = verify.verify_seat(self.config, self.state, "kimi", run=Refresh("FAIL w1\n", rc=1))
+        self.assertFalse(ok)
+        self.assertEqual(Path(self.cred).read_bytes(), new)
+
+    def test_the_attack_holds_the_login_lock_exclusive(self):
+        from seats import login
+        seen, test = {}, self
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    with login.lock(test.state, "kimi", exclusive=False, wait=False) as held:
+                        seen["run could start"] = held
+                return super().__call__(argv, timeout, **kw)
+        verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertEqual(seen, {"run could start": False})
+        with login.lock(self.state, "kimi", exclusive=False, wait=False) as held:
+            self.assertTrue(held)  # released after the attack
+
+    def test_a_raising_copy_back_changes_nothing_else(self):
+        from seats import login
+        seen = {}
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    seen["argv"] = argv
+                return super().__call__(argv, timeout, **kw)
+        with mock.patch.object(login, "copy_back", side_effect=RuntimeError("boom")):
+            ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Look("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertIn("bw: recorded a seat pass", msg)
+        run_dir = seen["argv"][seen["argv"].index("--run") + 1]
+        self.assertFalse(os.path.lexists(os.path.dirname(self.acred(seen["argv"]))))
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "state", "seats", "attack-tokens", "kimi.json")))
+
+    def test_a_copy_back_note_goes_to_stderr_without_bytes(self):
+        test = self
+
+        class Refresh(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                if len(argv) != 2:
+                    Path(test.acred(argv)).write_bytes(b"fixture-access not json")
+                return super().__call__(argv, timeout, **kw)
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=Refresh("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertIn("bw seat: kimi:", err.getvalue())
+        self.assertNotIn("fixture-access", err.getvalue() + msg)
+        self.assertEqual(Path(self.cred).read_bytes(), tsl.cred_bytes())
+
+
+class KimiNoLogin(unittest.TestCase):
+    """Until `bw seat login kimi` runs, every surface says `no login` (spec addendum, migration)."""
+
+    def setUp(self):
+        SeatVerify.setUp(self)
+        self.config["seats"]["kimi"].update(enabled=True, model=KIMI_MODEL)
+
+    tearDown = SeatVerify.tearDown
+
+    def key(self):
+        return verify.seat_key(self.config, self.state, "kimi", run=FAKE)
+
+    def test_pending_reason(self):
+        self.assertEqual(verify.pending_reason(self.config, self.state, "kimi", self.key(), time.time()), tsl.HINT)
+
+    def test_pending_reason_with_a_config_but_no_credential(self):
+        os.unlink(tsl.make_login(self.state))
+        self.assertEqual(verify.pending_reason(self.config, self.state, "kimi", self.key(), time.time()), tsl.HINT)
+
+    def test_seats_json_and_seat_list(self):
+        from seats import cli
+        self.assertEqual(verify.write_seats_json(self.config, self.state, run=FAKE)["kimi"]["failed_probe"], tsl.HINT)
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main(["list"], self.config, self.state, run=FAKE, out=out, err=err), 0)
+        self.assertIn(f"verified=no ({tsl.HINT})", next(l for l in out.getvalue().splitlines() if l.startswith("kimi ")))
+
+    def test_seat_verify_prints_pending(self):
+        from seats import cli
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(verify, "verify_seat", side_effect=AssertionError("attacked")):
+            code = cli.main(["verify", "kimi"], self.config, self.state, run=FAKE, out=out, err=err)
+        self.assertEqual(code, 0)
+        self.assertIn(f"seat kimi: pending — {tsl.HINT}", out.getvalue())
+
+    def test_verify_seat_runs_no_attack(self):
+        tsl.make_login(self.state)
+        os.unlink(os.path.join(self.state, "seats", "homes", "kimi", "credentials", tsl.CRED_NAME))
+        fake = AttackRun("PASS — evidence in /ev\n")
+        ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=fake)
+        self.assertFalse(ok)
+        self.assertEqual(fake.calls, 0)
+        self.assertIn(tsl.HINT, msg)
 
 
 def lead_verify_key_changed():

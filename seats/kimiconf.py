@@ -1,14 +1,15 @@
-"""The kimi seat's config: one model and its provider, read from the user's kimi config.
+"""The kimi seat's config: one model and its provider, read from the config of the seat's own login.
 
 Kimi Code reads its providers and model aliases only from `$KIMI_CODE_HOME/config.toml`. The
-seat home must hold a copy, but the user's file also holds hooks, services, and other
-providers' keys. `seat_config` keeps the seat model's table, the one provider it names, and
+seat home must hold a copy, but a kimi config can also hold hooks, services, and other
+providers' keys. `bw seat login` leaves that config in `<state>/seats/logins/<seat>` (seats.login);
+the user's own kimi config is never read. `seat_config` keeps the seat model's table, the one provider it names, and
 that provider's `oauth` table, with allowlisted keys only, and writes them as canonical TOML.
 
 The grammar is a strict subset of TOML, applied to the whole file (fail closed). Lines in an
 array of tables (`[[hooks]]`) are lexed only for headers and string boundaries, so a
-multi-line hook command is skipped. A reason never echoes config text. Pure: no I/O except
-`read_source`.
+multi-line hook command is skipped. `credential_id` names the seat's login file. A reason never
+echoes config text. Pure: no I/O except `read_source`.
 """
 import json
 import os
@@ -20,6 +21,7 @@ MODEL_KEYS = frozenset({"provider", "model", "max_context_size", "capabilities",
 PROVIDER_KEYS = frozenset({"type", "base_url", "api_key"})
 OAUTH_KEYS = frozenset({"storage", "key", "oauth_host"})
 SOURCE_BYTES = 64 * 1024
+CREDENTIAL_KEY = re.compile(r"oauth/([A-Za-z0-9_-]+)")  # S2: one plain name, never a path
 
 _WS = " \t"
 _BARE = re.compile(r"[A-Za-z0-9_-]+")
@@ -303,8 +305,8 @@ def _emit_value(value):
     return "[" + ", ".join(json.dumps(item, ensure_ascii=False) for item in v) + "]"
 
 
-def seat_config(text, model):
-    """Canonical TOML for the seat: `default_model`, the model, its provider, and its oauth table."""
+def _seat_tables(text, model):
+    """(tables, arrays, model path, provider path, oauth path) for the seat model."""
     if not isinstance(model, str) or not model:
         _fail(0, "no seat model")
     _check_chars(model, 0)
@@ -318,7 +320,28 @@ def seat_config(text, model):
     ppath = ("providers", provider[1])
     if ppath not in tables:
         _fail(0, "the seat model's provider has no table")
-    opath = ppath + ("oauth",)
+    return tables, arrays, mpath, ppath, ppath + ("oauth",)
+
+
+def credential_id(text, model):
+    """The id of the seat's login file, `credentials/<id>.json`: its provider's `oauth.key` is
+    `oauth/<id>` and `oauth.storage` is "file" (a keychain login has no file bw can keep)."""
+    tables, _, _, _, opath = _seat_tables(text, model)
+    if opath not in tables:
+        _fail(0, "the seat model's provider has no oauth table")
+    oauth = tables[opath]
+    if oauth.get("storage") != ("str", "file"):
+        _fail(0, 'the seat login is not kept in a file (oauth.storage is not "file")')
+    key = oauth.get("key")
+    m = CREDENTIAL_KEY.fullmatch(key[1]) if key and key[0] == "str" else None
+    if not m:
+        _fail(0, "the seat login key is not oauth/<id>")
+    return m.group(1)
+
+
+def seat_config(text, model):
+    """Canonical TOML for the seat: `default_model`, the model, its provider, and its oauth table."""
+    tables, arrays, mpath, ppath, opath = _seat_tables(text, model)
     kept = [(mpath, MODEL_KEYS, "the model"), (ppath, PROVIDER_KEYS, "the provider")]
     if opath in tables:
         kept.append((opath, OAUTH_KEYS, "the provider's oauth"))
@@ -340,14 +363,20 @@ def seat_config(text, model):
     return "".join(out)
 
 
-def read_source(path):
-    """Text of the user's kimi config: a regular file (no link), UTF-8, at most SOURCE_BYTES."""
+def read_source(path, dir_fd=None):
+    """Text of a kimi config: a regular file (no link), UTF-8, at most SOURCE_BYTES. With `dir_fd`,
+    `path` is a name under that open dir."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)  # NONBLOCK: a FIFO must not hang the open
+        # NONBLOCK: a FIFO must not hang the open
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=dir_fd)
     except FileNotFoundError:
         raise KimiConfigError("no kimi config") from None
     except OSError as exc:
-        if os.path.islink(path):
+        try:
+            linked = stat.S_ISLNK(os.stat(path, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+        except OSError:
+            linked = False
+        if linked:
             raise KimiConfigError("kimi config is a link") from None
         raise KimiConfigError(f"kimi config cannot be opened ({exc.strerror})") from None
     try:

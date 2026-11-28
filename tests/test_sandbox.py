@@ -243,6 +243,18 @@ class Grants(unittest.TestCase):
         deny = next(part for part in prof.split(")(") if part.startswith("deny file-read* (subpath"))
         self.assertIn(f'(subpath "{p}")', deny)
 
+    def test_seat_logins_homes_and_the_seat_attack_root_denied(self):  # S5, S6
+        g = self.grants(self.wt)
+        attack = os.path.realpath(os.path.expanduser(sandbox.SEAT_ATTACK_ROOT))
+        want = [str(self.state / "seats" / "homes"), str(self.state / "seats" / "logins"), attack]
+        prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
+        raw = "".join(sandbox.nono_profile(g, str(self.root / "scratch"))["unsafe_macos_seatbelt_rules"])
+        for p in want:
+            self.assertIn(p, g.deny_read)
+            self.assertIn(f'(deny file-read* (subpath "{p}"))', prof)
+            self.assertIn(f'(deny file-read* (subpath "{p}"))', raw)
+        self.assertEqual(sandbox.SEAT_ATTACK_ROOT, os.path.join("~", ".cache", "bw-seat-attack"))
+
     def test_ports_denied_in_both_backends(self):
         ports = sandbox.denied_ports({"cockpit": {"port": 9100}})
         self.assertEqual(ports, [6768, 8765, 9100, 15721])
@@ -417,6 +429,14 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         self.sh(where, script)
         after = path.read_bytes() if path.is_file() else None
         self.assertEqual(before, after, f"{script!r} changed {path}")
+
+    def test_seat_logins_unreadable_to_a_lead(self):  # S6
+        logins = self.state / "seats" / "logins" / "kimi"; logins.mkdir(parents=True)
+        (logins / "config.toml").write_text("seat-login-config\n")
+        homes = self.state / "seats" / "homes" / "kimi" / "credentials"; homes.mkdir(parents=True)
+        (homes / "x.json").write_text("seat-login-token\n")
+        r = self.sh(self.wt, f"cat {logins}/config.toml {homes}/x.json")
+        self.assertNotIn("seat-login", r.stdout)
 
     def test_linked_commondir_and_gitdir_pointers_denied(self):
         admin = self.repo / ".git" / "worktrees" / "wt"

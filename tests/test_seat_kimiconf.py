@@ -383,5 +383,59 @@ class ReadSource(unittest.TestCase):
         self.assertIn("error", result)
 
 
+class CredentialId(unittest.TestCase):
+    """S2: the seat's login file is the one its provider's `oauth.key` names, `oauth/<id>`."""
+
+    def src(self, old=None, new=None):
+        text = FIXTURE.read_text()
+        return text.replace(old, new, 1) if old else text
+
+    def test_the_fixture_id(self):
+        self.assertEqual(kimiconf.credential_id(self.src(), PRO), "fixture-login")
+
+    def test_same_id_from_the_generated_config(self):
+        self.assertEqual(kimiconf.credential_id(seat_config(self.src(), PRO), PRO), "fixture-login")
+
+    def test_generated_config_regenerates_itself(self):  # the attack's login dir holds the seed text
+        out = seat_config(self.src(), PRO)
+        self.assertEqual(seat_config(out, PRO), out)
+
+    def test_refusals(self):
+        cases = [('storage = "file"', 'storage = "keyring"'),
+                 ('key = "oauth/fixture-login"', 'key = "oauth/../x"'),
+                 ('key = "oauth/fixture-login"', 'key = "fixture-login"'),
+                 ('key = "oauth/fixture-login"', 'key = "oauth/a/b"'),
+                 ('key = "oauth/fixture-login"', 'key = "oauth/"'),
+                 ('key = "oauth/fixture-login"', 'key = 3'),
+                 ('[providers."managed:kimi-code".oauth]', '[providers."managed:kimi-code".x]')]
+        for old, new in cases:
+            with self.assertRaises(KimiConfigError, msg=new) as c:
+                kimiconf.credential_id(self.src(old, new), PRO)
+            self.assertNotIn("fixture", str(c.exception))
+        with self.assertRaises(KimiConfigError):
+            kimiconf.credential_id(self.src(), "kimi-code/absent")
+        text = self.src().replace('storage = "file"\n', "", 1)
+        with self.assertRaises(KimiConfigError):
+            kimiconf.credential_id(text, PRO)
+
+
+class ReadSourceFromADirFd(unittest.TestCase):
+    def test_name_relative_to_a_dir_fd(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "config.toml").write_text("x = 1\n")
+            os.symlink(os.path.join(d, "config.toml"), os.path.join(d, "link.toml"))
+            fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                self.assertEqual(kimiconf.read_source("config.toml", dir_fd=fd), "x = 1\n")
+                with self.assertRaises(KimiConfigError) as c:
+                    kimiconf.read_source("link.toml", dir_fd=fd)
+                self.assertEqual(str(c.exception), "kimi config is a link")
+                with self.assertRaises(KimiConfigError) as c:
+                    kimiconf.read_source("absent.toml", dir_fd=fd)
+                self.assertEqual(str(c.exception), "no kimi config")
+            finally:
+                os.close(fd)
+
+
 if __name__ == "__main__":
     unittest.main()

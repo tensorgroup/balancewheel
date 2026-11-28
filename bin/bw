@@ -30,6 +30,7 @@
   bw seat list [--json]                           seats, verification, caps
   bw seat verify [<id>...] [--all]                attack-test each seat (no ids: every reachable seat),
                                                   record a pass per seat id (--changed: only those without one)
+  bw seat login <id> [--region R]                 log a kimi seat in with its own Kimi login (once; interactive)
   bw run --seat <name> [--model M] [--label L] [--dir D] -- <command>...
                                                   run a local command as a tracked run (start, beat, end rows),
                                                   passing its exit status through

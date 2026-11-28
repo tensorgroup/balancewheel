@@ -4,6 +4,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lead import containment, proc, runs, sandbox  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lead.locks import RuntimeLock  # noqa: E402
 from lead.paths import load_config  # noqa: E402
 from lead.proc import Result  # noqa: E402
@@ -408,12 +409,10 @@ class SeatRun(unittest.TestCase):
 
     def kimi(self):
         """An enabled kimi seat on the fixture source, with a pass on its current key."""
-        src = os.path.join(self.tmp.name, "kimi-src")
-        os.makedirs(src)
-        Path(src, "config.toml").write_text(KIMI_SOURCE.read_text())
-        os.environ["KIMI_CODE_HOME"] = src  # setUp's patch.dict restores the env
+        import test_seat_login as tsl
+        self.kimi_cred = tsl.make_login(self.state)
         self.config["seats"]["kimi"].update(enabled=True, model=KIMI_MODEL)
-        self.kimi_src = os.path.join(src, "config.toml")
+        self.kimi_src = os.path.join(self.state, "seats", "logins", "kimi", "config.toml")
         self.kimi_seed = os.path.join(self.state, "seats", "homes", "kimi", "config.toml")
         return self._pass("kimi")
 
@@ -430,31 +429,121 @@ class SeatRun(unittest.TestCase):
                                                                             'model = "fixture-pro-2"'))
             return k
 
-        def counted(path):
-            reads.append(path)
-            return real_read(path)
+        def counted(path, dir_fd=None):
+            if checked:  # the login check reads it once too; the seed read is the one that counts
+                reads.append(path)
+            return real_read(path, dir_fd=dir_fd)
+        checked, real_missing = [], adapters.login_missing
 
-        with mock.patch("seats.verify.seat_key", key_then_edit), mock.patch("seats.kimiconf.read_source", counted):
+        def check(*a, **kw):
+            why = real_missing(*a, **kw)
+            checked.append(True)
+            return why
+
+        with mock.patch("seats.verify.seat_key", key_then_edit), mock.patch("seats.kimiconf.read_source", counted), \
+                mock.patch("seats.adapters.login_missing", check):
             r = self.seat("kimi")
         self.assertTrue(r.ok, r.reason)
         self.assertEqual(Path(self.kimi_seed).read_text(), keyed)
         self.assertEqual(keys[0]["seed"]["config.toml"],
                          hashlib.sha256(Path(self.kimi_seed).read_bytes()).hexdigest())
-        self.assertEqual(len(reads), 1)  # one read of the user's config per run
+        self.assertEqual(len(reads), 1)  # one read of the login config per run
         st = os.lstat(self.kimi_seed)
         self.assertEqual((stat.S_IMODE(st.st_mode), st.st_nlink), (0o600, 1))
 
     def test_kimi_config_error_refuses_and_runs_nothing(self):
         self.kimi()
-        os.remove(self.kimi_src)
+        Path(self.kimi_src).write_text("not a toml line\n")
         r = self.seat("kimi")
-        self.assertEqual((r.exit_code, r.reason, r.ran), (75, "sandbox: kimi config: no kimi config", False))
+        self.assertEqual((r.exit_code, r.reason, r.ran), (75, "sandbox: kimi config: line 1: not a key line", False))
         self.assertIsNone(self.fake.argv)
         self.assertEqual(self.usage()[-1]["ran"], False)
         verify.issue_token(self.state, "kimi", time.time(), 600)  # an attack run refuses too
         r = self.seat("kimi", attack=True)
-        self.assertEqual((r.exit_code, r.reason), (75, "sandbox: kimi config: no kimi config"))
+        self.assertEqual((r.exit_code, r.reason), (75, "sandbox: kimi config: line 1: not a key line"))
         self.assertIsNone(self.fake.argv)
+
+    # ---- the kimi seat login (spec addendum, S8) ----
+
+    def test_kimi_without_a_login_refuses_no_login(self):
+        self.kimi()
+        import shutil
+        shutil.rmtree(os.path.join(self.state, "seats", "logins"))
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason, r.ran), (75, "no login: run `bw seat login kimi`", False))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_old_link_to_the_user_login_refuses_no_login(self):  # migration
+        self.kimi()
+        user = os.path.join(self.home, ".kimi-code", "credentials")
+        os.makedirs(user)
+        Path(user, "fixture-login.json").write_text('{"access_token": "USER"}')
+        os.unlink(self.kimi_cred)
+        os.symlink(os.path.join(user, "fixture-login.json"), self.kimi_cred)
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason), (75, "no login: run `bw seat login kimi`"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_run_holds_the_login_lock_shared(self):
+        self.kimi()
+        from seats import login
+        seen = {}
+        real = self.fake.__call__
+
+        def look(argv, timeout, **kw):
+            if argv[0] not in ("git",) and not (len(argv) == 2 and argv[1] == "--version"):
+                with login.lock(self.state, "kimi", exclusive=True, wait=False) as held:
+                    seen["attack could start"] = held
+                with login.lock(self.state, "kimi", exclusive=False, wait=False) as held:
+                    seen["second run could start"] = held
+            return real(argv, timeout, **kw)
+        r = run.run_seat(self.config, self.state, "kimi", "review x", target=self.wt, run=look, say=self.said.append)
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(seen, {"attack could start": False, "second run could start": True})
+
+    def test_kimi_busy_while_the_attack_holds_the_login(self):
+        self.kimi()
+        from seats import login
+        with login.lock(self.state, "kimi", exclusive=True):
+            r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.ran), (75, False))
+        self.assertTrue(r.reason.startswith("busy"), r.reason)
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_run_removes_other_credential_entries(self):
+        self.kimi()
+        creds = os.path.dirname(self.kimi_cred)
+        Path(creds, "stale.tmp").write_text("x")
+        r = self.seat("kimi")
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(os.listdir(creds), ["fixture-login.json"])
+
+    def test_kimi_refreshed_credential_is_not_tampered(self):
+        self.kimi()
+        tmp = self.kimi_cred + ".new"
+        Path(tmp).write_text('{"access_token": "a2", "refresh_token": "r2", "expires_at": 2, "token_type": "Bearer"}')
+        os.rename(tmp, self.kimi_cred)
+        self.assertTrue(self.seat("kimi").ok)
+
+    def test_kimi_fifo_credential_refused_tampered(self):
+        self.kimi()
+        os.unlink(self.kimi_cred)
+        os.mkfifo(self.kimi_cred)
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason), (75, "sandbox: seat home tampered: credentials/fixture-login.json"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_run_never_opens_the_user_kimi_home(self):  # S9
+        self.kimi()
+        import test_seat_login as tsl
+        user = os.path.join(self.home, ".kimi-code")
+        os.makedirs(os.path.join(user, "credentials"))
+        Path(user, "config.toml").write_text(KIMI_SOURCE.read_text())
+        os.environ["KIMI_CODE_HOME"] = user
+        opened = tsl.forbid_opens(self, user)
+        r = self.seat("kimi")
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(opened, [])
 
     def test_kimi_seed_tampered_refuses(self):
         self.kimi()

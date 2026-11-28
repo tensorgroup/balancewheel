@@ -22,7 +22,7 @@ from lead.guard.review import safe
 from lead.paths import load_config, state_dir
 from lead.projects import resolve_project
 from metrics import store
-from seats import adapters, caps, grants, live, seed, sessions, verify
+from seats import adapters, caps, grants, kimiconf, live, login, seed, sessions, verify
 from seats import brief as seat_brief
 
 SeatResult = namedtuple("SeatResult",
@@ -235,7 +235,7 @@ class _Run:
                 # (verify.seat_home makes them; it raises OSError on a tampered home).
                 safe_home(self.state, self.seat)
                 # One read of the seeded texts per run: the key check and home() use this snapshot.
-                self.seed = verify.seed_texts(self.config, self.seat)
+                self.seed = verify.seed_texts(self.config, self.seat, self.state)
                 error = self.seed[1]
                 why = (f"sandbox: {safe(verify.config_reason({'runtime': self.runtime, 'seed': f'error: {error}'}))}"
                        if error else self.unverified())  # before the attack-token skip: no stale seed runs
@@ -273,7 +273,18 @@ class _Run:
             return self.refuse("busy", wt)
 
     def home(self, project):
-        """Step 5: the seat home and the scratch dir, removed at the end."""
+        """Step 5: the seat home and the scratch dir, removed at the end. A seat with its own login holds
+        that login's lock shared for the whole run (S4): the attack's copy-back and `bw seat login` wait
+        for it, and a run started while they hold it is refused as busy."""
+        if not self.adapter.own_login:
+            return self._home(project)
+        with login.lock(self.state, self.seat, exclusive=False, wait=False) as held:
+            if not held:
+                return self.refuse("busy: the seat login is in use (bw seat verify or bw seat login)",
+                                   project.worktree)
+            return self._home(project)
+
+    def _home(self, project):
         wt = project.worktree
         try:
             home = safe_home(self.state, self.seat)
@@ -286,6 +297,10 @@ class _Run:
                 return self.refuse(f"sandbox: seat seed: {safe(e.strerror or e)}", wt)
             adapters.make_code_dirs(self.runtime, home)  # again: an attack run skips the seat key
             adapters.scrub_dirs(self.runtime, home)  # nothing a run left to run as code persists
+            if self.adapter.own_login:  # S8: exactly the one login file the seeded config names
+                login.check_run(home, kimiconf.credential_id(self.seed[0]["config.toml"], self.s["model"]))
+        except login.NoLogin:
+            return self.refuse(login.hint(self.seat), wt)
         except (Tampered, OSError) as e:
             return self.refuse(f"sandbox: seat home tampered: {safe(e)}", wt)
         try:
@@ -426,7 +441,7 @@ def run_seat(config, state, seat, prompt, *, target=None, brief=False, brief_fil
     if why:
         refused = attempt.refuse("usage cap")
         return stand_in(why) if can_stand_in else refused
-    missing = adapters.login_missing(s["runtime"], os.environ)
+    missing = adapters.login_missing(config, state, seat, os.environ)
     if missing:
         return attempt.refuse(missing)
     result = attempt.locked()

@@ -1,5 +1,5 @@
-"""`bw seat <id>`, `bw seat list`, and `bw seat verify`: the command line over `seats.run.run_seat` and
-`seats.verify.verify_seat`.
+"""`bw seat <id>`, `bw seat list`, `bw seat verify`, and `bw seat login`: the command line over
+`seats.run.run_seat`, `seats.verify.verify_seat`, and `seats.login.login`.
 
 stdout holds the answer text only. stderr holds `bw seat:` lines. Exit statuses: the CLI's own status,
 124 on the wall-clock cap, 75 when bw refuses or cannot start the seat, 143 after SIGTERM, 2 on a usage
@@ -8,6 +8,7 @@ error or an unknown seat id.
 import argparse
 import json
 import signal
+import subprocess
 import sys
 import time
 
@@ -15,7 +16,7 @@ from lead import proc, runs
 from lead.paths import write_json_atomic
 from metrics.config import SEAT_NAME
 from panel.state import PANEL_ID
-from seats import caps, verify
+from seats import adapters, caps, login, verify
 from seats import run as seat_run
 
 USAGE_ERROR = 2
@@ -149,6 +150,32 @@ def _verify_changed(config, state, run, out):
     return 1 if failed else 0
 
 
+def _terminal_login(argv, env, cwd) -> int:
+    """Run the CLI's own login on this terminal: stdin, stdout, and stderr are inherited, so its
+    device code and prompts reach the user."""
+    return subprocess.run(argv, env=env, cwd=cwd).returncode
+
+
+def _login(argv, config, state, out, err, login_run):
+    """`bw seat login <id> [--region R]`: the seat's own login (kimi seats only, for now)."""
+    p = _Parser(prog="bw seat login", allow_abbrev=False)
+    p.add_argument("seat", metavar="id")
+    p.add_argument("--region", choices=["global", "mainland-cn"])
+    try:
+        a = p.parse_args(argv)
+    except _Usage as e:
+        _line(err, f"usage error: {e}")
+        return USAGE_ERROR
+    if a.seat not in config["seats"]:
+        _line(err, f"unknown seat {a.seat!r}; configured: {', '.join(config['seats'])}")
+        return USAGE_ERROR
+    runtime = config["seats"][a.seat]["runtime"]
+    if not adapters.SEAT_ADAPTERS[runtime].own_login:
+        _line(err, f"{a.seat} uses its CLI's own login ({runtime}); `bw seat login` is for kimi seats only")
+        return USAGE_ERROR
+    return login.login(config, state, a.seat, region=a.region, run_login=login_run or _terminal_login, out=out)
+
+
 def _on_sigterm(signum, frame):
     raise SystemExit(seat_run.INTERRUPTED)
 
@@ -163,12 +190,16 @@ def _install_sigterm():
     return signal.SIG_DFL if previous is None else previous
 
 
-def main(argv, config, state, run=proc.run, out=sys.stdout, err=sys.stderr) -> int:
+def main(argv, config, state, run=proc.run, out=sys.stdout, err=sys.stderr, login_run=None) -> int:
+    """`login_run(argv, env, cwd) -> status`: how `bw seat login` runs the CLI's login (default: on
+    this terminal)."""
     argv = list(argv)
     if argv and argv[0] == "list":
         return _list(argv[1:], config, state, run, out, err)
     if argv and argv[0] == "verify":
         return _verify(argv[1:], config, state, run, out, err)
+    if argv and argv[0] == "login":
+        return _login(argv[1:], config, state, out, err, login_run)
     try:
         a = _parser().parse_args(argv)
     except _Usage as e:
@@ -179,7 +210,7 @@ def main(argv, config, state, run=proc.run, out=sys.stdout, err=sys.stderr) -> i
     if not a.prompt.strip():
         _line(err, "usage error: the prompt is empty")
         return USAGE_ERROR
-    if a.seat not in config["seats"] or a.seat in ("list", "verify"):
+    if a.seat not in config["seats"] or a.seat in ("list", "verify", "login"):
         _line(err, f"unknown seat {a.seat!r}; configured: {', '.join(config['seats'])}")
         return USAGE_ERROR
 

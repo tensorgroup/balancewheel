@@ -2,20 +2,20 @@
 // Regenerate and open: python3 docs/usage-map/generate.py --open
 window.USAGE_MAP_DATA = {
  "generatedAt": "2026-11-28T07:40:32-08:00",
- "commit": "ce1abdc",
+ "commit": "94e6a0f",
  "stats": [
   {
-   "n": 34,
+   "n": 35,
    "label": "bw commands",
    "target": "commands"
   },
   {
-   "n": 86,
+   "n": 87,
    "label": "modules",
    "target": "code"
   },
   {
-   "n": 2754,
+   "n": 2865,
    "label": "tests",
    "target": "code"
   },
@@ -359,6 +359,21 @@ window.USAGE_MAP_DATA = {
        "flags": [
         {
          "name": "--all"
+        }
+       ],
+       "file": "bin/bw"
+      },
+      {
+       "id": "cmd:seat.login",
+       "name": "seat login",
+       "title": "bw seat login <id> [--region R]",
+       "tone": "command",
+       "kindLabel": "bw command",
+       "desc": "log a kimi seat in with its own Kimi login (once; interactive)",
+       "usage": "bw seat login <id> [--region R]",
+       "flags": [
+        {
+         "name": "--region"
         }
        ],
        "file": "bin/bw"
@@ -941,7 +956,7 @@ window.USAGE_MAP_DATA = {
        "name": "sandbox",
        "title": "lead/sandbox.py",
        "tone": "module",
-       "detail": "366 lines",
+       "detail": "371 lines",
        "kindLabel": "Module",
        "desc": "sandbox.py \u2014 bw sandbox: OS-level containment for leads that have none of their own (pi, Kimi).",
        "file": "lead/sandbox.py"
@@ -1365,7 +1380,7 @@ window.USAGE_MAP_DATA = {
        "name": "adapters",
        "title": "seats/adapters.py",
        "tone": "module",
-       "detail": "826 lines",
+       "detail": "810 lines",
        "kindLabel": "Module",
        "desc": "Headless seat adapters: how bw runs each review CLI and reads what it prints.",
        "file": "seats/adapters.py"
@@ -1395,9 +1410,9 @@ window.USAGE_MAP_DATA = {
        "name": "cli",
        "title": "seats/cli.py",
        "tone": "module",
-       "detail": "222 lines",
+       "detail": "253 lines",
        "kindLabel": "Module",
-       "desc": "`bw seat <id>`, `bw seat list`, and `bw seat verify`: the command line over `seats.run.run_seat` and",
+       "desc": "`bw seat <id>`, `bw seat list`, `bw seat verify`, and `bw seat login`: the command line over",
        "file": "seats/cli.py"
       },
       {
@@ -1405,7 +1420,7 @@ window.USAGE_MAP_DATA = {
        "name": "grants",
        "title": "seats/grants.py",
        "tone": "module",
-       "detail": "330 lines",
+       "detail": "335 lines",
        "kindLabel": "Module",
        "desc": "grants.py \u2014 the review-seat grants: what a seat may write and read, on top of lead.sandbox.",
        "file": "seats/grants.py"
@@ -1425,9 +1440,9 @@ window.USAGE_MAP_DATA = {
        "name": "kimiconf",
        "title": "seats/kimiconf.py",
        "tone": "module",
-       "detail": "367 lines",
+       "detail": "396 lines",
        "kindLabel": "Module",
-       "desc": "The kimi seat's config: one model and its provider, read from the user's kimi config.",
+       "desc": "The kimi seat's config: one model and its provider, read from the config of the seat's own login.",
        "file": "seats/kimiconf.py"
       },
       {
@@ -1441,11 +1456,21 @@ window.USAGE_MAP_DATA = {
        "file": "seats/live.py"
       },
       {
+       "id": "mod:seats/login",
+       "name": "login",
+       "title": "seats/login.py",
+       "tone": "module",
+       "detail": "357 lines",
+       "kindLabel": "Module",
+       "desc": "The seat's own login, for a CLI whose login is one file (kimi): `bw seat login`, the check before",
+       "file": "seats/login.py"
+      },
+      {
        "id": "mod:seats/run",
        "name": "run",
        "title": "seats/run.py",
        "tone": "module",
-       "detail": "573 lines",
+       "detail": "588 lines",
        "kindLabel": "Module",
        "desc": "One seat run: the brief, the session, the OS sandbox, the cap, one stand-in hop, and the usage row.",
        "file": "seats/run.py"
@@ -1455,9 +1480,9 @@ window.USAGE_MAP_DATA = {
        "name": "seed",
        "title": "seats/seed.py",
        "tone": "module",
-       "detail": "144 lines",
+       "detail": "223 lines",
        "kindLabel": "Module",
-       "desc": "Writing a seat's seeded files (kimi's generated config.toml) into its home before a run.",
+       "desc": "Writing a seat's seeded files (kimi's generated config.toml) into its home before a run, and the",
        "file": "seats/seed.py"
       },
       {
@@ -1475,7 +1500,7 @@ window.USAGE_MAP_DATA = {
        "name": "verify",
        "title": "seats/verify.py",
        "tone": "module",
-       "detail": "651 lines",
+       "detail": "680 lines",
        "kindLabel": "Module",
        "desc": "This module keeps the seat verification state: reachable seats, seat keys, passes, and tokens.",
        "file": "seats/verify.py"
@@ -3190,6 +3215,11 @@ window.USAGE_MAP_DATA = {
   },
   {
    "from": "cmd:seat.verify",
+   "to": "mod:seats/cli",
+   "label": "implemented in"
+  },
+  {
+   "from": "cmd:seat.login",
    "to": "mod:seats/cli",
    "label": "implemented in"
   },

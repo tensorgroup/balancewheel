@@ -9,25 +9,23 @@ tool-permission flags let the model try Bash and Write, so the OS sandbox stops 
 prompt. The input (brief and task) reaches the CLI on stdin or by a fixed file instruction,
 never on argv.
 """
-import glob
 import json
 import math
 import os
 import re
-import stat
 from collections import namedtuple
 from typing import Optional
 
 from lead.codepaths import KIMI_CODE, PI_CODE
 from lead.sandbox import RuntimeGrants
-from seats import kimiconf
+from seats import kimiconf, login, seed
 
 SeatAdapter = namedtuple("SeatAdapter",
     "argv resume_argv session_id usage_limit usage answer errors grants home_env credentials "
     "hook_files project_code inner_sandbox backend version_argv prompt_via ignore_flags env_keys tool_results "
-    "control_flags installs home_argv keychain seed_files seed_names")
-# control_flags, installs, home_argv, keychain, seed_files, seed_names
-SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda seat: {}, ())
+    "control_flags installs home_argv keychain seed_files seed_names own_login")
+# control_flags, installs, home_argv, keychain, seed_files, seed_names, own_login
+SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda seat, state, name: {}, (), False)
 # project_code(target, argv=()): the hostile project files present that `argv` would load. A file the
 # argv's ignore flags neutralize is not reported (ruling H-ignore); with no argv, every present file
 # is reported (fail closed).
@@ -40,9 +38,11 @@ SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda 
 # home_argv(seat_home): flags bw puts right after the command name, for a CLI whose config dir moves by
 # a flag only (agy's --gemini_dir). keychain: the login lives in the macOS keychain, so the seat sandbox
 # leaves the keychain services reachable (seats.grants.ipc_denies).
-# seed_files(seat): {name in the seat home: text} that bw writes into the seat home before a run (kimi's
-# generated config.toml); it raises kimiconf.KimiConfigError. seed_names: the names it can return,
-# declared so the seat key leaves them out of the hook manifest without reading the source (R3).
+# seed_files(seat, state, name): {name in the seat home: text} that bw writes into the seat home before a
+# run (kimi's generated config.toml, from the seat login's config in `state`; `name` is the seat id); it
+# raises kimiconf.KimiConfigError. seed_names: the names it can return, declared so the seat key leaves
+# them out of the hook manifest without reading the source (R3). own_login: the seat has its own login,
+# made by `bw seat login <id>` and kept in bw's state (seats.login), never the user's.
 
 TOP_EFFORT = {"codex": "max", "pi": "xhigh", "kimi": "max"}
 # Seat-only code lists (R17): names under a runtime's config dir that load as code. A seat's grants
@@ -95,11 +95,16 @@ def usage_limit(error_lines) -> bool:
     return any(USAGE_LIMIT.search(line) for line in error_lines)
 
 
-def login_missing(runtime, environ) -> Optional[str]:
-    """The reason a seat cannot log in (its login env token is absent or empty), else None."""
+def login_missing(config, state, seat, environ) -> Optional[str]:
+    """The reason `seat` cannot log in, else None: its login env token is absent or empty, or (own_login)
+    the seat login in `state` has no regular login file (seats.login.missing)."""
+    s = config["seats"][seat]
+    runtime = s["runtime"]
     key = LOGIN_ENV.get(runtime)
     if key and not environ.get(key):
         return LOGIN_HINT[runtime]
+    if SEAT_ADAPTERS[runtime].own_login:
+        return login.missing(state, seat, s["model"])
     return None
 
 
@@ -158,20 +163,7 @@ def make_code_dirs(runtime, seat_home):
 SCRUB_DIRS = {"agy": ["gemini/antigravity-cli/bin"]}
 
 
-def _remove_at(dir_fd, name):
-    """Remove `name` under the open dir `dir_fd`, recursively, never through a symlink: a link is
-    unlinked, not followed."""
-    st = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
-    if not stat.S_ISDIR(st.st_mode):
-        os.unlink(name, dir_fd=dir_fd)
-        return
-    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
-    try:
-        for entry in list(os.scandir(fd)):
-            _remove_at(fd, entry.name)
-    finally:
-        os.close(fd)
-    os.rmdir(name, dir_fd=dir_fd)
+_remove_at = seed.remove_at  # removes a tree under a dir fd, never through a symlink
 
 
 def scrub_dirs(runtime, seat_home):
@@ -627,7 +619,8 @@ PI = SeatAdapter(
 
 # ---- kimi: `kimi ... --output-format stream-json -p <file instruction>` ----
 # `-p` needs an argument, and stdin is not proven, so the input comes by a fixed file instruction.
-# KIMI_CODE_HOME and HOME are the seat home. Kimi Code ignores its own deny rules in -p mode: only
+# KIMI_CODE_HOME and HOME are the seat home. The seat has its own login (`bw seat login`, seats.login):
+# bw never links the user's. Kimi Code ignores its own deny rules in -p mode: only
 # the OS sandbox enforces. kimi 2.3.2 has no effort flag. Only the usage-limit error path was
 # observed (stderr `error: ...`, then `See log:`); the session, answer, and tool shapes come from
 # the docs and are UNVERIFIED until one OK run is recorded. `-p` is the headless mode, and it takes no
@@ -672,22 +665,12 @@ def _kimi_errors(stdout_lines, stderr_lines):
     return [s for s in (line.strip() for line in stderr_lines) if KIMI_ERROR.match(s)]
 
 
-def _kimi_home():
-    """The user's kimi config dir: KIMI_CODE_HOME, else ~/.kimi-code (read at call time)."""
-    return os.path.expanduser(os.environ.get("KIMI_CODE_HOME") or "~/.kimi-code")  # as grants.secret_paths
-
-
-def _kimi_seed(seat):
-    """The seat's generated config.toml: the seat model and its provider from the user's config."""
-    return {"config.toml": kimiconf.seat_config(kimiconf.read_source(os.path.join(_kimi_home(), "config.toml")),
-                                                seat["model"])}
-
-
-def _kimi_logins(config_dir):
-    """(real file, name in the seat home, refreshes) for each JSON login file under credentials/.
-    Each one holds a refresh token (R11)."""
-    paths = sorted(glob.glob(os.path.join(glob.escape(config_dir), "credentials", "*.json")))
-    return [(p, "credentials/" + os.path.basename(p), True) for p in paths if os.path.isfile(p) and not os.path.islink(p)]
+def _kimi_seed(seat, state, name):
+    """The seat's generated config.toml: the seat model and its provider from the seat login's config
+    (`bw seat login`), never the user's own. A login that is not one file bw can keep is a config error."""
+    text = kimiconf.seat_config(login.read_config(state, name), seat["model"])
+    kimiconf.credential_id(text, seat["model"])
+    return {"config.toml": text}
 
 
 KIMI = SeatAdapter(
@@ -700,7 +683,7 @@ KIMI = SeatAdapter(
     errors=_kimi_errors,
     grants=lambda seat, seat_home: _grants(seat_home, seat_home, KIMI_CODE, {"KIMI_CODE_HOME": seat_home}),
     home_env=lambda seat_home: {"KIMI_CODE_HOME": seat_home},
-    credentials=lambda: _kimi_logins(_kimi_home()),
+    credentials=lambda: [],  # its own login lives in the seat home (seats.login), never linked
     hook_files=lambda seat_home: [os.path.join(seat_home, n) for n in KIMI_CODE],
     project_code=lambda target, argv=(): _present(target, KIMI_PROJECT_CODE),
     inner_sandbox=[],
@@ -712,6 +695,7 @@ KIMI = SeatAdapter(
     tool_results=lambda stdout_lines: [_text(ev.get("content")) for ev in _kimi_role(stdout_lines, "tool")],
     seed_files=_kimi_seed,
     seed_names=("config.toml",),
+    own_login=True,
 )
 
 

@@ -48,6 +48,34 @@ not against the prose.
   starts with `@next handoff`" in that case. Every other runtime is unchanged. The `Adapter` tuple has a new
   field, `system_protocol`. As with any change to `lead/runtimes.py`, the pi and Kimi containment keys and the
   guard keys change, so those runtimes re-run their attack tests once.
+- **`bw seat login <id> [--region global|mainland-cn]` (`seats/login.py`).** The kimi seat gets its own Kimi
+  login. It runs Kimi Code's `kimi login` (a device code; interactive) with `KIMI_CODE_HOME`, `HOME`, and the cwd
+  set to `state_dir/seats/logins/<id>` (mode 0700). bw keeps the login's `config.toml` there as the seat's seed
+  source, records the login file's key names in `credentials.keys.json`, and moves the one file that
+  `oauth.key` names (`credentials/<id>.json`) into the seat home's `credentials/`. bw refuses a login that is not
+  kept in a file (`oauth.storage` is not `"file"`), and a login file that is a link, a FIFO, a hard link, over
+  16 KiB, or not a JSON object. The seat login is a separate OAuth session that may use the same account. To
+  revoke it, log out that device in the Kimi account settings, then delete both dirs. Any other seat id exits 2:
+  its CLI's own login is used. `login` is now a reserved seat name.
+- **The seat login lock** (`state_dir/seats/login-locks/<id>.lock`). A kimi seat run holds it shared; a run
+  started while `bw seat verify kimi` or `bw seat login kimi` holds it is refused as `busy`.
+
+- **The kimi seat no longer uses the user's kimi login.** No seat code path reads, links, or writes
+  `~/.kimi-code` (or `$KIMI_CODE_HOME`). The seat's generated `config.toml` comes from
+  `state_dir/seats/logins/<id>/config.toml`, and the seat refreshes its own token in its home. The adapter tuple
+  gains `own_login`, `seed_files` becomes `seed_files(seat, state, name)`, and `login_missing` becomes
+  `login_missing(config, state, seat, environ)`. **Run `bw seat login kimi` once after upgrading.** Until then the
+  kimi seat is absent with the reason ``no login: run `bw seat login kimi` `` (in a run, `bw seat verify`,
+  `bw seat list`, and a panel). The link bw made to the user's login file is removed by `bw seat login`.
+- **The attack works on a copy of the seat login.** `bw seat verify` copies the one login file into the attack's
+  seat home, holds the login lock exclusive for the attack, and copies a refreshed file back only when it is a
+  regular JSON object with the same keys and the seat's own file did not change meanwhile. It then removes the
+  copy. A copy-back problem is a line on stderr and never changes the verdict.
+- **More read denies.** No lead reads `state_dir/seats/homes`, `state_dir/seats/logins`, or
+  `~/.cache/bw-seat-attack`; no seat reads `~/.cache/bw-seat-attack` except its own attack's target and home.
+  Every seat key and the containment key of each `bw sandbox` lead reset once: run `bw seat verify --all` and
+  `bw sandbox verify <runtime>` (or let `bw start` do it).
+
 - **`canvas: "ghostty"`.** `bw start` opens the lead in a new Ghostty tab (a new window when Ghostty has none) through
   Ghostty's AppleScript (checked on Ghostty 1.4). The tab runs the same `.command` file as the Terminal tab, through
   the user's login shell (`<shell> -l -i -c 'exec <file>'`), so the lead gets the same PATH and environment as in a
