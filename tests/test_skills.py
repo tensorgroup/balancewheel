@@ -62,6 +62,12 @@ SKILLS_DIFF = "Show the human the diff of skills/."
 SKILLS_YES = "Wait for the human's yes on the diff of skills/."
 RESTORE_YES = "A restore replaces whole directories, so it needs the human's yes."
 CLONE_BACK = "Ask the human before you return the clone to the backup's commit."
+FIX_YES = "Wait for the human's yes on the fix."
+FIX_WRITE = "Write the approved fix."
+DRAFT_DIR = 'tmp=$(mktemp -d) && cp ~/.config/balancewheel/config.json "$tmp/config.json"'
+CHECKOUT_MAIN = "`git -C ~/.local/share/balancewheel checkout -B main <commit>`"
+MAIN_ANCESTOR = "git -C ~/.local/share/balancewheel merge-base --is-ancestor main <commit>"
+DIRTY_STOP = "On a line that says the clone had uncommitted changes then, show the line. Then stop for the human."
 
 REQUIRED = {
     "bw-setup": [
@@ -114,6 +120,8 @@ REQUIRED = {
         EXIT_0,
         NOT_A_PASS,
         CHANGE_YES,
+        FIX_YES,
+        "Remove the draft directory after the last write, and on a no.",
         "Show the human the backup directory.",
         "Report with evidence: the command output, never your own account.",
     ],
@@ -126,7 +134,12 @@ REQUIRED = {
         EXIT_0,
         NOT_A_PASS,
         "Never fetch again between the yes and the move.",
-        "Tell the human to run bw start; do not run it.",
+        "Tell the human to run bw start.",
+        "Do not run bw start yourself.",
+        "On a non-zero exit, show the human the local main commits that the move would drop. Then stop.",
+        DIRTY_STOP,
+        "A no: leave the clone as it is.",
+        "A mismatch: show the line to the human. Then stop.",
         "Never run bw start with --no-verify.",
         "Only the inside file may exist.",
         "Report with evidence: the command output, never your own account.",
@@ -170,6 +183,8 @@ REQUIRED_COMMANDS = {
         "~/.local/share/balancewheel/setup/backup.sh",
         "bw sandbox verify <runtime>",
         "bw guard verify pi",
+        DRAFT_DIR,
+        'rm -r "$tmp"',
     ],
     "bw-maintain": [
         "bw seat list --json",
@@ -189,6 +204,8 @@ REQUIRED_COMMANDS = {
         "git -C ~/.local/share/balancewheel merge-base --is-ancestor HEAD <commit>",
         "git -C ~/.local/share/balancewheel merge --ff-only <commit>",
         "git -C ~/.local/share/balancewheel checkout -B main <commit>",
+        MAIN_ANCESTOR,
+        "git -C ~/.local/share/balancewheel log --oneline <commit>..main",
         "~/.local/share/balancewheel/setup/restore.sh --list",
         "~/.local/share/balancewheel/setup/restore.sh --dry-run <stamp>",
         "~/.local/share/balancewheel/setup/restore.sh <stamp>",
@@ -239,24 +256,37 @@ GATES = [
     ("bw-configure", "`~/.local/share/balancewheel/setup/backup.sh`", CHANGE_WRITE),
     ("bw-configure", ROSTER_YES, CHANGE_WRITE),
     ("bw-configure", CHANGE_YES, CHANGE_WRITE),
+    ("bw-configure", DRAFT_DIR, CHANGE_WRITE),
+    # A config-error fix is drafted in the copy, shown, and approved before it is written.
+    ("bw-configure", FIX_YES, FIX_WRITE),
+    ("bw-configure", CHANGE_WRITE, 'rm -r "$tmp"'),
     # bw-maintain: the skills diff and its yes come before each move of the clone; the ancestor check too.
     ("bw-maintain", SKILLS_DIFF, "merge --ff-only"),
     ("bw-maintain", SKILLS_YES, "merge --ff-only"),
-    ("bw-maintain", SKILLS_YES, "checkout -B main"),
-    ("bw-maintain", "merge-base --is-ancestor", "merge --ff-only"),
-    ("bw-maintain", "merge-base --is-ancestor", "checkout -B main"),
+    ("bw-maintain", SKILLS_YES, CHECKOUT_MAIN),
+    ("bw-maintain", "merge-base --is-ancestor HEAD", "merge --ff-only"),
+    ("bw-maintain", "merge-base --is-ancestor HEAD", CHECKOUT_MAIN),
+    # A detached HEAD: local main commits that the reset would drop stop the move.
+    ("bw-maintain", MAIN_ANCESTOR, CHECKOUT_MAIN),
     ("bw-maintain", "`~/.local/share/balancewheel/setup/backup.sh`", "fetch origin"),
     ("bw-maintain", "status --porcelain", "fetch origin"),
     ("bw-maintain", RESTORE_YES, "`~/.local/share/balancewheel/setup/restore.sh <stamp>`"),
     ("bw-maintain", "restore.sh --dry-run <stamp>", "`~/.local/share/balancewheel/setup/restore.sh <stamp>`"),
     ("bw-maintain", CLONE_BACK, "run the printed checkout line"),
+    ("bw-maintain", DIRTY_STOP, "run the printed checkout line"),
+    ("bw-maintain", "A mismatch: show the line to the human. Then stop.", "run the printed checkout line"),
+    ("bw-maintain", "run the section 3 clean check again", "run the printed checkout line"),
     ("bw-maintain", ROSTER_YES, "Make the change with the bw-configure skill."),
 ]
 # The only commands a skill may run that change the human's git index, each behind its GATES entry. A command
 # with a GIT_INDEX_FILE= prefix writes a throwaway index and is not listed.
-ALLOWED_INDEX_WRITES = {"bw-new-project": ["git add -- <file>...", 'git commit -m "<message>" -- <file>...']}
-INDEX_WRITE_RE = re.compile(r"^((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)git\s+(?:add|rm|mv|reset|stash|restore|checkout"
-                            r"|update-index|read-tree)\b|^((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)git\s+commit(?![\w-])")
+ALLOWED_INDEX_WRITES = {"bw-new-project": ["git add -- <file>...", 'git commit -m "<message>" -- <file>...'],
+                        "bw-maintain": [CHECKOUT_MAIN.strip("`")]}
+# `-C <path>` and `-c <key=value>` before the subcommand do not hide a write.
+GIT_OPTS = r"git\s+(?:-[Cc]\s+\S+\s+)*"
+INDEX_WRITE_RE = re.compile(r"^((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)" + GIT_OPTS + r"(?:add|rm|mv|reset|stash|restore"
+                            r"|checkout|update-index|read-tree)\b|^((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)" + GIT_OPTS
+                            + r"commit(?![\w-])")
 # A flag the skills may name only to forbid it, in a prose sentence that says never.
 FORBIDDEN_FLAGS = ("--no-verify", "--changed")
 # Where the quoted output lines of a skill must exist, as string literals.
@@ -1117,11 +1147,14 @@ class SkillLint(unittest.TestCase):
         for bad in ("Run `git add -A`.", "Run `cd x && git add .`.", "Run `A=1 git stash`.", "Run `git reset`.",
                     "```sh\ngit add -A\n```", "Run `git commit -am x`.", "Run `true; git restore --staged x`.",
                     "Run `GIT_OPTIONAL_LOCKS=0 git add -A`.", 'Run `git commit --allow-empty -m "x"`.',
-                    'Run `git commit -m "x" -- a`.', "Run `cd x && git commit`."):
+                    'Run `git commit -m "x" -- a`.', "Run `cd x && git commit`.", "Run `git -C x add -A`.",
+                    "Run `git -C ~/r checkout main`.", "Run `git -C x reset --hard`.", 'Run `git -C x commit -m "y"`.',
+                    "Run `git -c core.x=1 -C x checkout -B main y`."):
             with self.subTest(text=bad):
                 self.assertNotEqual(user_index_writes(head + bad + "\n"), [])
         for good in ("Run `GIT_INDEX_FILE=$tmp/index git add -A`.", "Run `git status`.", "Run `git write-tree`.",
-                     'Run `git commit-tree "$(git mktree </dev/null)" -m "x"`.', "Run `git update-ref HEAD <id>`."):
+                     'Run `git commit-tree "$(git mktree </dev/null)" -m "x"`.', "Run `git update-ref HEAD <id>`.",
+                     "Run `git -C x status --porcelain`.", "Run `git -C x commit-tree y`.", "Run `git -C x fetch origin`."):
             with self.subTest(text=good):
                 self.assertEqual(user_index_writes(head + good + "\n"), [])
         text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))

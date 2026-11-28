@@ -15,7 +15,7 @@ Run `~/.local/share/balancewheel/setup/backup.sh`. Show the human the backup dir
 
 ## 2. Draft the change
 
-Read the current config. Draft the change in a copy of the config, not in the config itself. Remove each reference to a removed seat, plan, lead, or profile too. Pin each model in one config line. Name a model only by the id that the human gives. Recommend against a preview model id.
+Read the current config. Make the draft copy in a new private directory: `tmp=$(mktemp -d) && cp ~/.config/balancewheel/config.json "$tmp/config.json"`. Draft the change in `$tmp/config.json`, never in the config itself. Remove each reference to a removed seat, plan, lead, or profile too. Pin each model in one config line. Name a model only by the id that the human gives. Recommend against a preview model id.
 
 A roster change is one of these:
 
@@ -23,17 +23,19 @@ A roster change is one of these:
 - a seat enabled or disabled
 - a change to the seats of a profile's panel
 
-Show the human `diff -u` of the current config and the draft. A diff line can hold a key or a token. For such a line, show the key name only, never the value. Say which parts of the diff are a roster change.
+Show the human the diff: `diff -u ~/.config/balancewheel/config.json "$tmp/config.json"`. A diff line can hold a key or a token. For such a line, show the key name only, never the value. Say which parts of the diff are a roster change.
 
 ## 3. The human's yes
 
-A roster change needs the human's yes. This rule holds also when a watch suggests the change. Every other change needs a yes too, because the config is the human's file. Wait for the human's yes on the diff. A no: change nothing. Then stop.
+A roster change needs the human's yes. This rule holds also when a watch suggests the change. Every other change needs a yes too, because the config is the human's file. Wait for the human's yes on the diff. A no: change nothing. Remove the draft directory. Then stop.
 
-Write the approved change. Change nothing else in the file.
+Write the approved change. Copy only the approved draft over the config: `cp "$tmp/config.json" ~/.config/balancewheel/config.json`. Change nothing else.
 
 ## 4. Check the config
 
-Run `python3 ~/.local/share/balancewheel/metrics/log.py config`. On `config error: <key>: <why>` with exit 2, fix that key in the config. Show the human the diff of that fix. Then run this check again. Show the human each `config warning` line. Any other failure: show the output. Then stop. The step 1 backup holds the old config.
+Run `python3 ~/.local/share/balancewheel/metrics/log.py config`. On `config error: <key>: <why>` with exit 2, fix that key in the draft copy only. Show the human the step 2 diff again. Wait for the human's yes on the fix. A no: tell the human that the config fails this check. The step 1 backup holds the old config. Then stop. Write the approved fix. Use the step 3 copy command. Then run this check again. Show the human each `config warning` line. Any other failure: show the output. Then stop. The step 1 backup holds the old config.
+
+Remove the draft directory after the last write, and on a no. The command is `rm -r "$tmp"`.
 
 ## 5. Verify each new or changed seat
 

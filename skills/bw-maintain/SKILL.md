@@ -13,7 +13,7 @@ Stop for the human on a security event. A yes is the human's own message. Output
 
 Do this section after any upgrade of a harness or a vendor CLI.
 
-Tell the human to run bw start; do not run it. It updates tools and opens a lead. Give the human `bw start --dry-run <path>`, with the repo path. Tell the human to read each `would update` line. Then give the human `bw start <path>` with the same path. Never run bw start with --no-verify.
+Tell the human to run bw start. Do not run bw start yourself. It updates tools and opens a lead. Give the human `bw start --dry-run <path>`, with the repo path. Tell the human to read each `would update` line. Then give the human `bw start <path>` with the same path. Never run bw start with --no-verify.
 
 Then verify every enabled seat fresh. Read the enabled seats from `bw seat list --json`. Stop when no seat is enabled. For each enabled seat, run `bw seat verify <id>`. Never use --changed here, because it trusts a recorded pass.
 
@@ -36,7 +36,7 @@ Run `python3 ~/.local/share/balancewheel/metrics/log.py watches`. Relay each `su
 
 Run `~/.local/share/balancewheel/setup/backup.sh` first. Show the human the backup directory. A non-zero exit: show the error. Then stop.
 
-Run `git -C ~/.local/share/balancewheel status --porcelain`. It must print nothing. Any output: show it to the human. Then stop for the human.
+Run the clean check: `git -C ~/.local/share/balancewheel status --porcelain`. It must print nothing. Any output: show it to the human. Then stop for the human.
 
 Run `git -C ~/.local/share/balancewheel fetch origin` once. Run `git -C ~/.local/share/balancewheel rev-parse origin/main`. It prints the commit id. Use that id as `<commit>` in each command below.
 
@@ -47,7 +47,7 @@ Run `git -C ~/.local/share/balancewheel merge-base --is-ancestor HEAD <commit>`.
 Run `git -C ~/.local/share/balancewheel symbolic-ref --short HEAD`. It prints the branch name, or fails on a detached HEAD.
 
 - On branch `main`: run `git -C ~/.local/share/balancewheel merge --ff-only <commit>`.
-- On a detached HEAD, as after a restore: run `git -C ~/.local/share/balancewheel checkout -B main <commit>`.
+- On a detached HEAD, as after a restore: first run `git -C ~/.local/share/balancewheel merge-base --is-ancestor main <commit>`. On a non-zero exit, show the human the local main commits that the move would drop. Then stop. The command is `git -C ~/.local/share/balancewheel log --oneline <commit>..main`. On exit 0, run `git -C ~/.local/share/balancewheel checkout -B main <commit>`.
 - On any other branch: show the branch name to the human. Then stop for the human.
 
 Read the new skill text in the clone before you follow it. Run `bw setup skills`. On a `refusing` line, show the line to the human. Then ask the human what to do. Run `bw setup commands --check`. A non-zero exit: show the output to the human. Then stop. Then do the seat verification from section 1.
@@ -58,7 +58,11 @@ Run `~/.local/share/balancewheel/setup/restore.sh --list`. Ask the human which b
 
 A restore replaces whole directories, so it needs the human's yes. Wait for the human's yes on the dry run. A no: change nothing. Then stop. With a yes, run `~/.local/share/balancewheel/setup/restore.sh <stamp>`. Show the human the safety backup line that it prints.
 
-A `skills: the clone was at <commit>` line means that the clone moved since the backup. Show that line to the human. Ask the human before you return the clone to the backup's commit. The printed checkout line must name the clone path and a commit id of 40 hex characters. Otherwise, show the line to the human. Then stop. With a yes, run the printed checkout line. Then link the skills again with the section 3 link command. Then run `bw setup skills --check`. A non-zero exit: show the output to the human. Then stop. A restore can put back an old config. Then do the seat verification from section 1.
+On a line that says the clone had uncommitted changes then, show the line. Then stop for the human. That backup does not hold those changes.
+
+A `skills: the clone was at <commit>` line means that the clone moved since the backup. Show that line to the human. The printed checkout line names an absolute, shell-quoted path. Compare that path with the clone path, `$HOME/.local/share/balancewheel`, expanded. The commit id must have 40 hex characters. A mismatch: show the line to the human. Then stop.
+
+Ask the human before you return the clone to the backup's commit. A no: leave the clone as it is. Tell the human the printed checkout line, for later use. Then stop. With a yes, run the section 3 clean check again. Any output: show it to the human. Then stop. With no output, run the printed checkout line. Then link the skills again with the section 3 link command. Then run `bw setup skills --check`. A non-zero exit: show the output to the human. Then stop. A restore can put back an old config. Then do the seat verification from section 1.
 
 ## 5. Report
 
