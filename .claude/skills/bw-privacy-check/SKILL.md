@@ -9,7 +9,7 @@ This repo is public. The check keeps private text out of it. It stores private t
 
 ## 1. Scan the branch
 
-Run `python3 tests/privacy_check.py --files <paths>`. Take the paths from `git diff --name-only main...HEAD`. Add each untracked new file.
+Run `python3 tests/privacy_check.py --files <paths>`. Take the changed paths from `git diff --name-only main`. Take the new files from `git ls-files --others --exclude-standard`. Both commands cover edits that are not committed yet.
 
 ## 2. Fix each hit
 

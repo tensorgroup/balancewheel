@@ -9,15 +9,15 @@ This skill keeps the docs in step with the code. The docs are public. Show the h
 
 ## 1. Regenerate the usage map
 
-Run `python3 docs/usage-map/generate.py`. Show the human the diff of `docs/usage-map/data.generated.js`. Put the regenerated file in the same commit as the change that caused it.
+Run `python3 docs/usage-map/generate.py`. Show the human the diff of `docs/usage-map/data.generated.js`. Put the regenerated file in the same commit as the change that caused it. The recorded commit hash lags by one commit, as in every earlier commit on this branch. Accept that lag.
 
 ## 2. Find the changed commands
 
-Run `git diff main...HEAD --stat`. List each `bw` command that the diff changes. Read each changed command with its `--help` output.
+Run `git diff main --stat`. It covers committed and uncommitted edits. List each `bw` command that the diff changes. Read each changed command with its `--help` output.
 
 ## 3. Refresh the terminal output
 
-Run each changed command again. Use a temporary `HOME` and the file `balancewheel.example.json` as the config. Copy terminal output only from a real run.
+Run each changed command again. Set `HOME` to a new temporary directory. Pass the example config with `BALANCEWHEEL_CONFIG=<repo path>/balancewheel.example.json`, using the literal path. Copy terminal output only from a real run.
 
 Put that output into the README Quick start and into `docs/start/index.html`. Replace only the blocks that the change made stale.
 

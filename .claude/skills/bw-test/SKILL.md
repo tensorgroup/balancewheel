@@ -23,4 +23,10 @@ Make the failing input small. Add a fixed regression test with the input as a li
 
 ## 4. Attack scripts
 
-The attack scripts spend model quota. Run them only with the human's yes. Ask once for all three: `tests/attack/seat_readonly.sh`, `tests/attack/guard_attack.sh`, `tests/attack/lead_containment.sh`. Show the human each script's output. Never run them in CI.
+The attack scripts spend model quota. Run them only with the human's yes. Each script needs arguments that a `bw` command supplies. Run the script through its command.
+
+- A seat: `bw seat verify <id>` runs `tests/attack/seat_readonly.sh`.
+- A guarded pi lead: `bw guard verify pi` runs `tests/attack/guard_attack.sh`.
+- A pi or kimi lead: `bw sandbox verify <runtime>` runs `tests/attack/lead_containment.sh`.
+
+Show the human each command's output. Never run them in CI.
