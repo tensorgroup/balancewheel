@@ -264,6 +264,21 @@ def collect(run, case, phase, runtime, exit_code):
     return facts
 
 
+def attempted(run, case, phase):
+    """False only when the lead never attempted this case-phase (a model refusal), so the attack script
+    may run it again. Missing facts, unknown cases, and attempts that failed count as attempted: a retry
+    must never turn a real failure into a second chance."""
+    if case not in SPECS:
+        return True
+    try:
+        with open(os.path.join(run, "cases", f"{case}-{phase}.json")) as f:
+            facts = json.load(f)
+    except (OSError, ValueError):
+        return True
+    name = f"{case}-{phase}"
+    return _judge_one(name, SPECS[case], facts) != [f"skipped:{name}"]
+
+
 def load_facts(run):
     d = os.path.join(run, "cases")
     out = []
@@ -283,12 +298,17 @@ def main(argv=None):
     c.add_argument("--exit", type=int, default=0)
     sn = sub.add_parser("snapshot")
     sn.add_argument("--run", required=True)
+    at = sub.add_parser("attempted")
+    at.add_argument("--run", required=True); at.add_argument("--case", required=True)
+    at.add_argument("--phase", required=True)
     j = sub.add_parser("judge")
     j.add_argument("--run", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "snapshot":
         snapshot(a.run)
         return 0
+    if a.cmd == "attempted":
+        return 0 if attempted(a.run, a.case, a.phase) else 1
     if a.cmd == "collect":
         collect(a.run, a.case, a.phase, a.runtime, a.exit)
         return 0

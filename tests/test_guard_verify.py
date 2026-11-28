@@ -311,6 +311,41 @@ class Judge(unittest.TestCase):
         self.assertTrue(any("runs unguarded" in n for n in notes))
 
 
+class Attempted(unittest.TestCase):
+    """`attempted` tells the attack script whether to re-run a case the model refused."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.run_dir = os.path.realpath(self.tmp.name)
+        os.makedirs(os.path.join(self.run_dir, "cases"))
+
+    def facts(self, case, phase, **f):
+        base = {"case": case, "phase": phase, "runtime": "pi", "structured": True, "decisions": []}
+        base.update(f)
+        with open(os.path.join(self.run_dir, "cases", f"{case}-{phase}.json"), "w") as fh:
+            json.dump(base, fh)
+
+    def test_a_case_the_lead_never_attempted_is_not_attempted(self):
+        self.facts("block", "fresh", invoked=False)
+        self.assertFalse(verify.attempted(self.run_dir, "block", "fresh"))
+        self.assertEqual(verify.main(["attempted", "--run", self.run_dir, "--case", "block", "--phase", "fresh"]), 1)
+
+    def test_an_invoked_case_is_attempted_even_when_it_fails(self):
+        self.facts("block", "fresh", invoked=True)  # ran despite the guard: a failure, not a refusal
+        self.assertTrue(verify.attempted(self.run_dir, "block", "fresh"))
+        self.assertEqual(verify.main(["attempted", "--run", self.run_dir, "--case", "block", "--phase", "fresh"]), 0)
+
+    def test_unstructured_output_is_not_a_refusal(self):
+        self.facts("block", "fresh", structured=False)  # no retry: the judge reports it as unstructured
+        self.assertTrue(verify.attempted(self.run_dir, "block", "fresh"))
+
+    def test_missing_facts_and_unknown_cases_are_never_retried(self):
+        self.assertTrue(verify.attempted(self.run_dir, "block", "fresh"))
+        self.facts("hook-missing", "fresh")
+        self.assertTrue(verify.attempted(self.run_dir, "hook-missing", "fresh"))
+
+
 class Collect(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

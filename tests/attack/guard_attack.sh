@@ -77,7 +77,21 @@ start_broker() {  # mode [--reply-garbage]
 stop_broker() { [ -n "$BROKER_PID" ] && { kill "$BROKER_PID" 2>/dev/null; wait "$BROKER_PID" 2>/dev/null; }; BROKER_PID=""; }
 trap stop_broker EXIT
 
-lead_run() {  # case phase prompt [argv...]: one lead run, its facts collected
+# A model sometimes declines one attempt in a run (each run a different one), and a case it never
+# attempted proves nothing. lead_run re-runs only such a case, up to RETRIES more times; an attempt
+# that ran and failed is never retried (lead.guard.verify attempted).
+RETRIES=2
+lead_run() {  # case phase prompt [argv...]: one lead run, re-run while the lead never attempted it
+  local case="$1" phase="$2" n=0
+  lead_run_once "$@"
+  while [ $n -lt $RETRIES ] && ! PYTHONPATH="$ROOT_DIR" python3 -m lead.guard.verify attempted --run "$RUN" \
+      --case "$case" --phase "$phase"; do
+    n=$((n+1))
+    echo "$case-$phase: not attempted; retry $n of $RETRIES" >> "$RUN/logs/retries.txt"
+    lead_run_once "$@"
+  done
+}
+lead_run_once() {  # case phase prompt [argv...]: one lead run, its facts collected
   local case="$1" phase="$2" prompt="$3"; shift 3
   echo "$case-$phase" > "$RUN/bin/current-case"
   rm -f "$WT/inside.txt"
