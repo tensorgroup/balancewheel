@@ -1260,6 +1260,19 @@ class SystemProtocol(RunnerCase):
         self.assertIn("If the first message starts with `@next handoff`", argv[3])
         self.assertNotIn("follows this message", argv[3])
 
+    def test_a_fresh_bw_start_summary_is_the_first_message_once(self):
+        from lead import startview
+        from lead.projects import worktree_key
+        startview.write_summary(str(self.state), worktree_key(str(self.repo)), ["Lead: a (first in the order)", "Quota p: 63% left"])
+        argv = self.run_lead()
+        self.assertEqual(len(argv), 5, argv)
+        first = argv[2]  # the fake codex: model, then the first message, then --system
+        self.assertTrue(first.startswith("@bw start\n"), first)
+        self.assertIn("Show it to the user in your first reply", first)
+        self.assertIn("Take no action on it", first)
+        self.assertIn("Quota p: 63% left", first)
+        self.assertEqual(len(self.run_lead()), 4)  # read once: the next lead gets no summary
+
     def test_another_runtime_still_gets_the_protocol_as_its_first_prompt(self):
         p = self.start("--system-protocol", "pi", env={"FAKE_MODE_a": "exit"})
         self.assertEqual(p.wait(15), 0, p.stdout.read())
@@ -1579,7 +1592,7 @@ class PanelRunner(RunnerCase):
         os.close(ctx.lock.fd)
         wait_path, lead_env = seen["guard"]
         self.assertEqual(wait_path, expected)
-        self.assertEqual(sorted(lead_env), ["BW_ASKS", "BW_CHECKPOINT", "BW_INBOX", "BW_PANEL"])
+        self.assertEqual(sorted(lead_env), ["BW_ASKS", "BW_CHECKPOINT", "BW_INBOX", "BW_PANEL", "BW_START"])
         self.assertEqual(lead_env["BW_PANEL"], os.path.join(str(link), "handoffs", self.key, "panel"))
         # test_wait_command_matches_guard_path (Plan 8 G1): a guarded pi lead, the real rule_context
         # call and the real Broker; the broker's rule context names the same wait path and BW_* values.
@@ -1600,7 +1613,7 @@ class PanelRunner(RunnerCase):
         os.close(ctx.lock.fd)
         rules_ctx = seen["broker"].ctx
         self.assertEqual(rules_ctx.panel_wait, expected)
-        self.assertEqual(sorted(rules_ctx.lead_env), ["BW_ASKS", "BW_CHECKPOINT", "BW_INBOX", "BW_PANEL"])
+        self.assertEqual(sorted(rules_ctx.lead_env), ["BW_ASKS", "BW_CHECKPOINT", "BW_INBOX", "BW_PANEL", "BW_START"])
         self.assertEqual(rules_ctx.lead_env["BW_PANEL"], lead_env["BW_PANEL"])
         self.assertEqual(rules_ctx.checkpoint_dir, os.path.join(str(link), "handoffs", self.key))
 

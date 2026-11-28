@@ -26,7 +26,7 @@ arbiter that picks the windows and the pools apart) and caps, `bw sandbox`
 profiles and containment records, handoffs, runtime adapters, and the runner behind
 `bin/bw` (`bin/bw-statusline` records Claude quota). `cockpit/` is `bw cockpit`: a loopback-only,
 read-only server (`server.py`), its JSON views (`views.py`), and one vanilla-JS page (`page.html`). The starter is spread over `start.py`
-(`bw start`), `updates.py` (tool versions and parallel updates), `locks.py` (per-runtime
+(`bw start`), `bgchecks.py` (the lead checks it does not wait for), `startview.py` (its summary for the lead, `start.md`), `updates.py` (tool versions and parallel updates), `locks.py` (per-runtime
 locks), `verify.py` (re-verification on a pool), `orca.py` and `sqlite_ro.py` (Orca presence,
 sealed-copy settings, and its quota snapshot), `probes.py` (OpenRouter's key endpoint and the
 refresh that runs the probes with one Orca read; agy awaits its shape), `improve.py` (`bw improve`, suggestions from how the user works), `inbox.py` (leads' asks

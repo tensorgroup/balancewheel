@@ -74,6 +74,11 @@ class Handoff(unittest.TestCase):
             self.assertIn("every failure or verdict line, word for word", text)
             self.assertIn("the helper never decides whether a result is good", text)
 
+    def test_protocol_names_the_start_summary(self):
+        for text in (protocol_text(), protocol_text(system=True)):
+            self.assertIn("The file named in `BW_START` holds bw start's summary", text)
+            self.assertIn("When it shows a failed check, tell the user; take no other action on it.", text)
+
     def test_system_protocol_rewords_the_handoff_line(self):
         plain, system = protocol_text(), protocol_text(system=True)
         self.assertIn("If a handoff follows this message", plain)

@@ -268,14 +268,24 @@ once for each bw-contained lead runtime.
      `updates.min_interval_hours` (default 0: every start) skips a tool that was updated more
      recently than that (`skipped-interval`). `--no-update` skips this step and keeps the
      tools' last recorded history.
-  2. **re-verifies each lead runtime** whose containment key (pi, Kimi) or guard key (guarded
-     leads) changed, on a pool with one worker per runtime, starting as that tool's update
-     finishes. This runs whether or not anything updated, spends a little model quota, and
-     leaves a runtime `pending` with the reason when the test cannot run (plan capped,
-     version unreadable, agy's hook spike not done) or with `--no-verify`.
-  3. **reads and shows the quota** of every plan the profile touches (OpenRouter's key
-     endpoint and, for a plan that maps it, Orca's cache; see "Quota sources") and the lead it
-     would start.
+  2. **reads the quota** of every plan the profile touches (OpenRouter's key endpoint and, for a
+     plan that maps it, Orca's cache; see "Quota sources") and **decides the lead** first. The
+     Quota lines still print after the checks.
+  3. **re-verifies the lead's own runtime** when its containment key (pi, Kimi) or guard key
+     (guarded leads) changed, starting as that tool's update finishes, because no lead starts on
+     a key that nobody attacked. **Every other lead runtime is checked in the background** (since
+     2026-11-28): its Checks line says `<runtime> sandbox: checking in the background; the lead's
+     session gets the result`, and Also says `lead checks (<runtimes>): running in the background.
+     Log: <path>`. One background child runs at a time (`python3 -m lead.bgchecks`). It writes the
+     results to the lead's `start.md` and sends a desktop notification when a check failed. It skips
+     a key whose model declined the attack twice in the last 6 hours (`bw sandbox verify <runtime>`
+     tries again at once). With no lead to start, every runtime is checked in front, as before.
+     A check spends a little model quota, and leaves a runtime `pending` with the reason when the
+     test cannot run (plan capped, version unreadable, agy's hook spike not done) or with `--no-verify`.
+     `bw start` also writes its summary for the lead: `inbox-view/<worktree-key>/start.md` (the
+     lead's `BW_START`), with bw's own words only (the lead, quota, update results, checks, and
+     evidence paths). A new lead gets it once in its first message, as an `@bw start` block after any
+     handoff, and shows it to you in its first reply, so you can read it after the lead opens.
   4. **opens the worktree.** When stdin and stdout are terminals and the target is the worktree
      of your current directory (you gave no path, or a path inside it), it starts the lead **in
      this terminal**: it does every other step first, prints `starting here` on the lead line,

@@ -44,7 +44,7 @@ import tempfile
 import time
 import uuid
 
-from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, triage as triagemod
+from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, triage as triagemod
 from .handoff import build_handoff, checkpoint_dir, open_panels_section, protocol_text, split_prompt, write_first_prompt
 from .guard import broker as brk, gate, install as guard_install, judging, launch
 from .guard.launch import GuardUnavailable
@@ -59,6 +59,7 @@ import store  # noqa: E402
 from panel import channel as panel_channel, service as panelsvc, state as pstate  # noqa: E402
 
 REFUSED, LOCKED, UNVERIFIED, NO_LEADS, ALL_CAPPED, GUARD_UNAVAILABLE, START_FAILED = 2, 3, 4, 5, 6, 7, 8
+START_HEADER = "@bw start"  # bw start's summary in a new lead's first message (lead/startview.py)
 INGEST_EVERY_S = 1.0
 TRIAGE_PER_DRAIN = 2  # model calls in one drain: the poll loop waits at most this many times TRIAGE_KILL_S
 TRIAGE_KILL_S = 3.0
@@ -167,7 +168,7 @@ class Session:
         self.wait_path = os.path.realpath(os.path.join(self.view_root, "bw-panel-wait"))
         self.lead_env = {"BW_CHECKPOINT": os.path.join(cp_dir, "checkpoint.md"),
                          "BW_ASKS": inboxmod.asks_dir(ctx.state, key), "BW_INBOX": inboxmod.view_path(ctx.state, key),
-                         "BW_PANEL": self.request_dir}
+                         "BW_PANEL": self.request_dir, "BW_START": startview.path(ctx.state, key)}
         try:
             inboxmod.write_view(ctx.state, ctx.project.worktree_key)
         except OSError as e:
@@ -209,6 +210,12 @@ class Session:
         system = self.adapter.system_protocol
         protocol = protocol_text(ctx.config, ctx.project.profile, self.request_dir, self.view_root, self.wait_path,
                                  system=system)
+        # bw start's summary, once (lead/startview.py): after any handoff, which must stay first.
+        summary = startview.take_unread(ctx.state, ctx.project.worktree_key)
+        if summary:
+            block = (f"{START_HEADER}\nThis is bw start's summary. Show it to the user in your first reply, then "
+                     f"wait for the user. Take no action on it.\n\n{summary}")
+            handoff = f"{handoff}\n\n{block}" if handoff else block
         system_prompt, prompt = split_prompt(handoff, protocol, system)
         argv_prompt = prompt
         if self.adapter.prompt_mode == "file":

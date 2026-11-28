@@ -260,6 +260,26 @@ class Reverify(unittest.TestCase):
         with open(os.path.join(self.state, "caps", f"{plan}.json"), "w") as f:
             json.dump({"resets_at": resets_at, "window": "five_hour", "source": "statusline"}, f)
 
+    def test_a_key_the_model_declined_twice_waits_in_the_background_only(self):
+        # A model that always declines would cost two attack runs on every bw start.
+        run = FakeRun(SCRIPT_LINE)
+        verify.sandbox_verify(REVERIFY_CONFIG, self.state, "pi", run=run)
+        self.assertIn("pi", json.load(open(os.path.join(self.state, verify.DECLINED_STORE))))
+        bg = FakeRun(SCRIPT_LINE)
+        items = verify.reverify(REVERIFY_CONFIG, self.state, "pi", time.time(), run=bg, skip_declined=True)
+        box = [i for i in items if i.kind == "containment"][0]
+        self.assertEqual(box.state, "pending")
+        self.assertIn("declined the attack on this key", box.reason)
+        self.assertIn("bw sandbox verify pi", box.reason)
+        self.assertFalse([c for c in self.attacks(bg) if "lead_containment" in c[0][0]])
+        later = FakeRun(SCRIPT_LINE)  # after DECLINED_HOURS, or in front: attacked again
+        verify.reverify(REVERIFY_CONFIG, self.state, "pi", time.time() + verify.DECLINED_HOURS * 3600 + 1,
+                        run=later, skip_declined=True)
+        self.assertTrue([c for c in self.attacks(later) if "lead_containment" in c[0][0]])
+        front = FakeRun(SCRIPT_LINE)
+        verify.reverify(REVERIFY_CONFIG, self.state, "pi", time.time(), run=front)
+        self.assertTrue([c for c in self.attacks(front) if "lead_containment" in c[0][0]])
+
     def test_items_for_runtime(self):
         # containment from the lead first in a lead_order; guard from the guarded lead
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "pi"), [("containment", "lp2"), ("guard", "lp")])

@@ -408,6 +408,33 @@ not against the prose.
   and panels that were never logged (`panels-unlogged`). A seat absent for a usage cap, an unfinished
   verification, the reserved tier, a missing login, or a failed panel no longer counts against it.
 
+### Changed
+
+- **`bw start` checks only the chosen lead's runtime in front; the others run in the background, and
+  the lead gets the summary** (`lead/start.py`, `lead/bgchecks.py`, `lead/startview.py`, `lead/verify.py`,
+  `lead/runner.py`, `lead/protocol/checkpoint.md`). The user's call (2026-11-28, option A): start as soon
+  as possible, but never start a lead on a key that nobody attacked.
+  - `bw start` reads the quota and decides the lead before the checks. The Quota lines still print after
+    Checks. Only the lead's own runtime is re-verified in front. Every other lead runtime with a check
+    prints `<runtime> sandbox: checking in the background; the lead's session gets the result` under
+    Checks and `lead checks (<runtimes>): running in the background. Log: <state_dir>/start/bgchecks-log.txt`
+    under Also. With no lead to start, every runtime is checked in front, as before. `--dry-run` adds
+    ` in the background (not the lead's runtime)` to such a runtime's line.
+  - New `python3 -m lead.bgchecks --worktree-key K --runtime R...`: one child at a time
+    (`state_dir/start/bgchecks.lock`). It re-verifies each runtime, runs a due guard eval, writes the
+    results to the lead's `start.md`, and sends a desktop notification when a check failed.
+  - New `state_dir/containment-declined.json`: the key a model declined twice, and when.
+    `lead.verify.reverify(..., skip_declined=True)` (the background only) leaves that key pending for 6
+    hours, so a model that always declines does not cost two attack runs on every start.
+  - New `state_dir/inbox-view/<worktree-key>/start.md` (the lead's `BW_START`): bw start's summary in
+    bw's own words (the lead, quota rows, update results, checks, evidence paths; never a tool's or a
+    model's text), and a "Background checks" section that the child fills. `bw lead` passes it once
+    (`state_dir/start/<key>.unread`, at most 30 minutes old) to a new lead as an `@bw start` block after
+    any handoff: "Show it to the user in your first reply, then wait for the user. Take no action on it."
+    For a Claude Code lead, which had no first message without a handoff, this is now its first message.
+  - The lead protocol gains a line: read `BW_START` at each task boundary, and tell the user about a
+    failed check. `start.json`'s `verify` list holds a `background` item for each check sent there.
+
 ### Fixed
 
 - **`bw sandbox verify` runs the attack once more when the model declined it** (`lead/verify.py`, `lead/start.py`).

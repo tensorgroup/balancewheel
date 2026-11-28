@@ -21,7 +21,7 @@ from collections import namedtuple
 from . import containment, guard as guardpkg, proc, quota, sandbox
 from .guard import interactive, verify as guard_judge
 from .locks import RuntimeLock
-from .paths import ROOT, guarded as _guarded
+from .paths import ROOT, guarded as _guarded, read_json
 from .runtimes import ADAPTERS
 
 ATTACK_TIMEOUT = 900
@@ -31,6 +31,8 @@ REFUSAL_ONLY = {"too-few-os-denials", "inside-write-or-commit-failed"}  # what a
 KEY_CHANGED = "failed: key changed during the attack"
 REFUSED = "not recorded — a refusal by the model is inconclusive; re-run"
 SECOND_TRY = " (the model declined the first try)"
+DECLINED_STORE = "containment-declined.json"  # runtime -> the key a model declined twice, and when
+DECLINED_HOURS = 6  # a background check leaves such a key alone this long; a front check never does
 
 
 def _fail_tokens(stdout):
@@ -140,7 +142,10 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     both = msg + "\n" + again  # keep the first run's output and evidence path
     if ok:
         return ok, both + SECOND_TRY
-    return ok, both + (" (the model declined twice)" if again.endswith(REFUSED) else "")
+    if again.endswith(REFUSED) and first:
+        containment.record_pass(state, runtime, first[0], "", store=DECLINED_STORE)
+        return ok, both + " (the model declined twice)"
+    return ok, both
 
 
 def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interactive_check=False, tty_in=None,
@@ -201,7 +206,18 @@ def items_for_runtime(config, runtime) -> list:
     return out
 
 
-def _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok):
+def _declined(state, runtime, key, now):
+    """When a model declined the containment attack twice on `key` less than DECLINED_HOURS ago, the
+    time it did, else None."""
+    entry = (read_json(os.path.join(state, DECLINED_STORE), {}) or {}).get(runtime)
+    if isinstance(entry, dict) and entry.get("key") == key and isinstance(entry.get("ts"), (int, float)) \
+            and now - entry["ts"] < DECLINED_HOURS * 3600:
+        return entry["ts"]
+    return None
+
+
+def _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok, key=None,
+                    skip_declined=False):
     if not allow_run:
         return "--no-verify"
     if not version_ok:
@@ -210,13 +226,17 @@ def _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, ver
     cap = quota.read_caps(state, now).get(plan) if plan else None
     if cap:
         return f"plan {plan} capped until {time.ctime(cap['resets_at'])}"
+    declined = _declined(state, runtime, key, now) if skip_declined and kind == "containment" else None
+    if declined:
+        return (f"the model declined the attack on this key at {time.strftime('%H:%M', time.localtime(declined))}; "
+                f"run `bw sandbox verify {runtime}` to try again")
     if kind == "guard" and runtime == "agy" and not guardpkg.AGY_SPIKE_PASSED:
         return guardpkg.AGY_AWAITS
     return None
 
 
 def reverify(config, state, runtime, now, run=proc.run, allow_run=True, version_ok=True, on_attack=None,
-             on_lock_wait=None) -> list:
+             on_lock_wait=None, skip_declined=False) -> list:
     """`on_attack(runtime, [(kind, why)])` is called once, before the first attack test starts, when
     any key needs one (`why`: "never tested", "version changed", or "settings changed").
     `on_lock_wait(runtime)` is called before this blocks on the runtime's lock, which an update holds;
@@ -231,12 +251,12 @@ def reverify(config, state, runtime, now, run=proc.run, allow_run=True, version_
             lock.shared()
             if taken is not None:
                 taken()
-        return _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack)
+        return _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack, skip_declined)
     finally:
         lock.release()
 
 
-def _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack=None):
+def _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack=None, skip_declined=False):
     ad = ADAPTERS.get(runtime)
     plan = []  # (kind, lead_name, finished Item or None, attack, why)
     for kind, lead_name in items_for_runtime(config, runtime):
@@ -252,7 +272,7 @@ def _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack
         if containment.is_verified(state, runtime, key, store=store):
             plan.append((kind, lead_name, Item(runtime, kind, "verified", "key matches the recorded pass"), None, None))
             continue
-        why = _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok)
+        why = _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok, key, skip_declined)
         if why:
             plan.append((kind, lead_name, Item(runtime, kind, "pending", why), None, None))
             continue

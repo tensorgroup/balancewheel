@@ -126,6 +126,8 @@ class StartCase(unittest.TestCase):
         p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(seat_verify, "spawn_verify", return_value=True)  # never a real child
         self.spawn = p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(start.bgchecks, "spawn", return_value=True)  # never a real background child
+        self.bg = p.start(); self.addCleanup(p.stop)
         self.saved = {k: os.environ.get(k) for k in ("BW_ORCA_SUPPORT", "BW_CCSWITCH_DIR")}
         os.environ["BW_ORCA_SUPPORT"] = str(self.root / "no-orca")
         os.environ["BW_CCSWITCH_DIR"] = str(self.root / "no-cc-switch")
@@ -274,8 +276,9 @@ class StartCase(unittest.TestCase):
                 self.assertIn("export BALANCEWHEEL_CONFIG=" + shlex.quote(os.path.join(cwd, "conf", "c.json")), body)
                 self.assertIn("export BW_STATE_DIR=" + shlex.quote(os.path.join(cwd, "st")), body)
 
-    def test_quota_and_registry_read_a_fresh_clock_after_updates_and_attacks(self):
-        ticks = iter([NOW, NOW + 600, NOW + 1200])  # start, before step 4, before step 5
+    def test_the_lead_is_decided_before_the_checks_and_the_registry_reads_a_fresh_clock(self):
+        # Option A (2026-11-28): the decision picks which runtime is checked in front.
+        ticks = iter([NOW, NOW + 600, NOW + 1200])  # start (quota and decision), before step 5
         seen = {}
         real_refresh, real_ql, real_build = probes.refresh, start._quota_and_lead, start.registry.build
 
@@ -296,7 +299,7 @@ class StartCase(unittest.TestCase):
             code, out = self.start(FakeRun(orca="running"), verify=False, update=False, now=None,
                                    clock=lambda: next(ticks))
         self.assertEqual(code, 0, out)
-        self.assertEqual(seen, {"refresh": NOW + 600, "decide": NOW + 600, "registry": NOW + 1200})
+        self.assertEqual(seen, {"refresh": NOW, "decide": NOW, "registry": NOW + 600})
 
     def test_a_pinned_lead_outside_the_order_gets_its_plan_refreshed(self):
         self.config["plans"]["px"] = {"billing": "plan", "quota": "probe"}
@@ -1095,16 +1098,47 @@ class StartCase(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HOME": str(self.root)}):
             start.start(self.config, self.state, str(self.repo), run=run, out=buf, bw_path=self.bw, env=self.env,
                         now=NOW, update=False, width=100)
-        self.assertEqual(len(outs), 2)  # pi and kimi each ran an attack
-        wait_pi = ("  … testing the pi lead's sandbox. This takes about a minute and uses a little model quota, because "
+        self.assertEqual(len(outs), 1)  # the lead lp runs on pi: only pi is attacked in front
+        wait_pi = ("testing the pi lead's sandbox. This takes about a minute and uses a little model quota, because "
                    "pi's version changed since its last test. Please wait.")
-        wait_kimi = wait_pi.replace("pi's version changed since its last test", "kimi's sandbox has not been tested yet").replace("the pi", "the kimi")
-        flat = [" ".join(o.split()) for o in outs]  # the lines wrap at the width
-        wait_pi, wait_kimi = " ".join(wait_pi[4:].split()), " ".join(wait_kimi[4:].split())
-        self.assertTrue(all(wait_pi in o or wait_kimi in o for o in flat), flat)
-        self.assertTrue(any(wait_pi in o for o in flat) and any(wait_kimi in o for o in flat))
-        text = buf.getvalue()
-        self.assertEqual(text.count("Please wait."), 2)
+        self.assertIn(wait_pi, " ".join(outs[0].split()))
+        self.assertEqual(buf.getvalue().count("Please wait."), 1)
+
+    def test_only_the_leads_own_runtime_is_checked_in_front(self):
+        run = FakeRun()
+        code, out = self.tty_start(run)
+        argvs = [c[0] if isinstance(c, tuple) else c for c in run.calls]
+        attacked = [a for a in argvs if a and a[0].endswith(".sh")]
+        self.assertTrue(attacked, run.calls)
+        self.assertFalse([a for a in attacked if "kimi" in " ".join(a)], attacked)  # kimi waits for the background
+        self.assertIn("kimi sandbox: checking in the background; the lead's session gets the result",
+                      " ".join(out.split()))
+        self.bg.assert_called_once()
+        self.assertEqual(self.bg.call_args[0][2], ["kimi"])
+        self.assertIn("lead checks (kimi): running in the background", " ".join(out.split()))
+        lines = [ln.strip() for ln in out.splitlines()]
+        self.assertLess(lines.index("Checks"), lines.index("Quota"))  # Quota still prints after Checks
+
+    def test_plain_lines_keep_checks_before_quota(self):
+        code, out = self.start(FakeRun())
+        lines = out.splitlines()
+        check = next(i for i, ln in enumerate(lines) if "kimi sandbox: checking in the background" in ln)
+        quota = next(i for i, ln in enumerate(lines) if ln.startswith("bw start: quota "))
+        self.assertLess(check, quota, out)
+
+    def test_the_lead_gets_a_summary_of_bw_words_only(self):
+        code, out = self.start(FakeRun())
+        view = Path(start.startview.path(self.state, runner_key(self.repo)))
+        text = view.read_text()
+        self.assertIn("- Lead: lp", text)
+        self.assertIn("- kimi sandbox: checking in the background", text)
+        self.assertIn("- Quota pp:", text)
+        self.assertIsNotNone(start.startview.take_unread(self.state, runner_key(self.repo)))
+
+    def test_no_background_with_no_verify(self):
+        code, out = self.start(FakeRun(), verify=False)
+        self.bg.assert_not_called()
+        self.assertNotIn("in the background; the lead", out)
 
     def test_the_wait_notice_names_a_tool_that_was_just_updated(self):
         self.record_pi("pi 1.0")

@@ -5,14 +5,16 @@ What it prints (sections on a terminal, `bw start: ` lines elsewhere) is `lead/s
      target worktree or its common git dir (`projects.refuse_inside`, shared with `bw lead`: a
      lead could edit the next `bw lead`, or the update/version commands bw runs unsandboxed);
   2. update every tool in parallel (`lead.updates`), unless --no-update;
-  3. re-verify every lead runtime's keys on a pool, one worker per runtime: a runtime is
-     submitted when its tool's update finishes, or at once when no tool updates it (all of
-     them with --no-update); the pool is joined before the workspace opens; then, for each runtime
-     with a guarded lead, the guard eval (`lead.guard.evaluate`) runs when its key changed or its last
-     result was incomplete (--no-verify: no judge call, the line says pending);
-  4. refresh quota for every plan the profile touches (`lead.probes`: OpenRouter's key, one Orca
-     read when a plan maps Orca; agy awaits its shape), one line per plan with its source and age, then the lead
-     decision at the "start" moment;
+  2a. first, refresh quota for every plan the profile touches (`lead.probes`: OpenRouter's key, one Orca
+     read when a plan maps Orca; agy awaits its shape) and decide the lead at the "start" moment; the
+     Quota lines are held (Checks stays open) and print after the checks, one line per plan;
+  3. re-verify the chosen lead's own runtime on a pool (option A, 2026-11-28): it is submitted when
+     its tool's update finishes, or at once when no tool updates it; the pool is joined before the
+     workspace opens; then the guard eval (`lead.guard.evaluate`) when its key changed or its last
+     result was incomplete (--no-verify: no judge call, the line says pending). Every other lead
+     runtime with something to check goes to one detached `lead.bgchecks` child, spawned after the
+     workspace opens; with no lead to start, every runtime is checked here;
+  4. write the lead's summary (`lead.startview`: bw's own words only) and `start.json`;
   5. rebuild `state_dir/registry.json` (`lead.registry`), a derived snapshot; then, on a terminal only,
      offer the guard's interactive approval check for each runtime that needs it and lacks it
      (`lead.guard.interactive`; Enter skips; not with --no-verify); then, on a terminal only, offer a short
@@ -41,7 +43,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import selfupdate
+from . import bgchecks, selfupdate, startview
 from . import ccswitch, checks, orca, probes, proc, quota, registry, rotation, runner, updates, verify as verifymod
 from .status import orca_checks
 from .locks import NON_RUNTIME_TOOLS, runtime_tools, tool_runtime
@@ -224,7 +226,9 @@ def _no_lock_line(rep, config, runtimes, rt_tool, tools):
 def _item_line(rep, item):
     label = f"{item.runtime} {KIND_WORDS.get(item.kind, item.kind)}"
     reason = item.reason or ""
-    if item.state == "verified":
+    if item.state == "background":
+        rep.line("Checks", f"{label}: checking in the background; the lead's session gets the result")
+    elif item.state == "verified":
         rep.ok("Checks", f"{label}: passed earlier, nothing changed since")
     elif item.state == "passed":
         second = reason.endswith(verifymod.SECOND_TRY)
@@ -365,6 +369,19 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         if _self_update(rep, bw_root, run, env, restarted, restart):
             return 0  # only when the restart hook returns (a test); a real restart does not come back
 
+    # The lead first (option A, 2026-11-28): quota and the decision come before the checks, so only the
+    # chosen lead's own runtime is checked in front; every other lead runtime is checked in the
+    # background and its result goes to the lead's session. Checks stays open until the front checks
+    # end, so the Quota lines are held and print after them, where they always did.
+    if update:
+        rep.begin("Updates")
+    started = now
+    later = _Later()  # the Quota lines print after the checks, in both layouts, as they always did
+    decision, quota_rows = _refresh_and_decide(config, state, project, profile, plans, run, fetch, env, now, later)
+    lead_rt = config["leads"][decision.lead]["runtime"] if decision.lead else None
+    back = [rt for rt in runtimes if verify and lead_rt and rt != lead_rt and verifymod.items_for_runtime(config, rt)]
+    runtimes = [rt for rt in runtimes if rt not in back]
+
     # 2 and 3. updates, and the re-verify pool fed as each tool finishes
     items_by_rt, updated_rts = {}, set()
 
@@ -401,8 +418,6 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         previous = last.get("tools") if isinstance(last, dict) else None
         previous = previous if isinstance(previous, dict) else {}
         results = dict(previous)  # --no-update keeps each tool's history (last_update_at) for the next start
-        if update:
-            rep.begin("Updates")
         try:
             with ThreadPoolExecutor(max_workers=max(1, len(runtimes))) as pool:
                 def submit(rt, version_ok):
@@ -435,19 +450,19 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
             rep.end("Updates")
         verify_items = [i for rt in runtimes for i in items_by_rt.get(rt, [])]
         _guard_evals(config, runtimes, state, verify, run, rep, profile=project.profile, progress=progress)
+        for rt in back:
+            for kind, _ in verifymod.items_for_runtime(config, rt):
+                item = verifymod.Item(rt, kind, "background", "")
+                verify_items.append(item)
+                _item_line(rep, item)
+    later.replay(rep)
 
-    # 4. quota (probes, one Orca read; expired caps cleared) and the lead, on a fresh clock
-    started, now = now, clock()
+    # 4. the quota and lead lines were decided above; they print here, after the checks
     orca_entry = results.get("orca")
     orca_version = (orca_entry.get("after") if isinstance(orca_entry, dict) else None) or (orca.app_version() if orca.in_use(config) else None)
-    try:
-        refreshed = probes.refresh(config, state, now, plans=plans, run=run, fetch=fetch, env=env,
-                                   orca_version=orca_version)
-    except Exception as e:  # never the text: it can carry a URL or a header
-        refreshed = {"notes": [f"quota refresh failed ({type(e).__name__}); deciding on what is on disk"]}
-    for line in refreshed["notes"]:
-        rep.line("Quota", line)
-    decision = _quota_and_lead(config, state, project, profile, plans, now, rep)
+    if decision.lead:
+        startview.write_summary(state, project.worktree_key,
+                                _summary_lines(decision, quota_rows, results if update else {}, verify_items, back, verify))
     write_json_atomic(os.path.join(state, "start.json"),
                       {"ts": started, "project": project.worktree, "tools": results,
                        "verify": [i._asdict() for i in verify_items], "orca_version": orca_version})
@@ -477,6 +492,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     # 7. the seats, in the background (a tab is already open by now; with the lead to start here, the check
     # spawns before the lead does, because the exec is the last step; no seat key is read here)
     _seats(config, state, verify, bw, rep, env)
+    _background(state, project, back, env, rep)
 
     # 8. pointers and checks
     rep.line("Also", "cockpit: run `bw cockpit` to see all of this in a browser")
@@ -489,11 +505,20 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     return launch() if launch else code  # the exec is last: nothing after it would run
 
 
+def guard_eval_results(config, state, runtimes, run=proc.run):
+    """[(runtime, status)] of the guard evals for `runtimes`, for the background checks (no profile pin
+    applies there: a pin is per worktree, and the eval result is per runtime)."""
+    import io
+    return _guard_evals(config, runtimes, state, True, run, Report(io.StringIO()))
+
+
 def _guard_evals(config, runtimes, state, verify, run, rep, profile=None, progress=None):
     """The guard eval for each runtime with a guarded lead; it runs only when its key changed. With no
-    judge model, or a profile pinned shadow, nothing can promote: no eval runs and no line prints."""
+    judge model, or a profile pinned shadow, nothing can promote: no eval runs and no line prints.
+    Returns [(runtime, status)] for the evals that ran."""
+    results = []
     if not (config.get("guard") or {}).get("model") or (profile and gate.pin(config, profile) == "shadow"):
-        return
+        return results
     for rt in runtimes:
         if not any(kind == "guard" for kind, _ in verifymod.items_for_runtime(config, rt)):
             continue
@@ -515,6 +540,8 @@ def _guard_evals(config, runtimes, state, verify, run, rep, profile=None, progre
                 progress.end(("guard", rt))
         mark = {"pass": OK, "fail": BAD}.get(status, INFO)
         rep.line("Checks", line, mark)
+        results.append((rt, status))
+    return results
 
 
 def _seats(config, state, verify, bw, rep, env):
@@ -543,7 +570,68 @@ def _quota_and_lead(config, state, project, profile, plans, now, rep):
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5), include_expired=True)
     pinned = runner.read_pin(state, project.worktree_key)
     d = decide(profile, config["leads"], rot, None, pinned, snaps, caps, now, "start")
-    return d._replace(reason=_lead_reason(d, profile))  # words from here on
+    return d._replace(reason=_lead_reason(d, profile)), rows  # words from here on
+
+
+class _Later:
+    """Report calls kept for later: the Quota lines, decided before the checks, print after them."""
+
+    def __init__(self):
+        self.calls = []
+
+    def line(self, *a, **kw):
+        self.calls.append(("line", a, kw))
+
+    def rows(self, *a, **kw):
+        self.calls.append(("rows", a, kw))
+
+    def replay(self, rep):
+        for name, a, kw in self.calls:
+            getattr(rep, name)(*a, **kw)
+        self.calls = []
+
+
+def _refresh_and_decide(config, state, project, profile, plans, run, fetch, env, now, rep):
+    """Step 4 before the checks: refresh quota (probes, one Orca read; expired caps cleared), print its
+    lines (held until Checks ends), and decide the lead. -> (decision, the quota rows)."""
+    orca_version = orca.app_version() if orca.in_use(config) else None
+    try:
+        refreshed = probes.refresh(config, state, now, plans=plans, run=run, fetch=fetch, env=env,
+                                   orca_version=orca_version)
+    except Exception as e:  # never the text: it can carry a URL or a header
+        refreshed = {"notes": [f"quota refresh failed ({type(e).__name__}); deciding on what is on disk"]}
+    for line in refreshed["notes"]:
+        rep.line("Quota", line)
+    return _quota_and_lead(config, state, project, profile, plans, now, rep)
+
+
+def _summary_lines(decision, quota_rows, results, items, back, verify):
+    """What the lead's start.md says: bw's own words, names, numbers, and paths only."""
+    lines = [f"Lead: {decision.lead} ({decision.reason})"]
+    lines += [f"Quota {name}: {text}" for name, text in quota_rows]
+    lines += [f"Update {tool}: {entry.get('result')}" for tool, entry in sorted(results.items())
+              if isinstance(entry, dict) and entry.get("result")]
+    lines += [startview.item_text(i) for i in items]
+    if back:
+        lines.append("The background results are added below when they finish.")
+    lines.append("Seats: checking in the background" if verify else "Seats: not checked (--no-verify)")
+    return lines
+
+
+def _background(state, project, back, env, rep):
+    """The lead checks bw start did not wait for, in one detached child (lead/bgchecks.py)."""
+    if not back:
+        return
+    try:
+        started = bgchecks.spawn(state, project.worktree_key, back, env=dict(_passed(env)))
+    except Exception as e:  # never the start's end, and never the exception's text
+        rep.bad("Also", f"lead checks ({', '.join(back)}): could not start in the background ({type(e).__name__})")
+        return
+    if started:
+        rep.line("Also", f"lead checks ({', '.join(back)}): running in the background. Log: {bgchecks.log_path(state)}")
+    else:
+        rep.line("Also", f"lead checks ({', '.join(back)}): another background check is running; "
+                         "run `bw start` again when it ends")
 
 
 def _pane_line(rep, config, lead):
@@ -670,13 +758,18 @@ def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, r
         rep.line("Updates", _tool_plan_line(name, tcfg or {}, update))
     if update:
         _no_lock_line(rep, config, runtimes, rt_tool, tools)
+    later = _Later()  # the decision comes first, as in a real start; its Quota lines print after Checks
+    for p in plans:
+        later.line("Quota", f"would read quota for plan {p}")
+    decision, _ = _quota_and_lead(config, state, project, profile, plans, now, later)
+    lead_rt = config["leads"][decision.lead]["runtime"] if decision.lead else None
     for rt in runtimes:
         kinds = [KIND_WORDS.get(k, k) for k, _ in verifymod.items_for_runtime(config, rt)]
+        bg = verify and kinds and lead_rt and rt != lead_rt
         rep.line("Checks", f"would check {rt}: {', '.join(kinds) if kinds else 'nothing to check'}"
-                 + (" (--no-verify: a changed key stays pending)" if kinds and not verify else ""))
-    for p in plans:
-        rep.line("Quota", f"would read quota for plan {p}")
-    decision = _quota_and_lead(config, state, project, profile, plans, now, rep)
+                 + (" (--no-verify: a changed key stays pending)" if kinds and not verify else "")
+                 + (" in the background (not the lead's runtime)" if bg else ""))
+    later.replay(rep)
     _announce(rep, decision)
     _pane_line(rep, config, decision.lead)
     cmd = _lead_command(bw, env)
