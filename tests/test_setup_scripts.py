@@ -188,8 +188,11 @@ class CloneRecordTest(Fixture):
         return r.stdout.strip()
 
     def make_clone(self, name="balancewheel", origin="https://example.com/x/balancewheel.git"):
-        repo = self.tmp / name
-        repo.mkdir()
+        return self.make_clone_at(self.tmp, name, origin)
+
+    def make_clone_at(self, parent, name, origin="https://example.com/x/balancewheel.git"):
+        repo = parent / name
+        repo.mkdir(parents=True)
         shutil.copytree(REPO / "setup", repo / "setup")
         shutil.copytree(REPO / "metrics", repo / "metrics", ignore=shutil.ignore_patterns("__pycache__"))
         (repo / ".gitignore").write_text("__pycache__/\n")
@@ -282,13 +285,10 @@ class CloneRecordTest(Fixture):
             self.assertFalse((dest / "clone.txt").exists())
 
     def test_restore_prints_checkout_when_commit_differs(self):
-        for name in ("balancewheel", "bw dir/balancewheel"):
+        for i, name in enumerate(("balancewheel", "bw dir/balancewheel")):
             with self.subTest(name=name):
                 shutil.rmtree(self.root, ignore_errors=True)
-                parent = self.tmp / ("sp" + str(len(name)))
-                parent.mkdir()
-                repo = parent / "x"
-                shutil.rmtree(repo, ignore_errors=True)
+                parent = self.tmp / f"case{i}"
                 repo = self.make_clone_at(parent, name)
                 dest = self.backup_from(repo)
                 old = self.git(repo, "rev-parse", "HEAD")
@@ -304,18 +304,6 @@ class CloneRecordTest(Fixture):
                 self.assertIn(f"git -C {printf_q} checkout {old}", r.stderr)
                 self.assertEqual(self.git(repo, "rev-parse", "HEAD"), head, "the restore never changes the checkout")
                 self.assertEqual(self.git(repo, "status", "--porcelain"), status)
-
-    def make_clone_at(self, parent, name):
-        repo = parent / name
-        repo.mkdir(parents=True)
-        shutil.copytree(REPO / "setup", repo / "setup")
-        shutil.copytree(REPO / "metrics", repo / "metrics", ignore=shutil.ignore_patterns("__pycache__"))
-        (repo / ".gitignore").write_text("__pycache__/\n")
-        self.git(repo, "init", "-q")
-        self.git(repo, "remote", "add", "origin", "https://example.com/x/balancewheel.git")
-        self.git(repo, "add", "-A")
-        self.git(repo, "commit", "-q", "-m", "one")
-        return repo
 
     def test_restore_notes_dirty_record(self):
         repo = self.make_clone()
