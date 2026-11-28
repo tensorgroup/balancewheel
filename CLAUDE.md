@@ -58,7 +58,7 @@ Sibling project: [OpenEscapement](https://github.com/tensorgroup/openescapement)
 (esc). Division of labor: balancewheel is the collaboration pattern that *generates and
 justifies* seat policy; esc *ships* policy into a repo as a signed rule pack. The two
 live at different levels. They write the same file in one place only: `bw pack export --to <dir>`
-rewrites the marked catalog block and the `version:` line of esc's `model-seats` `pack.yaml`,
+rewrites the catalog entries marked `"owner": "bw"` and the `version` of esc's `model-seats` `pack.json`,
 and only when the user runs it. Otherwise balancewheel's setup writes only
 under the user's home directory (`setup/paths.txt`, plus its state dir and backups); esc
 writes agent-readable files only in a repo and keeps just a pack cache and portal data

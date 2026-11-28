@@ -404,7 +404,7 @@ and 2026-11-22:
   records, and attack-based verification.
 - `panel/` — the seat briefs (templates) plus the mechanics behind `bw panel`. The
   moderator stays whatever agent you already run.
-- `packs/` — `bw pack export`, the export of one marked catalog block in esc's
+- `packs/` — `bw pack export`, the export of the catalog entries marked `"owner": "bw"` in esc's
   `model-seats` pack.
 
 The first tagged release that calls the extraction complete still waits for the last
@@ -665,11 +665,11 @@ work by *where the rule lives*.
 | | Balancewheel | OpenEscapement |
 |---|---|---|
 | **Governs** | how *your* agent collaborates: moderator rules, seats, drivers, the scoreboard | what an *organization* requires in a repo: policy, paved paths, skills, MCP servers |
-| **Writes to** | your home directory: the configuration in `setup/paths.txt`, plus its state directory and backups; and, only when you run `bw pack export --to <dir>`, the marked catalog block and the `version:` line of esc's `model-seats` `pack.yaml` | the repo: a managed block in `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`, `GOVERNANCE.md`, `.claude/skills/`, `.mcp.json`, and its own `.escapement/` |
+| **Writes to** | your home directory: the configuration in `setup/paths.txt`, plus its state directory and backups; and, only when you run `bw pack export --to <dir>`, the catalog entries marked `"owner": "bw"` and the `version` of esc's `model-seats` `pack.json` | the repo: a managed block in `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`, `GOVERNANCE.md`, `.claude/skills/`, `.mcp.json`, and its own `.escapement/` |
 | **Installed** | once per machine | once per repo (`esc init`, `esc sync`), from a signed pack the org maintains |
 | **Changes by** | a moderator instruction edit that cites the scoreboard | a pack version bump, reviewed as a diff in a PR |
 
-They write the same file in one place only: `bw pack export --to <dir>` rewrites the marked catalog block and the `version:` line of esc's `model-seats` `pack.yaml`, only when you run it. esc never writes your agent's configuration: nothing
+They write the same file in one place only: `bw pack export --to <dir>` rewrites the catalog entries marked `"owner": "bw"` and the `version` of esc's `model-seats` `pack.json`, only when you run it. esc never writes your agent's configuration: nothing
 under `~/.claude/`, no wrapper, no credential. What it does keep under your home
 directory is its own: a pack cache in the OS cache directory and, if you run its portal,
 that data under `~/.escapement/server`. Its one look at agent configuration is a read,
@@ -683,7 +683,7 @@ flowchart LR
         log[("panel log")] --> exp["bw pack export"]
     end
     subgraph escrepo["OpenEscapement"]
-        pack["model-seats pack.yaml<br/>catalog block"] --> sync["esc sync"]
+        pack["model-seats pack.json<br/>bw's catalog entries"] --> sync["esc sync"]
     end
     subgraph repo["Each governed repo"]
         block["managed block in<br/>CLAUDE.md / AGENTS.md"]
@@ -708,10 +708,11 @@ flowchart LR
   status with its reason and, where it departs from the vendor's own default, the
   condition that would reverse it, and a `model-seats` pack that is this repo's seat
   policy in pack form: seats named by role, the models behind them a dated config
-  detail. `bw pack export` regenerates its catalog block from the log; you add the
-  markers once. After an export, do three steps in the esc repo. Paste the changelog bullet
+  detail. `bw pack export` regenerates its bw entries and keeps every other byte. The pack needs
+  esc 0.2.0 or later. `bw pack export` refuses a pack that still has `pack.yaml`. After an export, do three steps in the esc repo. Paste the changelog bullet
   that bw wrote to `state_dir/packs/model-seats-<version>.md` into esc's `CHANGELOG.md`.
-  Re-sign the pack with esc. Commit `pack.yaml` and `CHANGELOG.md` together.
+  Re-sign the pack with esc. Commit `pack.json` and `CHANGELOG.md` together. Then run `esc render --stdout` in a repo that
+  uses the pack, to check that esc loads it.
 
 **Install balancewheel first, then esc per repo.** That is the recommended order, not a
 dependency: neither tool reads the other's state. Balancewheel is the working
@@ -728,7 +729,7 @@ pack is the form that policy takes once it applies to more than one person. The
 `packs/` directory exports seat policy in esc's rule-pack shape (roles per target kind,
 the substance bar, the re-promotion criteria), with the dashboard numbers cited in the
 pack's changelog and the version bump reviewed like any policy change. esc's `model-seats` example pack is that policy in pack form today, written by hand;
-`bw pack export` now regenerates its catalog block from the log. Once a pack carries the panel protocol as a
+`bw pack export` now regenerates its bw catalog entries from the log. Once a pack carries the panel protocol as a
 skill, keep the pack's copy in each repo and drop your user-level one, so the version
 agents run is the signed one.
 

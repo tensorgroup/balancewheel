@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Changed (pack export)
+
+- **`bw pack export` now edits `pack.json`.** It owns the catalog entries with `"owner": "bw"`. esc 0.2.0 keeps the field and never renders it. The export changes only the `version` value and its own entries, and keeps every other byte. A first export appends bw's entries at the end of the catalog. An export with no seats or leads is refused, so the entries stay. The export refuses a pack directory with `pack.yaml`, a BOM, duplicate keys, keys esc does not know at the top level or in a catalog entry, a lone surrogate, owned entries that are not in one run, and a catalog entry that shares a bw entry's name. It warns about an unmarked entry that looks like an old bw entry. A pack that still has `pack.yaml`: convert it with esc's "Converting from YAML" guide, delete `pack.yaml`, and add `"owner": "bw"` to each entry that sat between the old markers. Release order: esc 0.2.0 ships first. bw does not check the esc version.
+
 ### Added (skills)
 
 - **User skills** `bw-setup`, `bw-new-project`, `bw-configure`, and `bw-maintain` in `skills/`, with `skills/README.md` (the step map). The skills now carry the setup contract with the old prompt; phase 4 removes the prompt.

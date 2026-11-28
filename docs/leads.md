@@ -5,7 +5,8 @@ stays a short entry point. The README's Quick start is the short path; this page
 `bw`. Interactive walk-through: [docs/start/](https://tensorgroup.github.io/balancewheel/start/).
 Corrected the same day after review: the panel's summary line, the `bw start` prefix of the seat-check
 line, and a stale "not in v0" note on acting. Updated 2026-11-27: first-run step 2 is
-`bw setup skills` (links the user skills); the later steps moved down by one.*
+`bw setup skills` (links the user skills); the later steps moved down by one. Updated 2026-11-28: the
+`bw pack export` line names `pack.json` and the entries marked `"owner": "bw"`.*
 
 The **lead** is the agent you work in for a project; it is also the moderator of every
 panel it convenes. One plan usually runs out first, so a project's **profile** (config
@@ -23,7 +24,7 @@ outside a git worktree it shows `bw status`.
     bw probe [plan...]       # read quota now (OpenRouter key, Orca when mapped), one line per plan
     bw inbox [--project] [--all]   # open asks from leads and notices from bw (--all: answered too)
     bw improve [note "…"|done <key>] # changes worth making, from how you work; add a note; mark one dealt with
-    bw pack export --to <dir> [--dry-run] # regenerate the marked catalog block of esc's model-seats pack.yaml from the log
+    bw pack export --to <dir> [--dry-run] # regenerate bw's catalog entries ("owner": "bw") in esc's model-seats pack.json from the log
     bw triage install claude       # the question-triage hook in Claude Code's settings (uninstall removes it)
     bw answer <id> "<text>"  # answer an ask, or close a notice
     bw cap <plan>            # record that a plan is capped (for leads without a statusline)
