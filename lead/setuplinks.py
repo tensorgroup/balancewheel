@@ -1,0 +1,173 @@
+"""setuplinks.py — `bw setup skills`: one link per user skill from this clone into the home skill dirs.
+
+It owns the link step and its record (`links.json` in the state dir). It decides what a path is
+(`lstat`, `readlink`) before it follows it, refuses a symlinked parent, a real directory, a foreign
+link, and a skill that leaves the clone, and removes only a link it recorded itself."""
+import os
+
+from lead import paths
+from lead.paths import ConfigError, read_json, write_json_atomic  # noqa: F401  (ConfigError re-exported)
+import config  # noqa: E402  (metrics/config.py; lead.paths put metrics/ on sys.path)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+SKILL_DIRS = (".claude/skills", ".agents/skills")
+LINKS_FILE = "links.json"
+PREFIX = "bw setup skills: "
+
+
+def resolve_state(home):
+    """BW_STATE_DIR; else the config's state_dir when a config file exists; else the default."""
+    env = os.environ.get("BW_STATE_DIR")
+    if env:
+        return os.path.realpath(env)
+    if os.path.exists(config.config_path()):
+        return paths.load_config()["state_dir"]
+    return os.path.join(home, ".local", "state", "balancewheel")
+
+
+def find_skills(root):
+    base = os.path.join(root, "skills")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return []
+    return [n for n in names
+            if os.path.isdir(os.path.join(base, n)) and os.path.isfile(os.path.join(base, n, "SKILL.md"))]
+
+
+def _inside(path, real_root):
+    r = os.path.realpath(path)
+    return r == real_root or r.startswith(real_root + os.sep)
+
+
+def source_problem(root, name):
+    d = os.path.join(root, "skills", name)
+    if os.path.islink(d) or os.path.islink(os.path.join(d, "SKILL.md")):
+        return "a symlink"
+    real_root = os.path.realpath(root)
+    for dirpath, dirnames, filenames in os.walk(d, followlinks=False):
+        for entry in dirnames + filenames:
+            p = os.path.join(dirpath, entry)
+            if not _inside(p, real_root):
+                return f"{os.path.relpath(p, d)} resolves outside the clone"
+    return None
+
+
+def parent_problem(home, rel):
+    """Walk <home>/<first> down to <home>/<rel>; a link or a non-directory anywhere is a problem."""
+    cur = home
+    for part in rel.split("/"):
+        cur = os.path.join(cur, part)
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError:
+            return None  # nothing below a missing parent exists either; it is made later
+        except OSError as e:
+            return f"{cur} cannot be read: {e.strerror}"
+        if os.path.islink(cur):
+            return f"{cur} is a symlink; move it aside or link by hand"
+        if not os.path.isdir(cur):
+            return f"{cur} is not a directory"
+    return None
+
+
+def _load_records(state):
+    obj = read_json(os.path.join(state, LINKS_FILE), {})
+    links = obj.get("links") if isinstance(obj, dict) else None
+    if not isinstance(links, dict):
+        return {}
+    return {k: v for k, v in links.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def link_skills(root=ROOT, home=None, state=None, check=False):
+    """Returns (code, lines): code 0 when every skill is linked and nothing is stale, else 1."""
+    home = home or os.path.expanduser("~")
+    state = state or resolve_state(home)
+    out = []
+    failed = False
+
+    def say(msg):
+        out.append(PREFIX + msg)
+
+    skills_dir = os.path.join(root, "skills")
+    names = find_skills(root)
+    if not names:
+        say(f"no skills under {skills_dir}")
+        say(f"source {skills_dir}")
+        return 1, out
+    records = _load_records(state)
+    start = dict(records)
+
+    usable = []
+    for name in names:
+        problem = source_problem(root, name)
+        if problem:
+            say(f"refusing skill {name}: {problem}")
+            failed = True
+        else:
+            usable.append(name)
+
+    open_dirs = []
+    for d in SKILL_DIRS:
+        problem = parent_problem(home, d)
+        if problem:
+            say(f"refusing {os.path.join(home, d)}: {problem}")
+            failed = True
+        else:
+            open_dirs.append(d)
+
+    for d in open_dirs:
+        for name in usable:
+            path = os.path.join(home, d, name)
+            src = os.path.realpath(os.path.join(skills_dir, name))
+            if os.path.islink(path):
+                if os.path.realpath(path) == src:
+                    if not check:
+                        records[path] = src
+                    say(f"ok {path}")
+                else:
+                    say(f"refusing {path}: links to {os.readlink(path)}")
+                    failed = True
+            elif os.path.lexists(path):
+                say(f"refusing {path}: not a link; move it aside to link {name}")
+                failed = True
+            elif check:
+                say(f"would link {path}")
+                failed = True
+            else:
+                try:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    os.symlink(src, path)
+                except OSError as e:
+                    say(f"refusing {path}: {e.strerror}")
+                    failed = True
+                    continue
+                records[path] = src
+                say(f"linked {path} -> {src}")
+
+    real_skills = os.path.realpath(skills_dir)
+    safe_dirs = {os.path.join(home, d) for d in open_dirs}
+    for path in sorted(records):
+        target = records[path]
+        if os.path.dirname(path) not in safe_dirs:
+            continue  # another home, or a parent we refused: leave the record and the path alone
+        if not (os.path.islink(path) and os.readlink(path) == target):
+            del records[path]  # replaced or gone: forget it, never touch it
+            continue
+        if os.path.isfile(os.path.join(target, "SKILL.md")):
+            continue
+        if os.path.realpath(os.path.dirname(target)) != real_skills:
+            continue
+        if check:
+            say(f"stale link {path}")
+            failed = True
+        else:
+            os.unlink(path)
+            del records[path]
+            say(f"removed stale link {path}")
+
+    if not check and records != start:
+        os.makedirs(state, mode=0o700, exist_ok=True)
+        write_json_atomic(os.path.join(state, LINKS_FILE), {"v": 1, "links": records})
+    say(f"source {skills_dir}")
+    return (1 if failed else 0), out

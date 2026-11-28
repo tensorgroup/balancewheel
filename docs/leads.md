@@ -4,7 +4,8 @@
 stays a short entry point. The README's Quick start is the short path; this page is the full reference for
 `bw`. Interactive walk-through: [docs/start/](https://tensorgroup.github.io/balancewheel/start/).
 Corrected the same day after review: the panel's summary line, the `bw start` prefix of the seat-check
-line, and a stale "not in v0" note on acting.*
+line, and a stale "not in v0" note on acting. Updated 2026-11-27: first-run step 2 is
+`bw setup skills` (links the user skills); the later steps moved down by one.*
 
 The **lead** is the agent you work in for a project; it is also the moderator of every
 panel it convenes. One plan usually runs out first, so a project's **profile** (config
@@ -37,6 +38,7 @@ outside a git worktree it shows `bw status`.
     bw seat <id> "prompt"    # run one read-only seat by hand
     bw seat verify [<id>...] # attack-test each seat, fresh and resumed, and record a pass per seat id
     bw setup cc-switch       # write cc-switch's settings before its first launch (optional usage view)
+    bw setup skills [--check] # link the user skills from this clone into ~/.claude/skills and ~/.agents/skills
 
 First time? See "Start leading" at the end of this page.
 
@@ -325,28 +327,39 @@ once for each bw-contained lead runtime.
    Update it with `git -C ~/.local/share/balancewheel pull`. A clone you develop
    balancewheel in stays separate. `bw` needs Python 3.9+; a guarded pi lead also needs
    Node 22.6+.
-2. **Name your leads** in the config (`schema_version` 3): each lead's `runtime`, `model`,
+2. **Link the user skills.** Run `bw setup skills`. It links each directory under the clone's
+   `skills/` that holds a `SKILL.md` into `~/.claude/skills` and `~/.agents/skills` (Codex CLI
+   and pi read the second). It makes one link per skill and leaves your own skills as they are.
+   It refuses a path that is a real directory or a link to something else, a symlinked parent
+   (`~/.claude`, `~/.claude/skills`, `~/.agents`, `~/.agents/skills`), and a skill that is a
+   symlink or holds an entry that leaves the clone. Each refusal names the path. Move it aside,
+   or link by hand. `bw setup skills --check` writes nothing and exits 1 while a link is
+   missing or stale. The links it makes are recorded in `links.json` in the state dir. A run
+   removes a link only when it is in that record, still points at its recorded target, and the
+   skill is gone from the clone. A link you made yourself is never removed. A correct link you
+   made by hand is adopted: it prints `ok` and is recorded.
+3. **Name your leads** in the config (`schema_version` 3): each lead's `runtime`, `model`,
    `plan`, and an `autonomy` where the default does not suit (an agy lead needs `manual` or
    `bypass` for now). List them in each profile's `lead_order`, map project paths to
    profiles under `projects`, and validate with
    `python3 ~/.local/share/balancewheel/metrics/log.py config`.
-3. **Let Claude Code leads report quota** through the status line, in
+4. **Let Claude Code leads report quota** through the status line, in
    `~/.claude/settings.json` (leave out `BW_STATUSLINE_CHAIN` if you had no status line):
 
        "statusLine": {"type": "command",
          "command": "BW_STATUSLINE_CHAIN=\"<your previous command>\" ~/.local/bin/bw-statusline <plan>"}
 
-4. **Verify what `bw` contains**, once per runtime version: `bw sandbox verify pi` and
+5. **Verify what `bw` contains**, once per runtime version: `bw sandbox verify pi` and
    `bw sandbox verify kimi` for pi and Kimi leads (`bw lead` refuses them without a pass),
    and `bw guard verify pi` for a guarded pi lead (without it, the lead starts with a note).
    Each run spends a little model quota. Changing `cockpit.port` changes the containment key
    (the attack probes every denied port), so verify again after it.
-5. **Lead.** In a project's worktree, `bw status` shows plans, leads and guard lines; `bw
+6. **Lead.** In a project's worktree, `bw status` shows plans, leads and guard lines; `bw
    start` updates and re-verifies, then opens the profile's lead (a Terminal tab or an Orca
    pane), or `bw lead` starts it in the terminal you are in. Quit the
    lead to end the session; `bw guard review` later shows what a guarded lead's guard
    logged.
-6. **Seats.** You do not need `bw seat` in normal use: the panel runs the seats. `bw start`
+7. **Seats.** You do not need `bw seat` in normal use: the panel runs the seats. `bw start`
    checks changed seats in the background after the lead opens. It prints `bw start: checking
    seats in the background (log: <path>)`. `bw seat verify` does the same check by hand, and
    `bw seat list` shows the state of each seat. Each seat has its own login step:

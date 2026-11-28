@@ -22,6 +22,8 @@
 ~/.claude/CLAUDE.md
 ~/.claude/settings.json
 ~/.claude/commands
+# `bw setup skills` links the balancewheel user skills into ~/.claude/skills, one link per skill;
+# your own skills stay as they are.
 ~/.claude/skills
 ~/.claude/scripts
 
@@ -29,6 +31,10 @@
 ~/.codex/config.toml
 ~/.codex/review.config.toml
 ~/.codex/AGENTS.md
+
+# Agent Skills that Codex CLI and pi read. `bw setup skills` links the balancewheel user
+# skills here, one link per skill; your own skills stay as they are.
+~/.agents/skills
 
 # pi: defaults and model pins, if pi runs from its default agent dir. A setup that gives
 # each pi seat its own agent dir (PI_CODING_AGENT_DIR under the state dir, as the

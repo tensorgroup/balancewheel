@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (skills)
+
+- **`bw setup skills [--check]`** (`lead/setuplinks.py`): one link per skill into `~/.claude/skills` and `~/.agents/skills`; refuses a real directory, a foreign link, a symlinked parent, and a skill that leaves the clone; removes only links it recorded in `state_dir/links.json`. `setup/paths.txt` adds `~/.agents/skills`.
+
 ### Added (CI and tests)
 
 - **CI** (`.github/workflows/ci.yml`): the suite on Ubuntu and macOS with Python 3.9 and the newest, a `privacy` job, and a weekly `fuzz-weekly` job (new random seed, `BW_FUZZ_ITERATIONS=5000`) that opens an issue on failure. Pull requests and pushes pin `BW_FUZZ_SEED=20261127`.

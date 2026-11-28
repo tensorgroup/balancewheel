@@ -1,0 +1,315 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from lead import setuplinks
+from lead.paths import ConfigError
+
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+BW = os.path.join(REPO, "bin", "bw")
+NAMES = ("alpha", "beta")
+DIRS = (".claude/skills", ".agents/skills")
+
+
+def spit(path, text="x\n"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def slurp(path):
+    with open(path) as f:
+        return f.read()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = os.path.realpath(self.tmp.name)
+        self.t = t
+        self.root = os.path.join(t, "clone")
+        self.home = os.path.join(t, "home")
+        self.state = os.path.join(t, "state")
+        os.makedirs(self.home)
+        for n in NAMES:
+            spit(os.path.join(self.root, "skills", n, "SKILL.md"), f"---\nname: {n}\n---\n")
+        spit(os.path.join(self.root, "skills", "README.md"), "map\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_links(self, check=False):
+        return setuplinks.link_skills(root=self.root, home=self.home, state=self.state, check=check)
+
+    def p(self, d, n):
+        return os.path.join(self.home, d, n)
+
+    def src(self, n):
+        return os.path.realpath(os.path.join(self.root, "skills", n))
+
+    def records(self):
+        return json.loads(slurp(os.path.join(self.state, "links.json")))
+
+    def text(self, lines):
+        return "\n".join(lines)
+
+
+class FindTest(Base):
+    def test_find_skills_ignores_files(self):
+        self.assertEqual(setuplinks.find_skills(self.root), ["alpha", "beta"])
+
+
+class LinkTest(Base):
+    def test_links_every_skill_into_both_dirs(self):
+        code, lines = self.run_links()
+        self.assertEqual(code, 0, lines)
+        for d in DIRS:
+            for n in NAMES:
+                self.assertTrue(os.path.islink(self.p(d, n)))
+                self.assertEqual(os.path.realpath(self.p(d, n)), self.src(n))
+        rec = self.records()
+        self.assertEqual(rec["v"], 1)
+        self.assertEqual(set(rec["links"]), {self.p(d, n) for d in DIRS for n in NAMES})
+        self.assertEqual(rec["links"][self.p(DIRS[0], "alpha")], self.src("alpha"))
+        self.assertEqual(os.stat(self.state).st_mode & 0o777, 0o700)
+        self.assertTrue(all(l.startswith("bw setup skills: ") for l in lines))
+        self.assertEqual(lines[-1], f"bw setup skills: source {self.root}/skills")
+
+    def test_second_run_is_ok_and_writes_nothing(self):
+        self.run_links()
+        watched = [self.state, os.path.join(self.state, "links.json")]
+        watched += [os.path.join(self.home, d) for d in (".claude", ".claude/skills", ".agents", ".agents/skills")]
+        before = [os.lstat(w).st_mtime_ns for w in watched]
+        code, lines = self.run_links()
+        self.assertEqual(code, 0)
+        self.assertEqual([os.lstat(w).st_mtime_ns for w in watched], before)
+        body = [l for l in lines if " source " not in l]
+        self.assertEqual(len(body), 4)
+        self.assertTrue(all(" ok " in l for l in body), body)
+
+    def test_adopts_an_existing_correct_link(self):
+        os.makedirs(os.path.join(self.home, ".claude", "skills"))
+        os.symlink(os.path.join(self.root, "skills", "alpha"), self.p(DIRS[0], "alpha"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 0)
+        self.assertIn(f"bw setup skills: ok {self.p(DIRS[0], 'alpha')}", lines)
+        self.assertIn(self.p(DIRS[0], "alpha"), self.records()["links"])
+
+    def test_keeps_other_skills(self):
+        mine = os.path.join(self.home, ".claude", "skills", "mine", "SKILL.md")
+        spit(mine, "mine\n")
+        self.run_links()
+        self.assertEqual(slurp(mine), "mine\n")
+
+    def test_refuses_real_dir_and_foreign_link(self):
+        other = os.path.join(self.t, "other", "skills", "beta")
+        spit(os.path.join(other, "SKILL.md"))
+        spit(os.path.join(self.p(DIRS[0], "alpha"), "SKILL.md"), "theirs\n")
+        os.makedirs(os.path.join(self.home, ".agents", "skills"))
+        os.symlink(other, self.p(DIRS[1], "beta"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        txt = self.text(lines)
+        self.assertIn(f"refusing {self.p(DIRS[0], 'alpha')}: not a link; move it aside to link alpha", txt)
+        self.assertIn(f"refusing {self.p(DIRS[1], 'beta')}: links to {other}", txt)
+        self.assertEqual(slurp(os.path.join(self.p(DIRS[0], "alpha"), "SKILL.md")), "theirs\n")
+        self.assertEqual(os.readlink(self.p(DIRS[1], "beta")), other)
+        self.assertTrue(os.path.islink(self.p(DIRS[0], "beta")))
+        self.assertTrue(os.path.islink(self.p(DIRS[1], "alpha")))
+        self.assertNotIn(self.p(DIRS[0], "alpha"), self.records()["links"])
+
+    def test_refuses_symlinked_parent(self):
+        dot = os.path.join(self.t, "dotfiles", "claude")
+        os.makedirs(os.path.join(dot, "skills"))
+        os.symlink(dot, os.path.join(self.home, ".claude"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        refusing = [l for l in lines if "refusing" in l]
+        self.assertEqual(len(refusing), 1, lines)
+        self.assertIn(os.path.join(self.home, ".claude"), refusing[0])
+        self.assertIn("is a symlink", refusing[0])
+        self.assertEqual(os.listdir(os.path.join(dot, "skills")), [])
+        for n in NAMES:
+            self.assertTrue(os.path.islink(self.p(DIRS[1], n)))
+
+    def test_refuses_symlinked_skills_dir(self):
+        dot = os.path.join(self.t, "dotfiles", "skills")
+        os.makedirs(dot)
+        os.makedirs(os.path.join(self.home, ".agents"))
+        os.symlink(dot, os.path.join(self.home, ".agents", "skills"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        refusing = [l for l in lines if "refusing" in l]
+        self.assertEqual(len(refusing), 1, lines)
+        self.assertIn(os.path.join(self.home, ".agents", "skills"), refusing[0])
+        self.assertEqual(os.listdir(dot), [])
+        for n in NAMES:
+            self.assertTrue(os.path.islink(self.p(DIRS[0], n)))
+
+    def test_refuses_a_parent_that_is_a_file(self):
+        spit(os.path.join(self.home, ".agents", "skills"), "file\n")
+        code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        refusing = [l for l in lines if "refusing" in l]
+        self.assertEqual(len(refusing), 1, lines)
+        self.assertIn("is not a directory", refusing[0])
+
+    def test_refuses_source_escape(self):
+        outside = os.path.join(self.t, "outside")
+        spit(os.path.join(outside, "SKILL.md"))
+        spit(os.path.join(outside, "x"))
+        shutil.rmtree(os.path.join(self.root, "skills", "alpha"))
+        os.symlink(outside, os.path.join(self.root, "skills", "alpha"))
+        os.symlink(os.path.join(outside, "x"), os.path.join(self.root, "skills", "beta", "notes.md"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        txt = self.text(lines)
+        self.assertIn("refusing skill alpha: a symlink", txt)
+        self.assertRegex(txt, r"refusing skill beta: .*notes\.md resolves outside the clone")
+        for d in DIRS:
+            for n in NAMES:
+                self.assertFalse(os.path.lexists(self.p(d, n)))
+
+    def test_source_problem_directly(self):
+        self.assertIsNone(setuplinks.source_problem(self.root, "alpha"))
+        os.symlink(os.path.join(self.root, "skills", "beta", "SKILL.md"),
+                   os.path.join(self.root, "skills", "alpha", "inner.md"))
+        self.assertIsNone(setuplinks.source_problem(self.root, "alpha"))
+
+    def test_check_writes_nothing(self):
+        code, lines = self.run_links(check=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(len([l for l in lines if "would link" in l]), 4)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".claude")))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".agents")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "links.json")))
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_check_passes_after_a_link_run(self):
+        self.run_links()
+        code, lines = self.run_links(check=True)
+        self.assertEqual(code, 0, lines)
+
+    def test_no_skills_exits_1(self):
+        shutil.rmtree(os.path.join(self.root, "skills"))
+        os.makedirs(os.path.join(self.root, "skills"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 1)
+        self.assertIn(f"bw setup skills: no skills under {self.root}/skills", lines)
+        self.assertEqual(lines[-1], f"bw setup skills: source {self.root}/skills")
+
+
+class CleanupTest(Base):
+    def test_removes_only_recorded_stale_links(self):
+        self.run_links()
+        shutil.rmtree(os.path.join(self.root, "skills", "alpha"))
+        os.symlink(os.path.join(self.root, "skills", "gone"), self.p(DIRS[0], "gone"))
+        os.symlink("/nonexistent/x", self.p(DIRS[0], "theirs"))
+        code, lines = self.run_links(check=True)
+        self.assertEqual(code, 1)
+        stale = [l for l in lines if "stale link" in l]
+        self.assertEqual(len(stale), 2, lines)
+        self.assertTrue(all("alpha" in l for l in stale))
+        self.assertTrue(os.path.islink(self.p(DIRS[0], "alpha")))
+        self.assertIn(self.p(DIRS[0], "alpha"), self.records()["links"])
+        code, lines = self.run_links()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(len([l for l in lines if "removed stale link" in l]), 2)
+        for d in DIRS:
+            self.assertFalse(os.path.lexists(self.p(d, "alpha")))
+            self.assertTrue(os.path.islink(self.p(d, "beta")))
+        self.assertTrue(os.path.islink(self.p(DIRS[0], "gone")))
+        self.assertTrue(os.path.islink(self.p(DIRS[0], "theirs")))
+        self.assertNotIn(self.p(DIRS[0], "alpha"), self.records()["links"])
+
+    def test_removes_link_whose_target_lost_its_skill_md(self):
+        self.run_links()
+        os.remove(os.path.join(self.root, "skills", "beta", "SKILL.md"))
+        code, lines = self.run_links()
+        self.assertEqual(code, 0, lines)
+        for d in DIRS:
+            self.assertFalse(os.path.lexists(self.p(d, "beta")))
+            self.assertTrue(os.path.islink(self.p(d, "alpha")))
+
+    def test_never_touches_a_replaced_entry(self):
+        self.run_links()
+        victim = self.p(DIRS[0], "alpha")
+        os.remove(victim)
+        spit(os.path.join(victim, "SKILL.md"), "mine\n")
+        shutil.rmtree(os.path.join(self.root, "skills", "alpha"))
+        code, lines = self.run_links()
+        self.assertEqual(slurp(os.path.join(victim, "SKILL.md")), "mine\n")
+        self.assertNotIn(victim, self.records()["links"])
+
+    def test_target_outside_the_clone_skills_is_never_removed(self):
+        self.run_links()
+        link = self.p(DIRS[0], "alpha")
+        rec = self.records()
+        elsewhere = os.path.join(self.t, "elsewhere", "alpha")
+        rec["links"][link] = elsewhere
+        os.remove(link)
+        os.symlink(elsewhere, link)
+        with open(os.path.join(self.state, "links.json"), "w") as f:
+            json.dump(rec, f)
+        self.run_links()
+        self.assertTrue(os.path.islink(link))
+
+
+class StateTest(unittest.TestCase):
+    def test_state_dir_resolution(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = os.path.realpath(t)
+            env = {"BW_STATE_DIR": os.path.join(t, "s"), "BALANCEWHEEL_CONFIG": os.path.join(t, "missing.json")}
+            with mock.patch.dict(os.environ, env):
+                self.assertEqual(setuplinks.resolve_state(t), os.path.join(t, "s"))
+            del env["BW_STATE_DIR"]
+            with mock.patch.dict(os.environ, env):
+                os.environ.pop("BW_STATE_DIR", None)
+                self.assertEqual(setuplinks.resolve_state(t), os.path.join(t, ".local", "state", "balancewheel"))
+                spit(env["BALANCEWHEEL_CONFIG"], "{not json")
+                with self.assertRaises(ConfigError):
+                    setuplinks.resolve_state(t)
+
+
+class CliTest(unittest.TestCase):
+    def bw(self, t, *args, config=None, state=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("BW_", "BALANCEWHEEL"))}
+        env.update(HOME=t, BALANCEWHEEL_CONFIG=config or os.path.join(t, "missing.json"))
+        if state:
+            env["BW_STATE_DIR"] = os.path.join(t, "state")
+        return subprocess.run([sys.executable, BW, "setup", *args], env=env, capture_output=True, text=True, cwd=t)
+
+    def test_cli_needs_no_config(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.bw(t, "skills", "--check")
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            self.assertNotIn("config error", r.stdout + r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(t, ".claude")))
+
+    def test_cli_broken_config_exits_2(self):
+        with tempfile.TemporaryDirectory() as t:
+            cfg = os.path.join(t, "bad.json")
+            spit(cfg, "{not json")
+            r = self.bw(t, "skills", config=cfg, state=False)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("bw setup: config error:", r.stdout + r.stderr)
+
+    def test_cc_switch_refuses_check(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = self.bw(t, "cc-switch", "--check")
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("bw setup: --check applies to skills and commands only", r.stdout + r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(t, ".cc-switch")))
+
+    def test_help_lists_setup_skills(self):
+        with open(BW) as f:
+            self.assertIn("  bw setup skills [--check]", f.read())
+
+
+if __name__ == "__main__":
+    unittest.main()
