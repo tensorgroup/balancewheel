@@ -782,8 +782,9 @@ cannot lift it. These cases stay outside the rules:
   decides.
 - A change to `IFS` splits a later unquoted expansion in a different way. The command is gray.
 - The rules do not parse a heredoc body. The command is gray.
-- `eval`, `trap`, and `alias` text that does not lex, or that is split across several operands, stays
-  gray. The rules do not join the parts.
+- `eval`, `trap`, and `alias` text that is split across several operands stays gray. The rules do
+  not join the parts. Text that does not lex is a rule ask (`ask:bw-env`), so the judge cannot lift
+  it.
 - One command can plant a symlink (`cp -P`, or `mv` of a link) and then write through it. The
   rules judge the path before the link exists, so they can allow that write. The sandbox still
   limits where the write lands.

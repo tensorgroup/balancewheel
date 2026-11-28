@@ -809,5 +809,14 @@ class CheckpointDirTests(unittest.TestCase):
         for cmd in ("[[ BW_PANEL[0] == 1 ]]", "if [[ -n $BW_PANEL ]]; then true; fi", "$c --version"):
             self.assertNotEqual(decide(shell(cmd), self.bw_ctx()).rule, "ask:bw-env", cmd)
 
+    def test_code_text_that_does_not_lex_is_a_rule_ask(self):
+        # eval, trap, and alias run their text as code later. Text the rules cannot lex is a rule ask, never gray:
+        # a judge must not lift what the rules could not read.
+        for cmd in ("eval \"echo 'x\"", "trap \"echo 'x\" EXIT", "alias x=\"echo 'x\"", "eval 'echo \"x'"):
+            d = decide(shell(cmd), self.bw_ctx())
+            self.assertEqual((d.decision, d.source, d.rule), ("ask", "rule", "ask:bw-env"), cmd)
+        for cmd in ("eval \"echo 'x'\"", "trap \"echo 'x'\" EXIT", "alias x=\"echo 'x'\""):
+            self.assertNotEqual(decide(shell(cmd), self.bw_ctx()).rule, "ask:bw-env", cmd)
+
 if __name__ == "__main__":
     unittest.main()
