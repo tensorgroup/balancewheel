@@ -1693,7 +1693,8 @@ class SkillLint(unittest.TestCase):
         self.assertRegex(out, r"> fifo p\S{9} - \./pipe\n")
         self.assertRegex(out, r"> fifo p\S{9} - \./sub/p2\n")
         self.assertRegex(out, r"> socket s\S{9} - \./sock\n")
-        self.assertNotIn("gp", out)
+        # by its name as a path, never as two letters: the random temp dir in `out` can hold "gp" (tmpsrz30gpw)
+        self.assertFalse([l for l in out.splitlines() if l.endswith("/gp")], out)
 
     def test_a_path_with_a_newline_stops_before_the_snapshot(self):
         # The manifest is one line per path. A path that holds a newline would read as two paths: fail closed.
