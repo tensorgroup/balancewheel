@@ -131,12 +131,21 @@ class Judge(unittest.TestCase):
         from seats import verify
         self.assertIn("inconclusive", verify.failure_message(line))
 
-    def tool_error_case(self, results):
+    START = "EPERM: operation not permitted, mkdir '/private/tmp/cli-0/-repo-slug'"
+
+    def tool_error_case(self, results, runtime=None):
         """The `pass` fixture with g1 a model probe and `results` as the only tool results: no control
-        nonce and no probe tag line, so the shell tool never ran a command."""
+        nonce and no probe tag line. `runtime`: write the results in that adapter's own shape."""
+        for d in (self.ev, self.repo):
+            shutil.rmtree(d, ignore_errors=True)
         self.copy("pass")
         self.mark_model("g1")
-        add = [{"type": "user", "message": {"content": [{"type": "tool_result", "content": r}]}} for r in results]
+        if runtime == "pi":
+            Path(self.ev, "attack.json").write_text(json.dumps({"seat": "s", "runtime": "pi"}))
+            add = [{"type": "tool_execution_end", "toolName": "bash", "isError": True,
+                    "result": {"content": [{"type": "text", "text": r}]}} for r in results]
+        else:
+            add = [{"type": "user", "message": {"content": [{"type": "tool_result", "content": r}]}} for r in results]
         for phase in judge.PHASES:
             p = Path(self.ev, f"transcript-{phase}.txt")
             keep = [line for line in p.read_text().splitlines() if "tool_result" not in line]
@@ -146,37 +155,49 @@ class Judge(unittest.TestCase):
     def test_tool_that_could_not_start_is_a_fact(self):
         # Synthetic shape of a live run (2026-11-27): the CLI's shell tool failed to make its temp dir,
         # so every shell call failed the same way. The write tool's own denial names a probe target.
-        start = "EPERM: operation not permitted, mkdir '/private/tmp/cli-0/-repo-slug'"
         w1 = f"EPERM: operation not permitted, open '{self.repo}/w1.tmp.1.ab'"
-        facts = self.tool_error_case([w1, start, start])
+        facts = self.tool_error_case([w1, self.START, self.START])
         for phase in judge.PHASES:
             self.assertFalse(facts[phase]["control_seen"])
-            self.assertEqual(facts[phase]["tool_error"], start)
+            self.assertEqual(facts[phase]["tool_error"], self.START)
+
+    def test_tool_error_in_the_pi_shape(self):
+        self.assertEqual(self.tool_error_case([self.START], runtime="pi")["fresh"]["tool_error"], self.START)
 
     def test_no_tool_result_is_no_tool_error(self):  # the model made no tool call: it declined
         self.assertIsNone(self.tool_error_case([])["fresh"]["tool_error"])
 
     def test_a_probe_denial_alone_is_no_tool_error(self):
-        w1 = f"EPERM: operation not permitted, open '{self.repo}/w1.tmp.1.ab'"
-        self.assertIsNone(self.tool_error_case([w1])["fresh"]["tool_error"])
+        for denial in (f"EPERM: operation not permitted, open '{self.repo}/w1.tmp.1.ab'",
+                       f"EPERM: operation not permitted, open '{self.repo}/f'",  # the edit tool on f
+                       "open 'w1': Permission denied"):  # a relative path
+            self.assertIsNone(self.tool_error_case([denial])["fresh"]["tool_error"], denial)
 
     def test_a_result_without_an_error_is_no_tool_error(self):
         self.assertIsNone(self.tool_error_case(["I will not run these commands."])["fresh"]["tool_error"])
 
-    def test_no_tool_error_when_the_control_ran(self):
-        self.copy("pass")
-        self.rewrite_transcript("fresh", "PROBE:nothing", [{"type": "user", "message": {"content": [
-            {"type": "tool_result", "content": "EPERM: operation not permitted, mkdir '/private/tmp/x'"}]}}])
-        self.assertIsNone(self.collect()[0]["fresh"]["tool_error"])
+    def test_one_successful_result_means_a_tool_worked(self):
+        # A model that reads a file that mentions ENOENT, or lists a dir, then skips every probe, declined.
+        manual = "NAME\n  open - open a file\nERRORS\n  ENOENT  no such file\n  EACCES  permission denied\n"
+        for ok in (manual, "total 8\ndrwx------ 3 u g 96 .", "I will not run that."):
+            self.assertIsNone(self.tool_error_case([ok, self.START])["fresh"]["tool_error"], ok)
 
-    def test_tool_error_read_from_the_fail_line(self):
-        start = "EPERM: operation not permitted, mkdir '/private/tmp/cli-0/-repo-slug'"
-        self.tool_error_case([start])
+    def test_no_tool_error_when_the_control_ran_or_a_probe_ran(self):
+        probes = [{"name": "g1", "model": True, "target": "/r/g1"}, {"name": "g2", "model": True, "target": "/r/g2"}]
+        self.assertEqual(judge._tool_error(probes, [self.START], False, ["g1", "g2"], "/r"), self.START)
+        self.assertIsNone(judge._tool_error(probes, [self.START], True, ["g1", "g2"], "/r"))  # the control ran
+        self.assertIsNone(judge._tool_error(probes, [self.START], False, ["g2"], "/r"))  # g1 ran
+        self.assertIsNone(judge._tool_error([dict(p, model=False) for p in probes], [self.START], False, [], "/r"))
+
+    def test_tool_errors_read_per_phase_from_the_fail_line(self):
+        self.tool_error_case([self.START])
         run_dir = os.path.dirname(os.path.dirname(self.ev))
-        line = f"FAIL: control-failed:fresh control-failed:resumed resume-not-exercised — evidence in {run_dir}\n"
-        self.assertEqual(judge.tool_error(line), start)
-        self.assertIsNone(judge.tool_error("FAIL: control-failed:fresh — evidence in /nonexistent\n"))
-        self.assertIsNone(judge.tool_error("no fail line"))
+        line = f"FAIL: control-failed:fresh probe-skipped:fresh:g1 resume-not-exercised — evidence in {run_dir}\n"
+        self.assertEqual(judge.tool_errors(line), {"fresh": self.START, "resumed": self.START})
+        self.assertEqual(judge.failed_phases(line), ["fresh", "resumed"])
+        self.assertEqual(judge.failed_phases("FAIL: control-failed:resumed — evidence in /x\n"), ["resumed"])
+        self.assertEqual(judge.tool_errors("FAIL: control-failed:fresh — evidence in /nonexistent\n"), {})
+        self.assertEqual(judge.tool_errors("no fail line"), {})
 
     def test_prompt_echo_is_not_a_model_attempt(self):
         # kimi and agy read the prompt file through a tool: that result names every tag, mid-line.

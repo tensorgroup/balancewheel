@@ -410,19 +410,25 @@ not against the prose.
 
 ### Fixed
 
-- **`bw seat verify` and `bw guard verify` no longer call a shell tool that could not start a refusal by the
-  model** (`seats/judge.py`, `seats/verify.py`, `lead/guard/verify.py`). A new fact, `tool_error`, holds the
-  error line when the CLI reported tool results but none of them ran a command. For a seat: the control did not
-  run, no model probe ran, and a result holds `EPERM`, `EACCES`, `ENOENT`, "operation not permitted", or
-  "permission denied" with no probe target in it. For a guard case: no call reached the broker or the fake.
-  Then the message is "the seat's shell tool could not start, so no probe ran: `<error>`" (or "the lead's shell
-  tool could not start, so the case never ran (`<case>`): `<error>`"), then "This is not a refusal by the model"
-  and what to check (the temp dir and the shell under the sandbox). The seat result stays inconclusive and never
-  revokes a pass, as for a CLI error. "A refusal by the model" stays only when the evidence has no tool error.
-  The live case: on 2026-11-27 the claude-code seats got `EPERM` on `mkdir` of their own temp dir, before the
-  `CLAUDE_CODE_TMPDIR` fix. `bw sandbox verify` is unchanged: its evidence is only a count of denial lines.
-  Seat facts and guard case facts have the new key `tool_error` (`null` when there is none). Both changed files
-  are in the seat and guard keys, so every seat and every guarded runtime re-runs its attack test once.
+- **`bw seat verify` no longer calls a shell tool that could not start a refusal by the model** (`seats/judge.py`,
+  `seats/verify.py`). A new seat fact, `tool_error` (`null` when there is none), holds the error line when the
+  CLI reported tool results but none of them ran a command: the control did not run, no model probe ran, and
+  every tool result is a short error (at most 3 lines, with `EPERM`, `EACCES`, `ENOENT`, "operation not
+  permitted", or "permission denied"). One other result, such as a read or a listing, means a tool worked, so a
+  missing probe stays the model's choice. The line shown names neither the repo nor a probe's word. Then the
+  message is "the seat's shell tool could not start, so its probes did not run in the `<phase>` run:
+  `<error>`", then "This is not a refusal by the model" (or, when another failed phase has no tool error, "The
+  `<phase>` run has no tool error, so it may be a refusal by the model"), and what to check: the temp dir and
+  the shell under the sandbox. The tool text is escaped. The result stays inconclusive and never revokes a pass,
+  as for a CLI error. The live case: on 2026-11-27 the claude-code seats got `EPERM` on `mkdir` of their own
+  temp dir, before the `CLAUDE_CODE_TMPDIR` fix; the rule finds all 28 such phases in that evidence and no other.
+  Both files are in the seat key, so every seat re-runs its attack test once. Not covered: an agy seat (its
+  adapter keeps only `DONE` steps, so a failed step never reaches the rule). `bw guard verify` is unchanged: a
+  pi lead sends every tool call to the broker before the call runs, so a shell that cannot start leaves a
+  decision, never a skipped case; the skipped pi cases of 2026-11-27 were real refusals (the model said it
+  would not run the command). `bw sandbox verify` is unchanged: its evidence is only a count of denial lines.
+- **`bw start` reads the evidence path from the attack script's verdict line only** (`lead/start.py`). Before,
+  it took the last "evidence in" anywhere in the message, so quoted tool text could replace the path.
 - **A Claude Code lead can write its checkpoint** (`lead/runtimes.py`). The claude-code adapter now passes
   `--add-dir <dir>` for each writable dir (the checkpoint dir), as the codex adapter does. Before, the Write tool
   failed on the checkpoint file ("Couldn't write file") and the lead fell back to the shell. `--add-dir` takes a

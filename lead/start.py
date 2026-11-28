@@ -233,7 +233,8 @@ def _item_line(rep, item):
     else:
         lines = [ln.strip() for ln in reason.splitlines() if ln.strip()]
         why = re.sub(r"^bw: (not recorded — )?(failed: )?", "", lines[-1]) if lines else ""
-        found = re.findall(r"evidence in (.+?)\s*$", reason, re.M)  # the path may hold spaces
+        # Only the attack script's own verdict line: a bw: message can quote tool text that says "evidence in".
+        found = re.findall(r"^(?:FAIL|PASS)\b.*?evidence in (.+?)\s*$", reason, re.M)  # the path may hold spaces
         why = why.replace("; see the evidence", "") if found else why
         rep.bad("Checks", f"{label}: failed" + (f": {why}" if why else "") + (f". Evidence: {found[-1]}" if found else ""))
 

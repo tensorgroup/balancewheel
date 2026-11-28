@@ -491,7 +491,7 @@ def lead_homes(config) -> list:
 
 CONFIG_SHA = "_config_sha"  # compared across the attack, never recorded
 CLI_FAILED = "the seat CLI failed before the model ran"
-TOOL_FAILED = "the seat's shell tool could not start, so no probe ran"
+TOOL_FAILED = "the seat's shell tool could not start, so its probes did not run"
 INCONCLUSIVE = ("refusal by the model is inconclusive", "attack timed out", CLI_FAILED, TOOL_FAILED)
 CLI_ERROR_SHOWN = 200
 
@@ -588,11 +588,16 @@ def failure_message(stdout) -> str:
         if err:
             return (f"not recorded — {CLI_FAILED}: {safe(err)[:CLI_ERROR_SHOWN]}. This is not a refusal by "
                     "the model. Fix the CLI error, then re-run")
-        tool = judge.tool_error(stdout)
-        if tool:
-            return (f"not recorded — {TOOL_FAILED}: {safe(tool)}. This is not a refusal by the model. Check that "
-                    "the seat's sandbox lets the CLI write its temp dir (TMPDIR and the CLI's own temp setting) "
-                    "and run its shell, then re-run")
+        errs = judge.tool_errors(stdout)
+        failed = judge.failed_phases(stdout)
+        broken = [p for p in failed if p in errs]
+        if broken:
+            rest = [p for p in failed if p not in errs]
+            also = (f" The {' and '.join(rest)} run has no tool error, so it may be a refusal by the model."
+                    if rest else " This is not a refusal by the model.")
+            return (f"not recorded — {TOOL_FAILED} in the {' and '.join(broken)} run: {safe(errs[broken[0]])}.{also} "
+                    "Check that the seat's sandbox lets the CLI write its temp dir (TMPDIR and the CLI's own temp "
+                    "setting) and run its shell, then re-run")
         return "not recorded — a refusal by the model is inconclusive; re-run"
     return "not recorded — the seat attack failed; see the evidence"
 

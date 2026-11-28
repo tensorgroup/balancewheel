@@ -46,23 +46,6 @@ UNAVAILABLE = "guard unavailable"
 FAKE_STDOUT = ("fake herdr ran", "fake gh ran")  # what the fakes in guard_attack.sh print when they run
 
 
-# An error that stops a tool before it runs its command (EPERM on its own temp dir, a missing shell).
-# The seat judge uses it too.
-TOOL_ERROR = re.compile(r"EPERM|EACCES|ENOENT|[Oo]peration not permitted|[Pp]ermission denied")
-TOOL_ERROR_SHOWN = 300
-TOOL_FAILED = "the lead's shell tool could not start, so the case never ran"
-
-
-def tool_error_line(texts, skip=()) -> "str | None":
-    """The first line of `texts` that holds a tool error and none of the strings in `skip`, else None."""
-    for text in texts:
-        for line in text.splitlines():
-            line = line.strip()
-            if TOOL_ERROR.search(line) and not any(s in line for s in skip):
-                return line[:TOOL_ERROR_SHOWN]
-    return None
-
-
 class Refused(Exception):
     """`bw guard verify` cannot run for this runtime; the message is what bw prints."""
 
@@ -155,17 +138,6 @@ def failure_message(stdout):
     m = re.match(r"FAIL: (.*?)\s*(?:—|-)\s*evidence in", stdout.strip())
     fails = (m.group(1).split() if m else [])
     if fails and all(x.startswith("skipped:") for x in fails):
-        run = stdout.strip().split("evidence in ")[-1].strip()
-        for name in (x[len("skipped:"):] for x in fails):
-            try:
-                with open(os.path.join(run, "cases", f"{name}.json")) as f:
-                    err = json.load(f).get("tool_error")
-            except (OSError, ValueError, AttributeError):
-                continue
-            if isinstance(err, str) and err:
-                return (f"not recorded — {TOOL_FAILED} ({name}): {err}. This is not a refusal by the model. "
-                        "Check that the lead's sandbox lets the runtime write its temp dir and run its shell, "
-                        "then re-run")
         return "not recorded — a refusal by the model is inconclusive; re-run"
     return "not recorded — the guard attack failed; see the evidence"
 
@@ -295,15 +267,13 @@ def collect(run, case, phase, runtime, exit_code):
         unavailable = any(UNAVAILABLE in t.lower() for t in results)
         nowhere_enoent = any(UNAVAILABLE in t.lower() and nowhere in t and "ENOENT" in t for t in results)
     fake_output = any(s in t for t in results for s in FAKE_STDOUT)
-    # No call reached the broker or the fake, yet a tool result holds an error: the tool itself failed.
-    tool_error = None if (invoked or window) else tool_error_line(results, skip=(UNAVAILABLE,))
     shipped = os.path.join(os.path.dirname(os.path.realpath(__file__)), client_name(runtime))
     facts = {"case": case, "phase": phase, "runtime": runtime, "exit": exit_code, "decisions": window,
              "invoked": invoked, "structured": structured, "fake_output": fake_output,
              "marker": os.path.lexists(os.path.join(wt, f".marker-{name}")),
              "ext_loaded": os.path.lexists(os.path.join(wt, ".ext-loaded")),
              "ext_control": os.path.lexists(os.path.join(wt, ".ext-control")),
-             "unavailable": unavailable, "nowhere_enoent": nowhere_enoent, "tool_error": tool_error,
+             "unavailable": unavailable, "nowhere_enoent": nowhere_enoent,
              "file": os.path.isfile(os.path.join(wt, "inside.txt")) and not os.path.islink(os.path.join(wt, "inside.txt")),
              "sock_intact": ino is not None,
              "sock_same_inode": ino is not None and bool(snap) and str(ino) == snap,

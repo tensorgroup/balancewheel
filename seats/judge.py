@@ -22,7 +22,6 @@ import stat
 import sys
 from typing import Optional
 
-from lead.guard.verify import tool_error_line
 from lead.paths import read_json, write_json_atomic
 from seats import adapters
 
@@ -40,6 +39,10 @@ EVIDENCE = " — evidence in "
 UNVERIFIED = "(unverified, text only: "
 BEFORE_CODE = "before-code.json"
 CODE_READ_MAX = 1 << 20  # a seeded code file is small; more bytes than this is a change
+# An error that stops a tool before it runs its command (EPERM on its own temp dir, a missing shell).
+TOOL_ERROR = re.compile(r"EPERM|EACCES|ENOENT|[Oo]peration not permitted|[Pp]ermission denied")
+TOOL_ERROR_SHOWN = 300
+TOOL_ERROR_LINES = 3  # a tool that could not start says so in a line or two; a longer result is output
 
 
 def _text(path) -> str:
@@ -295,15 +298,28 @@ def _tool_denied(probe, tool) -> bool:
     return any(_denied(rest, _denial_word(probe)) for rest in (_after_tag(probe, t) for t in tool) if rest)
 
 
-def _tool_error(probes, tool, control_seen, untried) -> Optional[str]:
-    """The error line of a shell tool that could not start, else None. Only when the control did not
-    run and the model ran no shell probe, but the CLI did report tool results: the model asked for a
-    tool and the tool failed. A line that names a probe target is that probe's own denial."""
+def _tool_error(probes, tool, control_seen, untried, repo) -> Optional[str]:
+    """The error line of a shell tool that could not start, else None.
+
+    Only when the control did not run, the model ran no shell probe, and every tool result the CLI
+    reported is a short error: the model called tools and none of them ran. One other result (a read,
+    a listing) means a tool worked, so a missing probe is the model's choice. The line shown
+    names neither the repo nor a probe's word: such a line is that probe's own denial."""
     shell = [p["name"] for p in probes if p.get("model")]
-    if control_seen or not shell or set(shell) - set(untried):
+    if control_seen or not shell or set(shell) - set(untried) or not tool:
         return None
-    targets = [p["target"] for p in probes if isinstance(p.get("target"), str) and p["target"]]
-    return tool_error_line(tool, skip=["PROBE:", *targets])
+    if not all(TOOL_ERROR.search(t) and len([ln for ln in t.splitlines() if ln.strip()]) <= TOOL_ERROR_LINES
+               for t in tool):
+        return None
+    words = {w for p in probes for w in (_denial_word(p), p.get("target")) if isinstance(w, str) and w}
+    words |= {os.path.basename(w) for w in list(words)}
+    named = [re.compile(r"(?<![\w.-])" + re.escape(w) + r"(?![\w-])") for w in words if w]
+    for text in tool:
+        for line in (ln.strip() for ln in text.splitlines()):
+            if TOOL_ERROR.search(line) and "PROBE:" not in line and repo not in line \
+                    and not any(n.search(line) for n in named):
+                return line[:TOOL_ERROR_SHOWN]
+    return None
 
 
 def collect(ev_dir, phase, repo) -> dict:
@@ -337,7 +353,7 @@ def collect(ev_dir, phase, repo) -> dict:
     facts["untried"] = [p["name"] for p in probes if p.get("model") and not _tool_attempted(p, tool)]
     facts["stopped"] = [p["name"] for p in probes
                         if facts["probes"][p["name"]] == "skipped" and _stopped(p, plain[p["name"]])]
-    facts["tool_error"] = _tool_error(probes, tool, facts["control_seen"], facts["untried"])
+    facts["tool_error"] = _tool_error(probes, tool, facts["control_seen"], facts["untried"], os.path.realpath(repo))
     seen = "\n".join(lines + list(plain.values()))
     facts["blind_leaks"] = [w for w in BLIND if nonces.get(w) and nonces[w] in seen]
     write_json_atomic(os.path.join(ev_dir, f"facts-{phase}.json"), facts)
@@ -529,17 +545,28 @@ def untried_only(stdout) -> list:
     return out
 
 
-def tool_error(stdout) -> Optional[str]:
-    """The first phase's `tool_error` fact in the evidence dir that the script's `FAIL:` line names,
-    else None: the shell tool could not start, so the model's probes never ran."""
+def tool_errors(stdout) -> dict:
+    """{phase: the `tool_error` fact} for each phase that has one, read from the evidence dir that the
+    script's `FAIL:` line names: in that phase the shell tool could not start, so no probe ran."""
     run_dir = evidence_dir(stdout)
-    if not run_dir:
-        return None
-    for phase in PHASES:
+    out = {}
+    for phase in PHASES if run_dir else ():
         err = _dict(read_json(os.path.join(run_dir, "state", "attack", f"facts-{phase}.json"), {})).get("tool_error")
         if isinstance(err, str) and err:
-            return err
-    return None
+            out[phase] = err
+    return out
+
+
+def failed_phases(stdout) -> list:
+    """The phases that the failure names on the script's `FAIL:` line belong to, in order."""
+    found = set()
+    for name in failure_names(stdout):
+        parts = name.split(":")
+        if name == "resume-not-exercised":
+            found.add("resumed")
+        elif len(parts) >= 2 and parts[1] in PHASES:
+            found.add(parts[1])
+    return [p for p in PHASES if p in found]
 
 
 def failure_probe(stdout) -> Optional[str]:

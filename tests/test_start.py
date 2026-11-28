@@ -1295,6 +1295,13 @@ class StartCase(unittest.TestCase):
         self.assertLess(heads.index("Updates"), heads.index("Checks"))
         self.assertEqual(heads.count("Updates"), 1)
 
+    def test_evidence_comes_from_the_verdict_line_not_from_quoted_tool_text(self):
+        reason = ("FAIL: control-failed:fresh — evidence in /ev/run.1\n"
+                  "bw: not recorded — the tool failed: ENOENT: no evidence in /tmp/fake. Check it")
+        start._item_line(rep := start.Report(io.StringIO(), tty=False), start.verifymod.Item("opus", "seat", "failed", reason))
+        self.assertIn("Evidence: /ev/run.1", rep.out.getvalue())
+        self.assertNotIn("Evidence: /tmp/fake", rep.out.getvalue())
+
     def test_failure_lines_keep_a_spaced_evidence_path_and_do_not_double_the_word_failed(self):
         class Failing(FakeRun):
             def answer(self, argv):
