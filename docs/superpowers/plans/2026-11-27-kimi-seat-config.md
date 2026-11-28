@@ -244,6 +244,14 @@ git add tests/attack/seat_readonly.sh seats/judge.py tests/test_seat_judge.py
 git commit -m "test: the kimi seat attack proves a user hook fires raw and not through bw's config"
 ```
 
+### Task 7: The kimi seat has its own login (spec addendum)
+
+**Files:** `seats/adapters.py` (KIMI `credentials`, `seed_files(seat, state)`, `login_missing`), `seats/cli.py` (new `bw seat login <id>`, kimi only for now), `seats/verify.py` (`seed_texts`, `_seed_attack_home` copy-in, copy-back after the attack), `seats/seed.py` (reuse `write_seeds` for the copy-back), `bin/bw` help, tests in `tests/test_seat_adapters.py`, `tests/test_seat_cli.py`, `tests/test_seat_verify.py`, `tests/test_seat_seed.py`.
+
+- [ ] Tests first: `bw seat login kimi` runs `kimi login` with `KIMI_CODE_HOME=<state>/seats/logins/kimi` (injectable run), moves `credentials/` into the seat home, keeps `config.toml` in the login dir, and removes an old bw link to the user's login; the seed source is the login dir's `config.toml`; `credentials()` is empty for kimi; `login_missing` names `bw seat login kimi` when the seat home has no `credentials/*.json`; a regular, seat-refreshed credentials file in the seat home is not "tampered"; the attack home gets a copy of the seat's credentials, and a changed copy is written back through `write_seeds`; a link, FIFO, non-JSON, or oversized file is never copied back; the user's `~/.kimi-code` is never read or written (patch-check).
+- [ ] Implement, full suite OK, commit (`feat:`), usage map regenerated.
+- [ ] Live, after the user runs `bw seat login kimi` (interactive): `BW_STATE_DIR` is the real state here, so run `bw seat verify kimi` only after merge (Task 6).
+
 ### Task 6: Docs, usage map, full suite, live verify
 
 **Files:**

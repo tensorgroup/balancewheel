@@ -152,3 +152,36 @@ at the target, nlink); the key (a config error is a value; the run uses the keye
 stale seed removed; the judge on an existing code file; then `bw seat verify kimi` live.
 
 Left to the builder: exact error strings; whether `[thinking]` is needed (one live run).
+
+## Addendum (2026-11-27): the kimi seat has its own login
+
+Found in Task 4's live run. bw linked the user's login (`~/.kimi-code/credentials/<id>.json`)
+into the seat home. On a token refresh inside the sandbox, Kimi Code writes a new file and
+renames it over the link. The next run sees a regular file where bw's link was and refuses it
+as tampered, so the seat stops after its first refresh. The refreshed token also exists only in
+the seat's copy, so a rotating refresh token can leave the user's own login stale.
+
+The user's choice: the seat gets its own login. bw never links, copies, or writes the user's
+kimi login.
+
+- `bw seat login kimi` runs `kimi login` (device code, interactive, not sandboxed) with
+  `KIMI_CODE_HOME=<state>/seats/logins/kimi` (mode 0700). Kimi writes its `config.toml` and
+  `credentials/<id>.json` there. bw then moves `credentials/` into the seat home. The login
+  dir keeps `config.toml`.
+- The seed source is `<state>/seats/logins/kimi/config.toml`, not the user's
+  `~/.kimi-code/config.toml`. Its provider `oauth.key` (`oauth/<id>`) names the seat's own
+  `credentials/<id>.json`, so the generated config points at the seat's login. The user's
+  config is no longer read. The R6 read deny on it stays.
+- The kimi adapter's `credentials()` returns nothing. The seat's `credentials/` is a regular
+  directory in the seat home that the seat may write, so kimi refreshes its own token there.
+  `login_missing("kimi")` says `no login: run bw seat login kimi` when the seat home has no
+  `credentials/*.json`.
+- The attack home gets a copy of the seat's `credentials/` before the attack. After the attack,
+  bw copies back each file that changed, as a regular JSON file under the size cap, through
+  the staging dir and one rename (the `seed.py` writer). This keeps the seat's login current
+  when the attack refreshed it. The copy-back stays inside bw's own state: both ends are the
+  seat's login.
+- `seed_files` needs the state dir: the adapter field becomes `seed_files(seat, state)`.
+- Migration: an existing seat home that holds bw's link to the user's login gets that link
+  removed by `bw seat login kimi`. Until the user logs in, the seat is absent with the
+  `no login` reason. The docs and CHANGELOG say so.
