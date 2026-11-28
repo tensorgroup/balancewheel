@@ -1290,6 +1290,29 @@ def heading_slugs(text: str) -> set:
     return slugs
 
 
+LINK_RE = re.compile(r"\]\(([^)\s]+)\)|\b(?:href|src)=\"([^\"]+)\"")
+
+
+def link_problems(text: str, root: str) -> list:
+    """Each link in `text`, outside fenced code, to a repo file under `root` that does not exist, or to a
+    Markdown heading that file does not have. Web, mail, and same-page links are not checked."""
+    lines = text.split("\n")
+    mask, _ = _code_mask(lines)
+    problems = []
+    for line in (line for line, code in zip(lines, mask) if not code):
+        for m in LINK_RE.finditer(line):
+            target = m.group(1) or m.group(2)
+            if re.match(r"[a-z][a-z0-9+.-]*:", target, re.I) or target.startswith("#"):
+                continue
+            path, _, anchor = target.partition("#")
+            full = os.path.join(root, path)
+            if not os.path.exists(full):
+                problems.append(f"{path}: no such file")
+            elif anchor and path.endswith(".md") and anchor not in heading_slugs(read(full)):
+                problems.append(f"{target}: no such heading")
+    return problems
+
+
 class SkillLint(unittest.TestCase):
     def setUp(self):
         self.files = skill_files()
@@ -2134,6 +2157,27 @@ class SkillLint(unittest.TestCase):
             self.assertNotIn("quick-start", heading_slugs(gone))
         with self.subTest(slug="the same line outside the fence is a heading"):
             self.assertIn("quick-start", heading_slugs(gone.replace("```sh\n# Quick start", "\n# Quick start")))
+
+    def test_readme_links_resolve(self):
+        # Each README link into another repo file names a file that exists, and an anchor that file has.
+        self.assertEqual(link_problems(read(README), ROOT), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "docs"))
+            with open(os.path.join(tmp, "docs", "a.md"), "w") as f:
+                f.write("# A\n\n## Seat: pi (`x/y-1.5` via Z)\n\n```sh\n# Fenced\n```\n")
+            cases = {  # text: the problems it must report, exactly
+                "a file and an anchor that exist": ("[a](docs/a.md#seat-pi-xy-15-via-z) [d](docs/)\n", []),
+                "a missing file": ("See [b](docs/b.md).\n", ["docs/b.md: no such file"]),
+                "a missing anchor": ("[a](docs/a.md#seat-pi)\n", ["docs/a.md#seat-pi: no such heading"]),
+                "a fenced comment is not a heading": ("[a](docs/a.md#fenced)\n", ["docs/a.md#fenced: no such heading"]),
+                "an href and a src": ('<a href="docs/c.md">c</a> <img src="d.svg">\n',
+                                      ["docs/c.md: no such file", "d.svg: no such file"]),
+                "web, mail, and same-page links": ("[w](https://x.test/a.md) [m](mailto:a@x.test) [s](#a)\n", []),
+                "a link in a fence": ("```md\n[b](docs/b.md)\n```\n", []),
+            }
+            for name, (text, want) in cases.items():
+                with self.subTest(case=name):
+                    self.assertEqual(link_problems(text, tmp), want)
 
     def test_quick_start_step_4_stays(self):
         # bw-setup step 8 points the agent at this step, so it must keep its number and the skill's token advice.
