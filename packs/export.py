@@ -32,7 +32,7 @@ def exported_seats(config):
 
 def model_panels(panels, seat, model):
     """Every panel, sorted by `ts`, where the seat ran `model`. A model that returns keeps its earlier panels."""
-    return sorted((p for p in panels if p["seats"].get(seat) == model), key=lambda p: p["ts"] or "")
+    return sorted((p for p in panels if p["seats"].get(seat) == model), key=lambda p: summary.ts_key(p.get("ts")))
 
 
 def _first_lead_runtime(config):
@@ -152,6 +152,8 @@ def entries(config, data, state):
     """Seat entries, then lead entries. A name two entries share gets a distinguisher; one that still
     collides is refused, because `bump_kind` and `bullet` key by name."""
     seats = exported_seats(config)
+    if not seats:  # lead entries alone are no model-seats export
+        raise PackError("no seats to export (check that the seat CLIs are on PATH); nothing written")
     _check_policies(config, seats)
     items = []
     for s in seats:
@@ -390,7 +392,8 @@ def owned_entries(doc, run):
         for key in ("name", "category", "status", "notes"):
             if key in item and not isinstance(item[key], str):
                 raise PackError(f"catalog entry {i + 1} has \"owner\": \"bw\" and a {key!r} that is not a string")
-        out.append({"name": item.get("name", ""), "category": item.get("category", CATEGORY),
+        # a missing category is a change bw must write, so it is None here, never the default
+        out.append({"name": item.get("name", ""), "category": item.get("category"),
                     "status": item.get("status", ""), "notes": item.get("notes", "")})
     return out
 
@@ -400,14 +403,40 @@ def stale_names(doc):
     catalog = doc.get("catalog")
     if not isinstance(catalog, list):
         return []
-    return [item["name"] for item in catalog
-            if isinstance(item, dict) and "owner" not in item and item.get("category") in _STALE_CATEGORIES
-            and isinstance(item.get("name"), str) and "(reference roster, " in item["name"]]
+    return [item["name"] for item in catalog if isinstance(item, dict) and "owner" not in item and _looks_like_bw(item)]
 
 
+def _looks_like_bw(item):
+    return (item.get("category") in _STALE_CATEGORIES and isinstance(item.get("name"), str)
+            and "(reference roster, " in item["name"])
+
+
+def stale_warnings(doc):
+    """Ruling P7 and final P6: one warning per hand entry that looks like a bw entry, in catalog order. An entry
+    with an owner that is not bw (such as "balancewheel") gets its own warning: bw does not own it."""
+    catalog = doc.get("catalog")
+    if not isinstance(catalog, list):
+        return []
+    out = []
+    for item in catalog:
+        if not isinstance(item, dict) or not _looks_like_bw(item):
+            continue
+        if "owner" not in item:
+            out.append(stale_warning(item["name"]))
+        elif item["owner"] != OWNER:
+            out.append(foreign_warning(item["name"], item["owner"]))
+    return out
+
+
+# Names and owners come from the pack, which anyone can edit: repr keeps each message on one line.
 def stale_warning(name):
-    return (f'catalog entry "{name}" has no "owner": "bw" but looks like a bw entry from before pack.json; '
+    return (f'catalog entry {name!r} has no "owner": "bw" but looks like a bw entry from before pack.json; '
             'mark it "owner": "bw" or delete it')
+
+
+def foreign_warning(name, owner):
+    return (f"catalog entry {name!r} looks like a bw entry, but its owner {owner!r} is not bw; bw does not own "
+            'this entry; set "owner": "bw" or rename it')
 
 
 def _json_str(s):
@@ -490,9 +519,9 @@ def rewrite(text, entries):
         if i in inside or not isinstance(item.get("name"), str) or item["name"] not in names:
             continue
         if "owner" not in item:
-            raise PackError(f'a catalog entry without "owner": "bw" is also named {item["name"]}; '
+            raise PackError(f'a catalog entry without "owner": "bw" is also named {item["name"]!r}; '
                             'mark it "owner": "bw" or rename it')
-        raise PackError(f'a catalog entry owned by {item["owner"]!r} is also named {item["name"]}; '
+        raise PackError(f'a catalog entry owned by {item["owner"]!r} is also named {item["name"]!r}; '
                         "give the bw seat a title (seats.<id>.title) or rename that entry")
     kind = bump_kind(old, entries)
     if kind is None:
@@ -533,6 +562,9 @@ def bullet(old_version, new_version, old, new, today):
         parts.append(f"removed {quote(removed)}")
     both = [n for n in after if n in before]
     for n in both:
+        was, now = before[n].get("category", CATEGORY), after[n].get("category", CATEGORY)
+        if was != now:
+            parts.append(f'"{n}": category set to {now}' if was is None else f'"{n}": category {was} to {now}')
         if before[n]["status"] != after[n]["status"]:
             parts.append(f'"{n}": {before[n]["status"]} to {after[n]["status"]}')
     refreshed = sum(1 for n in both if before[n]["notes"] != after[n]["notes"])
@@ -632,7 +664,7 @@ def export(config, data, pack_dir, state, dry_run=False, today=None, git_rc=None
     new_entries = entries(config, data, state)
     new_text, old_version, new_version, old = rewrite(text, new_entries)
     # P7: only before bw owns a run; after that, hand roster entries are the user's
-    warnings = [stale_warning(n) for n in stale_names(doc)] if find_owned(doc) is None else []
+    warnings = stale_warnings(doc) if find_owned(doc) is None else []
     result = {"path": path, "changed": False, "old_version": old_version, "new_version": None,
               "diff": "", "bullet": None, "bullet_path": None, "warnings": warnings}
     if new_version is None:

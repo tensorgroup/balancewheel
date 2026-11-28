@@ -11,7 +11,7 @@ VERDICTS = ("confirmed", "partial", "refuted")
 
 
 def _panels(data):
-    return sorted(data["panels"], key=lambda p: p["ts"] or "")
+    return sorted(data["panels"], key=lambda p: ts_key(p.get("ts")))  # bw pack export reaches it with mixed ts
 
 
 def _num(v):
@@ -128,6 +128,15 @@ def _parse(ts):
         except (TypeError, ValueError):
             pass
     return None
+
+
+def ts_key(ts):
+    """A ts in one comparable form: epoch seconds for a number or a store timestamp, 0 for anything else.
+    Logs from other setups may hold either, and a str never compares with an int. Every sort by ts uses it."""
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        return float(ts)
+    t = _parse(ts)
+    return t.timestamp() if t else 0.0
 
 
 def _minutes(s):

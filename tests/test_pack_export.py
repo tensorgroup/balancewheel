@@ -184,6 +184,13 @@ class Entries(Base):
             export.entries(c, self.load([]), self.state)
         self.assertIn("title", str(e.exception))
 
+    def test_no_seats_is_refused_even_with_leads(self):   # final P1: leads alone are no model-seats export
+        with mock.patch("seats.verify.seat_items", return_value=[]):
+            with self.assertRaises(export.PackError) as e:
+                export.entries(self.make_config(), self.load([]), self.state)
+        self.assertEqual(str(e.exception),
+                         "no seats to export (check that the seat CLIs are on PATH); nothing written")
+
     def test_entries_are_seats_then_leads(self):
         names = [e["name"] for e in export.entries(self.make_config(), self.load([]), self.state)]
         self.assertEqual(len(names), 5)
@@ -287,6 +294,87 @@ class PackTextTests(unittest.TestCase):
         s = export.scan(tricky)
         self.assertEqual(tricky[s.version[0]:s.version[1]], '"0.1.0"')
         self.assertEqual(len(s.items), 1)
+
+    def test_scan_reads_an_escaped_top_level_key(self):   # final P7
+        text = T.replace('"version": "0.1.0"', '"\\u0076ersion": "0.1.0"').replace('"catalog":', '"c\\u0061talog":')
+        self.assertIn("\\u0076ersion", text)
+        s = export.scan(text)
+        self.assertEqual(text[s.version[0]:s.version[1]], '"0.1.0"')
+        self.assertEqual(json.loads(text[s.catalog[0]:s.catalog[1]]), json.loads(T)["catalog"])
+        new, _, new_v, _ = export.rewrite(text, [E1])
+        self.assertEqual((json.loads(new)["version"], new_v), ("0.2.0", "0.2.0"))
+        self.assertIn("\\u0076ersion", new, "the key is kept as written")
+
+    def test_scan_skips_a_catalog_key_inside_another_object(self):   # final P7
+        decoy = '"constraints": {"catalog": [{"name": "decoy", "owner": "bw"}], "version": "9.9.9"},\n  "catalog":'
+        text = T.replace('"catalog":', decoy, 1)
+        s = export.scan(text)
+        self.assertEqual(len(s.items), 3)
+        self.assertEqual(json.loads(text[s.catalog[0]:s.catalog[1]]), json.loads(T)["catalog"])
+        new, *_ = export.rewrite(text, [E1])
+        doc = json.loads(new)
+        self.assertEqual(doc["constraints"], {"catalog": [{"name": "decoy", "owner": "bw"}], "version": "9.9.9"})
+        self.assertEqual(doc["catalog"][1], export.entry_object(E1))
+
+    def test_mixed_line_endings_give_a_crlf_run_that_loads(self):   # final P7: the rule of 06f9214
+        lines = T.split("\n")
+        for label, text in {"crlf first half": "\r\n".join(lines[:10]) + "\r\n" + "\n".join(lines[10:]),
+                            "one crlf at the end": T.rstrip("\n") + "\r\n",
+                            "lf only": T}.items():
+            with self.subTest(label):
+                new, *_ = export.rewrite(text, [E1])
+                self.assertEqual(json.loads(new)["catalog"][1], export.entry_object(E1))
+                s, n = export.scan(text), export.scan(new)
+                run = new[n.items[1][0]:n.items[1][1]]
+                if label == "lf only":
+                    self.assertNotIn("\r", run)
+                else:
+                    self.assertNotIn("\n", run.replace("\r\n", ""))
+                self.assertEqual(text[s.items[1][1]:], new[n.items[1][1]:])
+
+    def test_an_owned_entry_with_no_category_is_not_current(self):   # final P4
+        once, *_ = export.rewrite(T, [E1])
+        edited = once.replace('"category": "model-seat",\n      "status": "preferred"', '"status": "preferred"')
+        self.assertNotIn('"model-seat"', edited.split('"Moderator seat')[1].split('"A synthetic banned')[0])
+        new, _, new_v, old = export.rewrite(edited, [E1])
+        self.assertEqual(new_v, "0.3.0")
+        self.assertEqual(json.loads(new)["catalog"][1], export.entry_object(E1))
+        self.assertTrue(export.bullet("0.2.0", new_v, old, [E1], "2026-11-28").endswith(
+            f'"{E1["name"]}": category set to model-seat'))
+
+    def test_bullet_names_a_category_change(self):   # final P2
+        b = export.bullet("0.2.0", "0.3.0", [dict(E1, category="lead")], [E1], "2026-11-28")
+        self.assertTrue(b.endswith(f'was 0.2.0): "{E1["name"]}": category lead to model-seat'), b)
+        self.assertNotIn("reordered", b)
+        b = export.bullet("0.2.0", "0.3.0", [dict(E1, category="lead", status="reserved")], [E1], "2026-11-28")
+        self.assertIn("category lead to model-seat", b)
+        self.assertIn("reserved to preferred", b)
+
+    def test_pack_names_in_messages_stay_one_line(self):   # final P3
+        bad = "Peer seat (reference roster, 2026-09,\nforged line\u2028x\x85y)"
+        warn = export.stale_warning(bad)
+        self.assertEqual(len(warn.splitlines()), 1, warn)
+        self.assertIn(repr(bad), warn)
+        doc = json.loads(T)
+        for label, entry in {"no owner": {"name": bad, "category": "seat-role", "status": "preferred", "notes": "x"},
+                             "other owner": {"name": bad, "category": "seat-role", "status": "preferred", "notes": "x",
+                                             "owner": "other\ntool"}}.items():
+            with self.subTest(label), self.assertRaises(export.PackError) as e:
+                export.rewrite(json.dumps(dict(doc, catalog=doc["catalog"] + [entry]), indent=2), [dict(E1, name=bad)])
+            self.assertEqual(len(str(e.exception).splitlines()), 1, str(e.exception))
+            self.assertIn(repr(bad), str(e.exception))
+        foreign = export.foreign_warning(bad, "other\ntool")
+        self.assertEqual(len(foreign.splitlines()), 1, foreign)
+
+    def test_an_owner_that_is_not_bw_warns_on_a_roster_name(self):   # final P6: the esc docs once said owner balancewheel
+        doc = json.loads(T)
+        doc["catalog"] = [c for c in doc["catalog"] if "owner" not in c] + [dict(STALE, owner="balancewheel"),
+                                                                             dict(STALE, name="Hand entry", owner="me")]
+        self.assertEqual(export.stale_warnings(doc),
+                         [export.foreign_warning(STALE["name"], "balancewheel")])
+        self.assertIn("owner 'balancewheel' is not bw; bw does not own this entry", export.stale_warnings(doc)[0])
+        doc["catalog"].append(dict(STALE, name=STALE["name"].replace("09", "08")))
+        self.assertEqual(export.stale_warnings(doc)[1], export.stale_warning(STALE["name"].replace("09", "08")))
 
     def test_first_export_appends_the_run(self):   # P1: migration from the empty YAML markers
         doc = json.loads(T)
@@ -611,7 +699,20 @@ class ExportRun(Base):
         repo = pack_repo(Path(self.tmp) / "stale", without_owned([STALE]))
         r = export.export(self.cfg, self.data, repo, self.state, dry_run=True)
         self.assertEqual(len(r["warnings"]), 1)
-        self.assertIn(f'catalog entry "{STALE["name"]}" has no "owner": "bw"', r["warnings"][0])
+        self.assertIn(f'catalog entry {STALE["name"]!r} has no "owner": "bw"', r["warnings"][0])
+
+    def test_an_entry_owned_by_another_name_warns_on_the_first_export(self):   # final P6
+        repo = pack_repo(Path(self.tmp) / "foreign", without_owned([dict(STALE, owner="balancewheel")]))
+        r = export.export(self.cfg, self.data, repo, self.state, dry_run=True)
+        self.assertEqual(r["warnings"], [export.foreign_warning(STALE["name"], "balancewheel")])
+
+    def test_mixed_int_and_str_panel_ts_export(self):   # final P5: the same ts rule as bin/bw
+        data = self.load([panel("p1", "2026-11-03T00:00:00Z", {"alpha": "model-a"}, {"alpha": (1, 0, 0, 1)}),
+                          dict(panel("p2", "x", {"alpha": "model-a"}, {"alpha": (2, 0, 0, 0)}), ts=1793491200),
+                          panel("p3", None, {"alpha": "model-a"})])
+        self.assertEqual([p["id"] for p in export.model_panels(data["panels"], "alpha", "model-a")], ["p3", "p2", "p1"])
+        r = export.export(self.cfg, data, self.repo, self.state, dry_run=True)
+        self.assertTrue(r["changed"])
 
     def test_a_hand_roster_entry_beside_an_owned_run_gets_no_warning(self):   # controller ruling
         doc = json.loads(T)
@@ -713,7 +814,7 @@ class Cli(Base):
         commit_all(self.repo)
         r = self.bw("--dry-run")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('bw: warning: catalog entry "Peer seat (reference roster, ', r.stderr)
+        self.assertIn("bw: warning: catalog entry 'Peer seat (reference roster, ", r.stderr)
 
     def test_cli_success_says_paste_and_resign(self):
         store.append(self.log, panel("p1", "2026-11-01T00:00:00Z", {"alpha": "model-a"}, {"alpha": (1, 0, 0, 1)}))

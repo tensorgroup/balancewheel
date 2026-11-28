@@ -319,13 +319,7 @@ def cmd_verify(a, config, state):
     return _report(*verify.sandbox_verify(config, state, a.runtime, a.lead))
 
 
-def _ts_key(ts):
-    """A ts in one comparable form: epoch seconds for a number or a store timestamp, 0 for anything else.
-    Logs from other setups may hold either, and a str never compares with an int."""
-    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
-        return float(ts)
-    t = metrics_summary._parse(ts)
-    return t.timestamp() if t else 0.0
+_ts_key = metrics_summary.ts_key  # one ts rule for every sort; packs/export.py uses it too
 
 
 def _watch_last(w):

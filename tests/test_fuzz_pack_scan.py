@@ -71,6 +71,12 @@ class FuzzPackScan(fuzzing.FuzzCase):
         new, _, new_v, _ = export.rewrite(text, [E1])
         if new_v is None:
             self.fail_with(repr(spec), "a changed run did not bump the version")
+        try:
+            reloaded = json.loads(new)
+        except ValueError as e:
+            self.fail_with(repr(spec), f"the spliced text is not JSON: {e}")
+        if reloaded["catalog"][run[0]] != export.entry_object(E1) or reloaded["version"] != new_v:
+            self.fail_with(repr(spec), "the spliced text does not load to the new run and version")
         n = export.scan(new)
         a, b = run
         old_run = (s.items[a][0], s.items[b - 1][1])
