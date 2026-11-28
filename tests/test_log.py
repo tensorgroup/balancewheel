@@ -12,7 +12,8 @@ CONFIG = str(HERE / "fixtures" / "config.json")
 
 
 def run(args, stdin=None, env=None):
-    e = dict(os.environ, BALANCEWHEEL_CONFIG=CONFIG, **(env or {}))
+    e = dict(os.environ, BALANCEWHEEL_CONFIG=CONFIG)
+    e.update(env or {})
     return subprocess.run([sys.executable, LOG_PY, *args], input=stdin, capture_output=True, text=True, env=e)
 
 
@@ -382,6 +383,53 @@ class Cli(unittest.TestCase):
             watches = [w for w in store.load(env["BALANCEWHEEL_METRICS_LOG"])["watches"] if w["kind"] == "verification-skim"]
             self.assertEqual(len(watches), 2)
             self.assertNotEqual(watches[0]["id"], watches[1]["id"])
+
+
+class ConfigShown(unittest.TestCase):
+    """A skill checks a config with --warnings or --get: neither prints a value that can hold a secret."""
+
+    SECRET = "sk-synthetic-not-a-real-key"
+
+    def config_with_a_secret(self, tmp):
+        obj = json.loads((HERE / "fixtures" / "config_v2.json").read_text())
+        seat = next(iter(obj["seats"]))
+        obj["seats"][seat]["args"] = ["--api-key", self.SECRET]
+        obj["tools"] = {"t": {"update": ["true"], "colour": "x"}}  # an unknown key gives one warning
+        p = os.path.join(tmp, "c.json")
+        Path(p).write_text(json.dumps(obj))
+        return p
+
+    def test_warnings_prints_only_the_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run(["config", "--warnings"], env={"BALANCEWHEEL_CONFIG": self.config_with_a_secret(tmp)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(self.SECRET, r.stdout + r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[0], "config ok: 1 warning(s)")
+        self.assertEqual(lines[1:], ["warning: tools.t.colour: unknown key (ignored)"])
+
+    def test_warnings_keeps_the_exit_code_of_a_bad_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "c.json")
+            Path(p).write_text("{}")
+            r = run(["config", "--warnings"], env={"BALANCEWHEEL_CONFIG": p})
+        self.assertEqual(r.returncode, 2)
+        self.assertTrue(r.stderr.startswith("config error:"), r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def test_get_prints_one_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"BALANCEWHEEL_CONFIG": self.config_with_a_secret(tmp)}
+            r = run(["config", "--get", "metrics_log"], env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len(r.stdout.splitlines()), 1)
+            self.assertTrue(os.path.isabs(r.stdout.strip()))
+            self.assertNotIn(self.SECRET, r.stdout)
+            r = run(["config", "--get", "seats"], env=env)
+            self.assertEqual(r.returncode, 2)
+            self.assertNotIn(self.SECRET, r.stdout + r.stderr)
+            r = run(["config", "--warnings", "--json"], env=env)
+            self.assertEqual(r.returncode, 2)  # one view at a time
 
 
 class PanelHelpExample(unittest.TestCase):

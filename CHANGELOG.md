@@ -25,6 +25,8 @@ not against the prose.
 
 - **`bw setup skills [--check]`** (`lead/setuplinks.py`): one link per skill into `~/.claude/skills` and `~/.agents/skills`; refuses a real directory, a foreign link, a symlinked parent, and a skill that leaves the clone; removes only links it recorded in `state_dir/links.json`. `setup/paths.txt` adds `~/.agents/skills`.
 
+- **`log.py config --warnings` and `--get KEY`, and `metrics/config_diff.py`.** A skill checks a config without printing it: `--warnings` prints only the warnings (the exit code is unchanged), and `--get` prints one path value (`state_dir`, `metrics_log`, `path`, `commands_dir`, `bin_dir`). `config_diff.py OLD NEW` prints the key paths that differ between two configs, never a value. A config can hold a key or a token, and an agent's output is a transcript.
+
 ### Added (CI and tests)
 
 - **CI** (`.github/workflows/ci.yml`): the suite on Ubuntu and macOS with Python 3.9 and the newest, a `privacy` job, and a weekly `fuzz-weekly` job (new random seed, `BW_FUZZ_ITERATIONS=5000`) that opens an issue on failure. Pull requests and pushes pin `BW_FUZZ_SEED=20261127`.
