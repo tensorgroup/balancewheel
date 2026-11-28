@@ -487,6 +487,8 @@ first copy. Set `BALANCEWHEEL_BACKUP_ROOT` to keep backups elsewhere.
 
 ## Getting started
 
+Agents: follow skills/bw-setup/SKILL.md from the clone. The prompt below is the older path.
+
 The [Quick start](#quick-start) above is the manual path. This section is the other path:
 your own agent does the assembly for you.
 
@@ -556,6 +558,8 @@ choices so you can see a working combination, and its history shows why the mode
 names live in config: the first seat model was retired by its provider within a week.
 
 ### Starting a new project
+
+Agents: follow skills/bw-new-project/SKILL.md from the clone.
 
 The setup above is once per machine. Each new repo then needs three things: its own
 instruction files, its OpenEscapement governance, and a check that the seats work in
@@ -729,6 +733,8 @@ skill, keep the pack's copy in each repo and drop your user-level one, so the ve
 agents run is the signed one.
 
 ## Maintaining it
+
+Agents: follow skills/bw-maintain/SKILL.md and skills/bw-configure/SKILL.md from the clone.
 
 - **Re-verify by attack after any harness upgrade.** Both directions for drivers (a write
   inside must land; a write to the checkout, including through a symlink, must be

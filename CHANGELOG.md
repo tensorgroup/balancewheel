@@ -15,6 +15,8 @@ not against the prose.
 
 ### Added (skills)
 
+- **User skills** `bw-setup`, `bw-new-project`, `bw-configure`, and `bw-maintain` in `skills/`, with `skills/README.md` (the step map). The skills now carry the setup contract with the old prompt; phase 4 removes the prompt.
+
 - **Maintainer skills** `bw-regen-docs`, `bw-privacy-check`, and `bw-test`, in `.claude/skills/` only (for agents that maintain this repo; `bw setup skills` does not link them). The skill lint covers them.
 
 - **`clone.txt` in each backup.** `setup/backup.sh` writes `clone.txt` (root, commit, dirty) when it runs from a balancewheel clone with git. `setup/restore.sh` prints the command that returns the skills to that commit and never changes the checkout. `backup.sh --help` and `restore.sh --help` now print the whole header.
