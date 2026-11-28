@@ -1177,38 +1177,76 @@ LINKED_ANCHORS = ("quick-start", "for-agents", "getting-started", "starting-a-ne
 
 SECTION_RE = re.compile(r"^(?:## |### |\s*<section)")
 DETAILS_RE = re.compile(r"^\s*<details")
+SUMMARY_RE = re.compile(r"<summary\b[^>]*>(.*?)</summary>")
+SUMMARY_OPEN_RE = re.compile(r"<summary\b")
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+SCRIPT_OPEN_RE = re.compile(r"<script\b", re.I)
+SCRIPT_CLOSE_RE = re.compile(r"</script\s*>", re.I)
 SKILL_TOKEN_RE = re.compile(r"\bbw-[a-z0-9]+(?:-[a-z0-9]+)*\b")
 TAG_RE = re.compile(r"<[^>]*>")
 HEADING_RE = re.compile(r"^#{1,6} (.*)$")
 
 
+def _code_mask(lines) -> tuple:
+    """(a flag per line: True for a fence or <script> line, the kind of block that never closes or None)."""
+    mask, fence, script = [], None, False
+    for line in lines:
+        if script:
+            mask.append(True)
+            script = not SCRIPT_CLOSE_RE.search(line)
+        elif fence:
+            mask.append(True)
+            m = FENCE_RE.match(line)
+            fence = None if m and m.group(1) == fence else fence
+        elif FENCE_RE.match(line):
+            mask.append(True)
+            fence = FENCE_RE.match(line).group(1)
+        elif SCRIPT_OPEN_RE.search(line):
+            mask.append(True)
+            opened = SCRIPT_OPEN_RE.search(line).end()
+            script = not SCRIPT_CLOSE_RE.search(line, opened)
+        else:
+            mask.append(False)
+    return mask, ("fence" if fence else "<script>" if script else None)
+
+
 def _doc_sections(text) -> list:
-    """(first line, lines, before paragraphs) per section; the before text ends at the first <details> line."""
+    """(first line, lines, code mask, before paragraphs) per section, and the kind of block that never closes.
+    No fence or <script> line starts a section, ends the before text, or adds to a paragraph."""
+    lines = text.split("\n")
+    mask, unclosed = _code_mask(lines)
     sections = [[]]
-    for line in text.split("\n"):
-        if SECTION_RE.match(line) and sections[-1]:
+    for line, code in zip(lines, mask):
+        if not code and SECTION_RE.match(line) and sections[-1]:
             sections.append([])
-        sections[-1].append(line)
+        sections[-1].append((line, code))
     out = []
-    for lines in sections:
-        cut = next((i for i, line in enumerate(lines) if DETAILS_RE.match(line)), len(lines))
-        paras = [TAG_RE.sub("", p) for p in re.split(r"\n[ \t]*\n", "\n".join(lines[:cut]))]
-        out.append((lines[0], lines, paras))
-    return out
+    for sec in sections:
+        cut = next((i for i, (line, code) in enumerate(sec) if not code and DETAILS_RE.match(line)), len(sec))
+        before = "\n".join("" if code else line for line, code in sec[:cut])
+        paras = [TAG_RE.sub("", p) for p in re.split(r"\n[ \t]*\n", before)]
+        out.append((sec[0][0], [line for line, _ in sec], [code for _, code in sec], paras))
+    return out, unclosed
+
+
+def _is_by_hand(line: str) -> bool:
+    return any(TAG_RE.sub("", m.group(1)).strip() == "Do it by hand" for m in SUMMARY_RE.finditer(line))
 
 
 def ask_paragraphs(text: str) -> list:
     """Each paragraph that holds ASK, in the text before the first <details> line of its section."""
-    return [p for _, _, paras in _doc_sections(text) for p in paras if ASK in p]
+    return [p for _, _, _, paras in _doc_sections(text)[0] for p in paras if ASK in p]
 
 
 def skill_first_problems(text: str, skills: tuple) -> list:
     """Each section whose Do it by hand block has no ask line before it, each ask line with no user skill,
-    and each <summary> line with no blank line after it."""
+    each <summary> line with no blank line after it, and a fence or <script> that never closes.
+    Fenced code and <script> content count for none of these."""
     problems = []
-    for first, lines, paras in _doc_sections(text):
+    sections, unclosed = _doc_sections(text)
+    for first, lines, mask, paras in sections:
         asks = [p for p in paras if ASK in p]
-        if any(BY_HAND in line for line in lines) and not asks:
+        if any(_is_by_hand(line) for line, code in zip(lines, mask) if not code) and not asks:
             problems.append(f"{first}: a Do it by hand block with no Ask your agent: line before it")
         for p in asks:
             names = SKILL_TOKEN_RE.findall(p)
@@ -1217,8 +1255,10 @@ def skill_first_problems(text: str, skills: tuple) -> list:
             problems += [f"{first}: Ask your agent: names {n!r}, which is not a user skill"
                          for n in names if n not in skills]
         for i, line in enumerate(lines):
-            if "<summary>" in line and (i + 1 >= len(lines) or lines[i + 1].strip()):
+            if not mask[i] and SUMMARY_OPEN_RE.search(line) and (i + 1 >= len(lines) or lines[i + 1].strip()):
                 problems.append(f"{first}: no blank line after <summary>")
+    if unclosed:
+        problems.append(f"{sections[-1][0]}: a {unclosed} that never closes")
     return problems
 
 
@@ -1957,6 +1997,67 @@ class SkillLint(unittest.TestCase):
         }
         for name, (text, want) in small.items():
             with self.subTest(small=name):
+                self.assertEqual(skill_first_problems(text, USER_SKILLS), want)
+
+    def test_skill_first_checker_skips_code(self):
+        # A fenced block or a <script> is code: no line in it starts a section, ends the before text, or counts as
+        # an ask line, a Do it by hand block, or a <summary>.
+        block = "<details>\n" + BY_HAND + "\n\n<pre>x</pre>\n</details>\n"
+        ask = "<p>" + ASK + " say it. Your agent follows the bw-setup skill.</p>\n"
+        cases = {  # text: the problems it must report, exactly
+            "a ## line in a fence": ("## A\n\n" + ask + "\n```sh\n## not a heading\n```\n\n" + block, []),
+            "a ## line in a tilde fence": ("## A\n\n" + ask + "\n~~~\n## not a heading\n~~~\n\n" + block, []),
+            "a <section line in an indented fence": (
+                "## A\n\n" + ask + "\n  ```html\n  <section id=\"z\">\n  ```\n\n" + block, []),
+            "a <details line in a fence above the ask": (
+                "## A\n\n```html\n<details>\n```\n\n" + ask + "\n" + block, []),
+            "a summary in a fence": ("## A\n\n```html\n<summary>x</summary>\n```\n", []),
+            "an ask line in a fence only": ("## A\n\n```text\n" + ASK + " bw-setup\n```\n\n" + block,
+                                            ["## A: a Do it by hand block with no Ask your agent: line before it"]),
+            "a Do it by hand summary in a fence only": ("## A\n\n```html\n<details>\n" + BY_HAND + "\n```\n", []),
+            "a summary right above a fence": ("## A\n\n<summary>x</summary>\n```sh\ny\n```\n",
+                                              ["## A: no blank line after <summary>"]),
+            "an unclosed fence": ("## A\n\n```sh\n## B\n", ["## A: a fence that never closes"]),
+            "script content": (
+                '  <section id="a">\n' + ask + block + "</section>\n<script>\nconst s = `\n## Quick start\n"
+                "<summary>x</summary>\n" + BY_HAND + "\n`;\nconst t = \"  <section id='z'>\";\n</script>\n", []),
+            "a script with attributes": (
+                '  <section id="a">\n' + ask + block + '<script type="module">\nconst s = `\n## B\n' + BY_HAND
+                + "\n`;\n</script>\n", []),
+            "a script on one line": ('  <section id="a">\n' + ask + "<script>var x = 1;</script>\n" + block, []),
+            "a fence marker in a script": (
+                '  <section id="a">\n' + ask + block + "<script>\nconst f = `\n```\n`;\n</script>\n"
+                "  <section id=\"b\">\n" + block, ['  <section id="b">: a Do it by hand block with no Ask your agent: '
+                                                  'line before it']),
+            "a script tag in a fence": ("## A\n\n```html\n<script>\n```\n\n## B\n\n" + block,
+                                        ["## B: a Do it by hand block with no Ask your agent: line before it"]),
+            "an unclosed script": ('  <section id="a">\n<script>\n## B\n', ['  <section id="a">: a <script> that '
+                                                                           'never closes']),
+        }
+        for name, (text, want) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(skill_first_problems(text, USER_SKILLS), want)
+
+    def test_skill_first_checker_reads_summary_shapes(self):
+        # A summary with attributes or inline tags is still a Do it by hand summary, and still needs a blank line.
+        no_ask = "## A: a Do it by hand block with no Ask your agent: line before it"
+        cases = {  # text: the problems it must report, exactly
+            "a summary with a class": ('## A\n\n<details>\n<summary class="x">Do it by hand</summary>\n\nx\n'
+                                       "</details>\n", [no_ask]),
+            "a summary with an inline tag": ("## A\n\n<details>\n<summary><b>Do it by hand</b></summary>\n\nx\n"
+                                             "</details>\n", [no_ask]),
+            "a summary with spaces and a tag": ('## A\n\n<details>\n<summary id="h"> <b>Do it by hand</b> '
+                                                "</summary>\n\nx\n</details>\n", [no_ask]),
+            "a different summary": ('## A\n\n<details>\n<summary class="x">Do it later</summary>\n\nx\n'
+                                    "</details>\n", []),
+            "no blank line after a summary with a class": ('## A\n\n<summary class="x">y</summary>\nz\n',
+                                                           ["## A: no blank line after <summary>"]),
+            "no blank line after a summary with an inline tag": ("## A\n\n<summary><b>y</b></summary>\nz\n",
+                                                                 ["## A: no blank line after <summary>"]),
+            "a summarys tag is not a summary": ("## A\n\n<summarys>y</summarys>\nz\n", []),
+        }
+        for name, (text, want) in cases.items():
+            with self.subTest(case=name):
                 self.assertEqual(skill_first_problems(text, USER_SKILLS), want)
 
     def test_readme_holds_no_old_prompt(self):
