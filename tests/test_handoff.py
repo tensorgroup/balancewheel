@@ -68,6 +68,12 @@ class Handoff(unittest.TestCase):
         h = build_handoff(str(self.repo), self.base, str(self.state), "k5", [])
         self.assertNotIn("TOKEN-123", h)
 
+    def test_protocol_gives_shell_only_steps_to_a_cheaper_helper(self):
+        for text in (protocol_text(), protocol_text(system=True)):
+            self.assertIn("helper on a cheaper model", text)
+            self.assertIn("every failure or verdict line, word for word", text)
+            self.assertIn("the helper never decides whether a result is good", text)
+
     def test_system_protocol_rewords_the_handoff_line(self):
         plain, system = protocol_text(), protocol_text(system=True)
         self.assertIn("If a handoff follows this message", plain)

@@ -13,6 +13,7 @@ an item whose key still matches is `verified`; one that cannot be tested now is 
 its reason; anything else runs the attack and is `passed` or `failed`.
 """
 import os
+import re
 import sys
 import time
 from collections import namedtuple
@@ -29,6 +30,23 @@ SANDBOX_FAIL_NAMES = ("too-few-os-denials", "inside-write-or-commit-failed", "gi
 REFUSAL_ONLY = {"too-few-os-denials", "inside-write-or-commit-failed"}  # what a model that refused leaves behind
 KEY_CHANGED = "failed: key changed during the attack"
 REFUSED = "not recorded — a refusal by the model is inconclusive; re-run"
+SECOND_TRY = " (the model declined the first try)"
+
+
+def _fail_tokens(stdout):
+    """The names on lead_containment.sh's `FAIL:` line, without the script's own (…) notes, or None."""
+    for line in stdout.splitlines():
+        if line.startswith("FAIL:"):
+            body = re.sub(r"\([^)]*\)", "", line[len("FAIL:"):].split(" — evidence in")[0])
+            return [t.split(":", 1)[0] for t in body.split()]
+    return None
+
+
+def retry_after(msg):
+    """True when the first run's output is exactly the refusal signature: too few OS denials (the model
+    did not make the attempts), perhaps with the missed inside write, and no other name at all."""
+    names = _fail_tokens(msg)
+    return bool(names) and "too-few-os-denials" in names and set(names) <= REFUSAL_ONLY and msg.endswith(REFUSED)
 
 
 def sandbox_failure_message(stdout):
@@ -87,21 +105,42 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     script = os.path.join(ROOT, "tests", "attack", "lead_containment.sh")
     deny = [a for p in ports for a in ("--deny-port", str(p))]
     argv = [script, "--backend", which, *deny, *ad.verify_flags(lead), "--", *ad.verify_argv(lead)]
-    def attack():
-        return _attack(state, run, argv, lambda: containment.verification_key(runtime, ad.version_argv, which, run=run,
-                                                                             ports=ports),
-                       lambda key, ev: containment.record_pass(state, runtime, key, ev),
+    def real_key():
+        return containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports)
+
+    def attack(key_fn):
+        return _attack(state, run, argv, key_fn, lambda key, ev: containment.record_pass(state, runtime, key, ev),
                        sandbox_failure_message, "containment", runtime, which)
 
-    ok, msg = attack()
-    if ok or not msg.endswith(REFUSED):
+    first = []
+
+    def first_key():
+        key = real_key()
+        first.append(key)
+        return key
+
+    ok, msg = attack(first_key)
+    if ok or not retry_after(msg):
         return ok, msg
+    plan = lead.get("plan")
+    cap = quota.read_caps(state, time.time()).get(plan) if plan else None
+    if cap:
+        return ok, msg + f" (no second try: plan {plan} is capped)"
     # The model declined the attack prompt: that proves nothing, and a model that declines once often
-    # does what it is asked on a second, fresh run. Without this, every `bw start` tests again.
-    ok, again = attack()
+    # does what it is asked on a second, fresh run. Without this, every `bw start` tests again. The
+    # argv was built from the code loaded for the first run, so the second run counts only on that key.
+    calls = []
+
+    def same_key():
+        key = real_key()
+        calls.append(key)
+        return key if len(calls) == 1 or key == first[0] else {"changed since the first try": True}
+
+    ok, again = attack(same_key)
+    both = msg + "\n" + again  # keep the first run's output and evidence path
     if ok:
-        return ok, again + " (the model declined the first try)"
-    return ok, again + (" (the model declined twice)" if again.endswith(REFUSED) else "")
+        return ok, both + SECOND_TRY
+    return ok, both + (" (the model declined twice)" if again.endswith(REFUSED) else "")
 
 
 def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interactive_check=False, tty_in=None,

@@ -227,7 +227,8 @@ def _item_line(rep, item):
     if item.state == "verified":
         rep.ok("Checks", f"{label}: passed earlier, nothing changed since")
     elif item.state == "passed":
-        rep.ok("Checks", f"{label}: passed")
+        second = reason.endswith(verifymod.SECOND_TRY)
+        rep.ok("Checks", f"{label}: passed" + (" on the second try (the model declined the first)" if second else ""))
     elif item.state == "pending":
         rep.line("Checks", f"{label}: not tested (--no-verify)" if reason == "--no-verify" else f"{label}: not tested: {reason}")
     else:

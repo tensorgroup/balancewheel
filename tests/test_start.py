@@ -1295,6 +1295,12 @@ class StartCase(unittest.TestCase):
         self.assertLess(heads.index("Updates"), heads.index("Checks"))
         self.assertEqual(heads.count("Updates"), 1)
 
+    def test_a_pass_on_the_second_try_says_so(self):
+        reason = "FAIL: too-few-os-denials:0 — evidence in /x\nPASS — evidence in /y\nbw: recorded a containment pass" \
+                 + start.verifymod.SECOND_TRY
+        start._item_line(rep := start.Report(io.StringIO(), tty=False), start.verifymod.Item("pi", "containment", "passed", reason))
+        self.assertIn("pi sandbox: passed on the second try (the model declined the first)", rep.out.getvalue())
+
     def test_evidence_comes_from_the_verdict_line_not_from_quoted_tool_text(self):
         reason = ("FAIL: control-failed:fresh — evidence in /ev/run.1\n"
                   "bw: not recorded — the tool failed: ENOENT: no evidence in /tmp/fake. Check it")

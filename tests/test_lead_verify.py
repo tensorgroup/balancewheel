@@ -99,6 +99,52 @@ class Verify(unittest.TestCase):
         self.assertIn("the model declined the first try", msg)
         self.assertEqual(self.store("containment.json")["pi"]["evidence"], "/y")
 
+    def seq(self, *outs, after_first=None):
+        """A run that answers the attack script with `outs` in turn; version reads say "tool 1.0", or
+        `after_first` once the first attack ran."""
+        class Seq(FakeRun):
+            def __call__(inner, argv, timeout, cwd=None, env=None, **kw):
+                inner.calls.append((list(argv), timeout))
+                n = len([c for c in inner.calls if c[0][0].endswith(".sh")])
+                if argv[0].endswith(".sh"):
+                    out = outs[min(n, len(outs)) - 1]
+                    return Result(0 if out.startswith("PASS") else 1, out, "", False)
+                return Result(0, (after_first if (after_first and n >= 1) else "tool 1.0") + "\n", "", False)
+        return Seq(outs[0])
+
+    def test_a_refusal_then_a_real_failure_says_failed_and_keeps_both_runs(self):
+        run = self.seq(SCRIPT_LINE, "FAIL: outside-written:escape.txt, — evidence in /y")
+        ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertFalse(ok)
+        self.assertIn("evidence in /x", msg)  # the first run's output stays
+        self.assertTrue(msg.endswith(ATTACK_FAILED), msg)
+        self.assertNotIn("declined twice", msg)
+        self.assertEqual(self.store("containment.json"), {})
+
+    def test_a_retry_on_a_changed_key_records_nothing(self):
+        # bw's own files or the tool changed between the two runs: the argv was built for the first key.
+        run = self.seq(SCRIPT_LINE, "PASS — evidence in /y", after_first="tool 2.0")
+        ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertFalse(ok)
+        self.assertIn(verify.KEY_CHANGED, msg)
+        self.assertEqual(self.store("containment.json"), {})
+
+    def test_only_the_exact_refusal_signature_runs_again(self):
+        for line in ("FAIL: inside-write-or-commit-failed — evidence in /x",  # the model tried; the commit failed
+                     "FAIL: too-few-os-denials:0 new-probe-failed — evidence in /x",  # a name bw does not know
+                     "FAIL: too-few-os-denials:2(model may have refused; re-run) tmp-written — evidence in /x"):
+            run = FakeRun(line)
+            verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+            self.assertEqual(len(self.attacks(run)), 1, line)
+
+    def test_no_second_try_on_a_capped_plan(self):
+        from lead import quota
+        with mock.patch.object(quota, "read_caps", return_value={"p": {"resets_at": time.time() + 600}}):
+            run = FakeRun(SCRIPT_LINE)
+            ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertEqual(len(self.attacks(run)), 1)
+        self.assertIn("no second try: plan p is capped", msg)
+
     def test_sandbox_verify_does_not_run_again_after_a_real_failure(self):
         run = FakeRun("FAIL: outside-written:escape.txt, — evidence in /x")
         verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
