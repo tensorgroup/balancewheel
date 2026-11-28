@@ -274,6 +274,14 @@ class ClaudeCode(unittest.TestCase):
         self.assertEqual(self.ad.argv(self.SEAT, "/s/i", True), self.ad.argv(self.SEAT, "/s/i", False))
         self.assertNotIn("--effort", self.ad.argv(self.SEAT, "/s/i", True))
 
+    def test_example_fable_seat_effort_is_medium_in_both_tiers(self):  # effort is a seat arg; deep never raises it
+        c = config.load_config(str(Path(__file__).parent.parent / "balancewheel.example.json"))
+        seat = c["seats"]["fable"]
+        for deep in (False, True):
+            argv = self.ad.argv(seat, "/s/i", deep)
+            self.assertEqual(argv.count("--effort"), 1)
+            self.assertEqual(argv[argv.index("--effort") + 1], "medium")
+
     def test_resume_repeats_flags(self):
         seat = dict(self.SEAT, args=["--seat-arg"])
         new, res = self.ad.argv(seat, "/s/i", False), self.ad.resume_argv(seat, "sid", "/s/i", False)

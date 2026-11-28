@@ -140,7 +140,11 @@
         "review",
         "debug"
       ],
-      "policy": "Joins only deep panels and stuck debugging, or when the user asks; each run is scored like every other seat.",
+      "args": [
+        "--effort",
+        "medium"
+      ],
+      "policy": "Joins only deep panels and stuck debugging, or when the user asks; each run is scored like every other seat. Runs at effort medium; the vendor default is high. Raise --effort in args only for a stated need.",
       "plan": "claude-plan"
     },
     "gem": {

@@ -410,6 +410,13 @@ not against the prose.
 
 ### Changed
 
+- **A reserved Claude Fable seat runs at effort `medium` by default** (`balancewheel.example.json`,
+  `docs/architecture.md`, `docs/reference-implementation.md`, `tests/test_seat_adapters.py`). The vendor default
+  for Claude Fable 5.2 is `high`. The example config now sets `"args": ["--effort", "medium"]` on the `fable`
+  seat. Raise it only for a stated need: a very complex or high-stakes target, a stuck problem, or a dispute that
+  a `medium` run did not settle. The `claude-code` adapter has no effort key, so the deep tier never raises a
+  Claude seat; a test now pins that for the example `fable` seat. The docs no longer say the deep tier raises
+  every seat to `max`.
 - **`bw start` checks only the chosen lead's runtime in front; the others run in the background, and
   the lead gets the summary** (`lead/start.py`, `lead/bgchecks.py`, `lead/startview.py`, `lead/verify.py`,
   `lead/runner.py`, `lead/protocol/checkpoint.md`). The user's call (2026-11-28, option A): start as soon

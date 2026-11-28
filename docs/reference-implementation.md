@@ -17,7 +17,7 @@ OpenAI's GPT-6 Sol and Luna (two new traps in the Codex section; the astra seat 
 updated 2026-09-26 with the quota fallback for the Claude seat and Claude subagents (see Seat
 wrappers); updated 2026-11-11 when Opus 5.5 at effort `medium` became the default for the
 primary agent and the blind seat, and Fable 5.2 (released 2026-11-09) became a reserved
-seat for deep panels and stuck debugging; updated 2026-11-20 when the Gemini seat moved to
+seat for deep panels and stuck debugging; updated 2026-11-27 when the Fable seat's default effort became `medium`; updated 2026-11-20 when the Gemini seat moved to
 Gemini 4 Neon and became the stand-in for the OpenAI and Kimi seats while their plans are capped,
 and a Gemini lead joined the lead order after the OpenAI lead (see Seat wrappers); updated
 2026-11-23 with the flags and event shapes of the five seat CLIs, checked on the installed versions,
@@ -42,11 +42,11 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 
 | Role | Software | Model | Billing |
 |---|---|---|---|
-| Moderator / primary | Claude Code (CLI) with the [superpowers](https://github.com/obra/superpowers) plugin (6.x) as the workflow skeleton | `claude-opus-5-5` at effort `medium` (raised per task); Fable only on an escalation (since 2026-11-11) | Anthropic subscription |
+| Moderator / primary | Claude Code (CLI) with the [superpowers](https://github.com/obra/superpowers) plugin (6.x) as the workflow skeleton | `claude-opus-5-5` at effort `medium` (raised per task); Fable only on an escalation (since 2026-11-11), at effort `medium` unless a stated need raises it (since 2026-11-27) | Anthropic subscription |
 | Planning + review seat ("astra") | Codex CLI ≥0.153 | `gpt-6.2-astra`, xhigh reasoning (since 2026-11-27; `gpt-6-astra` from 2026-09-11; `gpt-5.6-sol`, seat "sol", before) | OpenAI Pro subscription (CLI OAuth) |
 | Metered seat ("flash") | pi 0.85.x (0.74.x until 2026-09-16; was OpenCode ≥1.18 until 2026-09-03) | `deepseek/deepseek-v4.1-flash` via OpenRouter, thinking `medium` (since 2026-11-27; seat "ox" on `z-ai/glm-5.3-flash` before, `stealth/ox-alpha` until 2026-09-02) | OpenRouter API key (prepaid credits) |
 | Same-vendor blind seat ("opus") | Claude Code headless (`claude -p`), fresh session, write tools disallowed plus a pre-tool guard hook | `claude-opus-5-5`, effort `medium` (since 2026-11-11; the on-demand seat from 2026-09-22, `claude-opus-4-8` before) | Claude subscription (flat); a fresh scoreboard |
-| Reserved same-vendor seat ("fable") | same mechanism | `claude-fable-5-2` (`claude-fable-5-1` from 2026-09-02 until 2026-11-11, when it was the default blind seat) | Claude subscription (flat), twice Opus 5.5 per token; deep panels and stuck debugging only, each run with its reason |
+| Reserved same-vendor seat ("fable") | same mechanism | `claude-fable-5-2`, effort `medium` (since 2026-11-27; raised only for a stated need) (`claude-fable-5-1` from 2026-09-02 until 2026-11-11, when it was the default blind seat) | Claude subscription (flat), twice Opus 5.5 per token; deep panels and stuck debugging only, each run with its reason |
 | Blind one-shot fallback | plain HTTPS (`chat/completions`) | same OpenRouter model | OpenRouter API key |
 
 Why these: each vendor's *own* CLI gives the seat repo exploration, native session
@@ -292,9 +292,15 @@ the cache key, or a moved base branch serves a stale brief. Verify it the cheap 
 seat, fresh with `-b`, a question only the brief answers ("what command runs the tests?"),
 and check all of them answer it.
 
-**Effort.** The Claude seat's CLI takes an effort level per run; the wrapper defaults it to
-`high` and the deep tier raises it to `max`, the same way it raises the other seats'
-reasoning. Before this the Claude seat had no knob and ran at the CLI's default.
+**Effort.** The Claude seat's CLI takes an effort level per run (`--effort`: `low`, `medium`,
+`high`, `xhigh`, `max`). The reference wrapper defaults it to `medium` for every Claude seat.
+Set it explicitly, because the vendor default for Claude Fable 5.2 is `high`. Raise it
+only for a stated need: a very complex or high-stakes target, a stuck problem, or a dispute that a
+`medium` run did not settle. (Until 2026-11-27 the wrapper defaulted to `high` and the deep tier
+raised it to `max`.) Under `bw seat`, the adapter for `claude-code` has no effort key and the deep
+tier never changes a Claude seat. Set the level in the seat's `args`, for example
+`"args": ["--effort", "medium"]`, as the example config does for the reserved seat. Before the
+effort flag the Claude seat had no knob and ran at the CLI's default.
 
 **Quota fallback for the Claude seat (2026-09-26).** A flat-rate plan still has a usage cap
 per model, and when the top Claude tier hits it, every place that pins that model fails at
