@@ -284,11 +284,12 @@ def record_failure(state, seat, key, probe, now) -> None:
 
 
 def _status(state, seat, key):
-    """(pass entry or None when not verified, failure entry, any record at all)."""
+    """(pass entry or None when not verified, failure entry, any record at all). A key whose seed is a
+    config error is never verified, whatever pass is stored."""
     p = _dict(_dict(read_json(os.path.join(state, PASS_STORE), {})).get(seat))
     f = _dict(_dict(read_json(_failures_path(state), {})).get(seat))
     revoked = f.get("key") == key and _ts(f) > _ts(p)
-    good = p if p.get("key") == key and not revoked else None
+    good = p if p.get("key") == key and not revoked and not config_reason(key) else None
     return good, f, bool(p or f)
 
 
@@ -322,8 +323,8 @@ def write_seats_json(config, state, run=proc.run, now=None) -> dict:
                              "failed_probe": TAMPERED}
                 continue
             good, failure, any_record = _status(state, seat, key)
-            if config_reason(key):  # a config error is its own reason, never "tampered"
-                good, probe = None, config_reason(key)
+            if config_reason(key):  # a config error is its own reason, never "tampered" (_status: not good)
+                probe = config_reason(key)
             elif good is not None:
                 probe = None
             elif failure.get("key") == key:

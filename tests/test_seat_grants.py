@@ -272,12 +272,20 @@ class SeatGrants(unittest.TestCase):
 
     def test_kimi_source_config_denied_own_seat_copy_readable(self):  # R6
         fake_home = self.root / "user"; fake_home.mkdir()
-        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "KIMI_CODE_HOME": self.home}):
+        moved = self.root / "kimi-src"; moved.mkdir()
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "KIMI_CODE_HOME": str(moved)}):
             g = self.grants()
         extra = "".join(g.extra)
-        self.assertIn(f'(deny file-read* (subpath "{fake_home / ".kimi-code" / "config.toml"}"))', extra)
-        # The seat's own copy stays readable: grants leave secrets inside the seat home out of the read denies.
-        self.assertNotIn(f'(deny file-read* (subpath "{os.path.join(self.home, "config.toml")}"))', extra)
+        for src in (fake_home / ".kimi-code" / "config.toml", moved / "config.toml"):
+            self.assertIn(f'(deny file-read* (subpath "{src}"))', extra)
+        # The seat's own copy stays readable: no read deny and no deny_read entry names it.
+        copy = os.path.join(self.home, "config.toml")
+        self.assertNotIn(f'(deny file-read* (subpath "{copy}"))', extra)
+        self.assertNotIn(f'(deny file-read* (literal "{copy}"))', extra)
+        under = lambda paths: [p for p in paths if p == copy or copy.startswith(p.rstrip("/") + "/")]
+        self.assertNotIn(copy, g.deny_read)
+        if under(g.deny_read):  # the state dir is read-denied; the seat home is read again after it
+            self.assertTrue(under(g.reread), (under(g.deny_read), g.reread))
 
     def test_seat_only_secrets_denied_in_both_profiles(self):
         fake_home = self.root / "user"; fake_home.mkdir()

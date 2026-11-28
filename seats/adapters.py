@@ -674,7 +674,7 @@ def _kimi_errors(stdout_lines, stderr_lines):
 
 def _kimi_home():
     """The user's kimi config dir: KIMI_CODE_HOME, else ~/.kimi-code (read at call time)."""
-    return os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code")
+    return os.path.expanduser(os.environ.get("KIMI_CODE_HOME") or "~/.kimi-code")  # as grants.secret_paths
 
 
 def _kimi_seed(seat):

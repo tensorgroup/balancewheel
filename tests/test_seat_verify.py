@@ -362,13 +362,80 @@ class KimiSeed(unittest.TestCase):
         self.assertIn("seed", out["key"])
 
     def test_broken_source_in_seats_json(self):
-        Path(self.src).write_text("not a toml line\n")
+        self._break_source()
         out = verify.write_seats_json(self.config, self.state, run=FAKE)
         self.assertFalse(out["kimi"]["verified"])
         self.assertTrue(out["kimi"]["failed_probe"].startswith("kimi config: "), out["kimi"]["failed_probe"])
         self.assertNotEqual(out["kimi"]["failed_probe"], verify.TAMPERED)
         for seat in ("astra", "opus", "gem"):
             self.assertIn(seat, out)
+
+    def _break_source(self):
+        Path(self.src).write_text("not a toml line\n")
+
+    def test_config_reason_over_an_earlier_pass_or_failure(self):
+        for earlier in ("pass", "failure"):
+            with self.subTest(earlier=earlier):
+                Path(self.src).write_text(KIMI_SOURCE.read_text())
+                good = self.key()
+                if earlier == "pass":
+                    containment.record_pass(self.state, "kimi", good, "/ev", store="seat-verify.json")
+                else:
+                    verify.record_failure(self.state, "kimi", dict(good, model="older"), "probe-x", time.time())
+                self._break_source()
+                out = verify.write_seats_json(self.config, self.state, run=FAKE)
+                self.assertFalse(out["kimi"]["verified"])
+                self.assertTrue(out["kimi"]["failed_probe"].startswith("kimi config: "), out["kimi"]["failed_probe"])
+
+    def test_config_error_never_matches_a_pass(self):  # one rule in _status
+        self._break_source()
+        bad = self.key()
+        containment.record_pass(self.state, "kimi", bad, "/ev", store="seat-verify.json")
+        self.assertIsNone(verify._status(self.state, "kimi", bad)[0])
+        self.assertFalse(verify.is_verified(self.config, self.state, "kimi", run=FAKE))
+        self.assertFalse(verify.write_seats_json(self.config, self.state, run=FAKE)["kimi"]["verified"])
+
+    def test_unreadable_source_is_a_value(self):  # an OSError after the open is a config error too
+        import errno
+        with mock.patch("seats.kimiconf.os.fstat", side_effect=OSError(errno.EIO, "I/O error")):
+            self.assertTrue(self.key()["seed"].startswith("error: "))
+        real_fdopen = os.fdopen
+
+        class Broken:
+            def __init__(self, *a, **kw):
+                self.f = real_fdopen(*a, **kw)
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                self.f.close()
+            def read(self, n):
+                raise OSError(errno.EIO, "I/O error")
+        with mock.patch("seats.kimiconf.os.fdopen", Broken):
+            seed = self.key()["seed"]
+        self.assertTrue(seed.startswith("error: "), seed)
+        self.assertNotIn("default_model", seed)
+
+    def test_seat_list_with_a_broken_source(self):  # Review Focus 5
+        from seats import cli
+        self._break_source()
+        out, err = io.StringIO(), io.StringIO()
+        self.assertEqual(cli.main(["list", "--json"], self.config, self.state, run=FAKE, out=out, err=err), 0)
+        rows = {r["id"]: r for r in json.loads(out.getvalue())}
+        self.assertEqual(set(rows), set(self.config["seats"]))
+        self.assertTrue(rows["kimi"]["failed_probe"].startswith("kimi config: "))
+        out = io.StringIO()
+        self.assertEqual(cli.main(["list"], self.config, self.state, run=FAKE, out=out, err=err), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), len(self.config["seats"]))
+        self.assertIn("verified=no (kimi config: ", next(l for l in lines if l.startswith("kimi ")))
+
+    def test_panel_pending_verify_with_a_broken_source(self):  # Review Focus 5
+        from panel import roster
+        self._break_source()
+        names = ["astra", "kimi", "opus", "gem"]
+        self.assertEqual(roster.pending_verify(self.config, self.state, names, run=FAKE), ["astra", "opus", "gem"])
+        entries = json.loads(Path(self.state, "seats.json").read_text())
+        self.assertTrue(entries["kimi"]["failed_probe"].startswith("kimi config: "))
 
     def test_pending_reason_names_the_config(self):
         os.unlink(self.src)

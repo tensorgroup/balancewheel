@@ -723,6 +723,14 @@ class Kimi(unittest.TestCase):
             with mock.patch.dict(os.environ, dict(env, HOME=home), clear=True):
                 self.assertEqual(list(self.ad.seed_files(seat)), ["config.toml"])
 
+    def test_kimi_home_expands_a_tilde(self):  # the same as grants.secret_paths
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, "kimi-x"))
+            Path(home, "kimi-x", "config.toml").write_text((KIMI_FIXTURE / "config.toml").read_text())
+            with mock.patch.dict(os.environ, {"HOME": home, "KIMI_CODE_HOME": "~/kimi-x"}):
+                self.assertEqual(adapters._kimi_home(), os.path.join(home, "kimi-x"))
+                self.assertEqual(list(self.ad.seed_files(dict(self.SEAT, model="kimi-code/fixture-pro"))), ["config.toml"])
+
     def test_seed_files_missing_source_raises(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"KIMI_CODE_HOME": d}):
             with self.assertRaises(kimiconf.KimiConfigError):

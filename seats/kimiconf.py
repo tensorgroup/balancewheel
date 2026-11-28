@@ -355,6 +355,8 @@ def read_source(path):
             raise KimiConfigError("kimi config is not a regular file")
         with os.fdopen(fd, "rb", closefd=False) as f:
             data = f.read(SOURCE_BYTES + 1)
+    except OSError as exc:  # EIO and the like after the open: a config error, never an escape
+        raise KimiConfigError(f"kimi config cannot be read ({exc.strerror})") from None
     finally:
         os.close(fd)
     if len(data) > SOURCE_BYTES:

@@ -1,4 +1,5 @@
-import os, sys, tempfile, threading, unittest
+import errno, os, sys, tempfile, threading, unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -343,6 +344,27 @@ class ReadSource(unittest.TestCase):
             kimiconf.read_source(self.path())
         self.assertNotIn("zq9nonce", str(caught.exception))
         self.assertIsNone(caught.exception.__cause__)
+
+    def test_io_error_after_open_is_a_config_error(self):
+        Path(self.path()).write_text(MINIMAL, encoding="utf-8")
+        real_fdopen = os.fdopen
+
+        class Broken:
+            def __init__(self, *a, **kw):
+                self.f = real_fdopen(*a, **kw)
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                self.f.close()
+            def read(self, n):
+                raise OSError(errno.EIO, "I/O error")
+        for target, patch in (("seats.kimiconf.os.fstat", {"side_effect": OSError(errno.EIO, "I/O error")}),
+                              ("seats.kimiconf.os.fdopen", {"new": Broken})):
+            with self.subTest(target=target), mock.patch(target, **patch):
+                with self.assertRaises(KimiConfigError) as caught:
+                    kimiconf.read_source(self.path())
+                self.assertNotIn("default_model", str(caught.exception))
+                self.assertIsNone(caught.exception.__cause__)
 
     def test_fifo_refused_without_blocking(self):
         os.mkfifo(self.path())
