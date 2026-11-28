@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import typing
 import unittest
 
 from lead import runtimes
@@ -1180,7 +1181,8 @@ SECTION_RE = re.compile(r"^(?:## |### |\s*<section)")
 DETAILS_RE = re.compile(r"^\s*<details")
 SUMMARY_RE = re.compile(r"<summary\b[^>]*>(.*?)</summary>")
 SUMMARY_OPEN_RE = re.compile(r"<summary\b")
-FENCE_RE = re.compile(r"^\s*(```|~~~)")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+CODE_SPAN_RE = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)")
 SCRIPT_OPEN_RE = re.compile(r"<script\b", re.I)
 SCRIPT_CLOSE_RE = re.compile(r"</script\s*>", re.I)
 SKILL_TOKEN_RE = re.compile(r"\bbw-[a-z0-9]+(?:-[a-z0-9]+)*\b")
@@ -1188,8 +1190,20 @@ TAG_RE = re.compile(r"<[^>]*>")
 HEADING_RE = re.compile(r"^#{1,6} (.*)$")
 
 
+def _closes_fence(line: str, fence: str) -> bool:
+    """True when `line` closes `fence`: the same character, at least as many of it, and no info string."""
+    m = FENCE_RE.match(line)
+    return bool(m) and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip()
+
+
+def _blank_code_spans(line: str) -> str:
+    """`line` with each inline code span replaced by spaces of the same length, so offsets stay valid."""
+    return CODE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), line)
+
+
 def _code_mask(lines) -> tuple:
-    """(a flag per line: True for a fence or <script> line, the kind of block that never closes or None)."""
+    """(a flag per line: True for a fence or <script> line, the kind of block that never closes or None).
+    A <script> tag inside an inline code span does not open a script block."""
     mask, fence, script = [], None, False
     for line in lines:
         if script:
@@ -1197,22 +1211,22 @@ def _code_mask(lines) -> tuple:
             script = not SCRIPT_CLOSE_RE.search(line)
         elif fence:
             mask.append(True)
-            m = FENCE_RE.match(line)
-            fence = None if m and m.group(1) == fence else fence
+            fence = None if _closes_fence(line, fence) else fence
         elif FENCE_RE.match(line):
             mask.append(True)
             fence = FENCE_RE.match(line).group(1)
-        elif SCRIPT_OPEN_RE.search(line):
+        elif SCRIPT_OPEN_RE.search(_blank_code_spans(line)):
             mask.append(True)
-            opened = SCRIPT_OPEN_RE.search(line).end()
-            script = not SCRIPT_CLOSE_RE.search(line, opened)
+            prose = _blank_code_spans(line)
+            script = not SCRIPT_CLOSE_RE.search(prose, SCRIPT_OPEN_RE.search(prose).end())
         else:
             mask.append(False)
     return mask, ("fence" if fence else "<script>" if script else None)
 
 
-def _doc_sections(text) -> list:
-    """(first line, lines, code mask, before paragraphs) per section, and the kind of block that never closes.
+def _doc_sections(text) -> tuple:
+    """(a list with one (first line, lines, code mask, before paragraphs) per section, the kind of block that
+    never closes or None).
     No fence or <script> line starts a section, ends the before text, or adds to a paragraph."""
     lines = text.split("\n")
     mask, unclosed = _code_mask(lines)
@@ -2034,10 +2048,26 @@ class SkillLint(unittest.TestCase):
                                         ["## B: a Do it by hand block with no Ask your agent: line before it"]),
             "an unclosed script": ('  <section id="a">\n<script>\n## B\n', ['  <section id="a">: a <script> that '
                                                                            'never closes']),
+            # A closing fence has the same character, at least as many of it, and no info string.
+            "a shorter fence inside a longer one": ("## A\n\n````md\n```\n" + block + "```\n````\n", []),
+            "a fence line with an info string does not close": (
+                "## A\n\n```\n```sh\n## not a heading\n```\n\n## B\n\n" + block,
+                ["## B: a Do it by hand block with no Ask your agent: line before it"]),
+            "a tilde line does not close a backtick fence": (
+                "## A\n\n```\n~~~\n## not a heading\n```\n\n## B\n\n" + block,
+                ["## B: a Do it by hand block with no Ask your agent: line before it"]),
+            # A <script> tag in an inline code span is prose, not a script block.
+            "a script tag in a code span": ("## A\n\nThe page loads `<script>` last.\n\n## B\n\n" + block,
+                                            ["## B: a Do it by hand block with no Ask your agent: line before it"]),
         }
         for name, (text, want) in cases.items():
             with self.subTest(case=name):
                 self.assertEqual(skill_first_problems(text, USER_SKILLS), want)
+
+    def test_doc_sections_returns_its_annotated_type(self):
+        result = _doc_sections("## A\n\nx\n")
+        self.assertIsInstance(result, typing.get_type_hints(_doc_sections)["return"])
+        self.assertEqual(len(result), 2)
 
     def test_skill_first_checker_reads_summary_shapes(self):
         # A summary with attributes or inline tags is still a Do it by hand summary, and still needs a blank line.
