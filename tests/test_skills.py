@@ -1168,6 +1168,73 @@ def step_map_problems(map_text, readme, skill_texts):
     return problems
 
 
+# The skill-first lint (phase 4): each how-to tells the reader what to say to their agent before the manual steps.
+ASK = "Ask your agent:"
+BY_HAND = "<summary>Do it by hand</summary>"
+LINKED_ANCHORS = ("quick-start", "for-agents", "getting-started", "starting-a-new-project", "maintaining-it",
+                  "working-with-openescapement", "what-a-panel-looks-like")
+
+
+SECTION_RE = re.compile(r"^(?:## |### |\s*<section)")
+DETAILS_RE = re.compile(r"^\s*<details")
+SKILL_TOKEN_RE = re.compile(r"\bbw-[a-z0-9]+(?:-[a-z0-9]+)*\b")
+TAG_RE = re.compile(r"<[^>]*>")
+HEADING_RE = re.compile(r"^#{1,6} (.*)$")
+
+
+def _doc_sections(text) -> list:
+    """(first line, lines, before paragraphs) per section; the before text ends at the first <details> line."""
+    sections = [[]]
+    for line in text.split("\n"):
+        if SECTION_RE.match(line) and sections[-1]:
+            sections.append([])
+        sections[-1].append(line)
+    out = []
+    for lines in sections:
+        cut = next((i for i, line in enumerate(lines) if DETAILS_RE.match(line)), len(lines))
+        paras = [TAG_RE.sub("", p) for p in re.split(r"\n[ \t]*\n", "\n".join(lines[:cut]))]
+        out.append((lines[0], lines, paras))
+    return out
+
+
+def ask_paragraphs(text: str) -> list:
+    """Each paragraph that holds ASK, in the text before the first <details> line of its section."""
+    return [p for _, _, paras in _doc_sections(text) for p in paras if ASK in p]
+
+
+def skill_first_problems(text: str, skills: tuple) -> list:
+    """Each section whose Do it by hand block has no ask line before it, each ask line with no user skill,
+    and each <summary> line with no blank line after it."""
+    problems = []
+    for first, lines, paras in _doc_sections(text):
+        asks = [p for p in paras if ASK in p]
+        if any(BY_HAND in line for line in lines) and not asks:
+            problems.append(f"{first}: a Do it by hand block with no Ask your agent: line before it")
+        for p in asks:
+            names = SKILL_TOKEN_RE.findall(p)
+            if not names:
+                problems.append(f"{first}: an Ask your agent: line that names no skill")
+            problems += [f"{first}: Ask your agent: names {n!r}, which is not a user skill"
+                         for n in names if n not in skills]
+        for i, line in enumerate(lines):
+            if "<summary>" in line and (i + 1 >= len(lines) or lines[i + 1].strip()):
+                problems.append(f"{first}: no blank line after <summary>")
+    return problems
+
+
+def heading_slugs(text: str) -> set:
+    """The GitHub slug of each Markdown heading in `text`, outside fenced code blocks."""
+    slugs, fenced = set(), False
+    for line in text.split("\n"):
+        if line.startswith("```"):
+            fenced = not fenced
+            continue
+        m = None if fenced else HEADING_RE.match(line)
+        if m:
+            slugs.add(re.sub(r"[^\w\- ]", "", m.group(1).strip().lower()).replace(" ", "-"))
+    return slugs
+
+
 class SkillLint(unittest.TestCase):
     def setUp(self):
         self.files = skill_files()
@@ -1820,6 +1887,102 @@ class SkillLint(unittest.TestCase):
                       step_map_problems("", bare.replace("0. a", "Intro.\n0. a"), texts))
         self.assertNotIn("S: the prompt has text before step 0 and the map has no S-pre row",
                          step_map_problems("", bare, texts))
+
+    def test_skill_first_docs(self):
+        readme = read(README)
+        self.assertEqual(skill_first_problems(readme, USER_SKILLS), [])
+        asks = "\n\n".join(ask_paragraphs(readme))
+        for name in USER_SKILLS:
+            with self.subTest(skill=name):
+                self.assertRegex(asks, r"\b" + re.escape(name) + r"\b")
+
+    def test_skill_first_checker_catches_mutations(self):
+        readme = read(README)
+        qs_start = readme.index("\n## Quick start\n") + 1
+        qs_end = readme.index("\n## Everyday commands\n") + 1
+        qs = readme[qs_start:qs_end]
+        qs_ask = next(p for p in qs.split("\n\n") if ASK in p)
+        qs_details = "<details>\n" + BY_HAND + "\n\n"
+        installed = "## What gets installed, and where"
+        inst_start = readme.index(installed)
+        inst_summary = "<summary>Every path a setup touches, the dependencies, and backup and restore</summary>\n\n"
+
+        def in_qs(old, new):
+            self.assertEqual(qs.count(old), 1, old)
+            return readme[:qs_start] + qs.replace(old, new) + readme[qs_end:]
+
+        moved = qs.replace(qs_ask + "\n\n", "").replace(qs_details, qs_details + qs_ask + "\n\n")
+        cases = {  # mutation: (text, the problem it must report)
+            "the Quick start ask paragraph deleted": (in_qs(qs_ask + "\n\n", ""),
+                                                      "## Quick start: a Do it by hand block with no Ask your agent: "
+                                                      "line before it"),
+            "bw-setup renamed bw-stup": (in_qs(qs_ask, qs_ask.replace("bw-setup", "bw-stup")),
+                                         "## Quick start: Ask your agent: names 'bw-stup', which is not a user skill"),
+            "an ask paragraph that names a maintainer command": (
+                in_qs(qs_ask, qs_ask.replace("bw-setup", "bw-statusline")),
+                "## Quick start: Ask your agent: names 'bw-statusline', which is not a user skill"),
+            "an ask paragraph that names no skill": (in_qs(qs_ask, qs_ask.replace("`bw-setup` skill", "skill")),
+                                                     "## Quick start: an Ask your agent: line that names no skill"),
+            "the ask paragraph moved below its details": (readme[:qs_start] + moved + readme[qs_end:],
+                                                          "## Quick start: a Do it by hand block with no Ask your "
+                                                          "agent: line before it"),
+            "no blank line after the summary": (in_qs(qs_details, qs_details[:-1]),
+                                                "## Quick start: no blank line after <summary>"),
+            "no blank line after the summary, details with attributes": (
+                in_qs(qs_details, '<details class="x">\n' + BY_HAND + "\n"),
+                "## Quick start: no blank line after <summary>"),
+            "no blank line after a summary below other text": (
+                readme[:inst_start] + readme[inst_start:].replace(inst_summary, inst_summary[:-1], 1),
+                installed + ": no blank line after <summary>"),
+        }
+        for name, (text, want) in cases.items():
+            with self.subTest(mutation=name):
+                self.assertNotEqual(text, readme)
+                self.assertIn(want, skill_first_problems(text, USER_SKILLS))
+        # The rules on small texts: an HTML <section> with leading spaces starts a section, and a details block
+        # with attributes ends the before text.
+        html = ('  <section id="a">\n<p><b>Ask your agent:</b> say it. Your agent follows the bw-setup skill.</p>\n'
+                '<details open>\n' + BY_HAND + '\n\n<pre>x</pre>\n</details>\n'
+                '  <section id="b">\n<details open>\n' + BY_HAND + '\n\n<pre>y</pre>\n</details>\n')
+        self.assertEqual(skill_first_problems(html, USER_SKILLS),
+                         ['  <section id="b">: a Do it by hand block with no Ask your agent: line before it'])
+        after = "## A\n\n<details>\n" + BY_HAND + "\n\n" + ASK + " bw-setup\n\n</details>\n"
+        self.assertEqual(skill_first_problems(after, USER_SKILLS),
+                         ["## A: a Do it by hand block with no Ask your agent: line before it"])
+        self.assertEqual(skill_first_problems("### B\n\n<summary>x</summary>", USER_SKILLS),
+                         ["### B: no blank line after <summary>"])
+
+    def test_readme_holds_no_old_prompt(self):
+        readme = read(README)
+        self.assertEqual(prompt_blocks(readme), {})
+        self.assertNotIn("paste-in", readme.lower())
+
+    def test_readme_keeps_linked_anchors(self):
+        readme = read(README)
+        slugs = heading_slugs(readme)
+        linked = set(re.findall(r"\]\(#([^)\s]+)\)", readme)) | set(re.findall(r'href="#([^"]+)"', readme))
+        for name in sorted(set(LINKED_ANCHORS) | linked):
+            with self.subTest(anchor=name):
+                self.assertIn(name, slugs)
+        # The slug rule, and a comment line in a fenced block is not a heading.
+        self.assertEqual(heading_slugs("## Seat: pi (`z-ai/glm-5.3` via OpenRouter)\n# What a panel looks like\n"),
+                         {"seat-pi-z-aiglm-53-via-openrouter", "what-a-panel-looks-like"})
+        gone = readme.replace("\n## Quick start\n", "\n## Quick begin\n") + "\n```sh\n# Quick start\n```\n"
+        self.assertNotEqual(gone, readme)
+        self.assertNotIn("quick-start", heading_slugs(gone))
+        self.assertIn("quick-start", heading_slugs(gone.replace("```sh\n# Quick start", "\n# Quick start")))
+
+    def test_quick_start_step_4_stays(self):
+        # bw-setup step 8 points the agent at this step, so it must keep its number and the skill's token advice.
+        readme = read(README)
+        start = readme.index("\n## Quick start\n") + 1
+        m = re.search(r"^## ", readme[start + 3:], re.M)
+        section = readme[start:start + 3 + m.start()] if m else readme[start:]
+        for want in ("**4. Prove that each seat is read-only.**", "claude setup-token", "OPENROUTER_API_KEY",
+                     "OS keychain", "mode 600"):
+            with self.subTest(want=want):
+                self.assertIn(want, section)
+        self.assertNotIn("Put these in your shell profile", section)
 
 
 if __name__ == "__main__":
