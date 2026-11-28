@@ -709,10 +709,10 @@ flowchart LR
   condition that would reverse it, and a `model-seats` pack that is this repo's seat
   policy in pack form: seats named by role, the models behind them a dated config
   detail. `bw pack export` regenerates its bw entries and keeps every other byte. The pack needs
-  esc 0.2.0 or later. `bw pack export` refuses a pack that still has `pack.yaml`. After an export, do three steps in the esc repo. Paste the changelog bullet
-  that bw wrote to `state_dir/packs/model-seats-<version>.md` into esc's `CHANGELOG.md`.
-  Re-sign the pack with esc. Commit `pack.json` and `CHANGELOG.md` together. Then run `esc render --stdout` in a repo that
-  uses the pack, to check that esc loads it.
+  esc 0.2.0 or later. `bw pack export` refuses a pack that still has `pack.yaml`. After an export, do four steps, in
+  the order that `bw pack export` prints them. Run `esc render --stdout` in a repo that uses the pack, to check that esc
+  loads it. Paste the changelog bullet that bw wrote to `state_dir/packs/model-seats-<version>.md` into esc's
+  `CHANGELOG.md`. Commit `pack.json` and `CHANGELOG.md` together in the esc repo. Make a new signed tag on that commit.
 
 **Install balancewheel first, then esc per repo.** That is the recommended order, not a
 dependency: neither tool reads the other's state. Balancewheel is the working

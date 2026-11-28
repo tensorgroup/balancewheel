@@ -3,7 +3,8 @@
 
   log.py config [--json]              resolved config (JSON)
   log.py config --warnings            only the config's warnings, one per line (exit code unchanged)
-  log.py config --get KEY             one top-level path value: state_dir, metrics_log, or path
+  log.py config --get KEY             one top-level path value: state_dir, metrics_log, path, commands_dir,
+                                      or bin_dir
   log.py usage --seat S --mode M --dir D --duration N --ok B [--model M] [--reason R]
              [--tokens-in N] [--tokens-out N] [--cost-usd X] [--session-id ID]
   log.py panel [--force] < record.json

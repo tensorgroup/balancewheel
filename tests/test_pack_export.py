@@ -816,12 +816,22 @@ class Cli(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("bw: warning: catalog entry 'Peer seat (reference roster, ", r.stderr)
 
-    def test_cli_success_says_paste_and_resign(self):
+    def test_cli_success_says_paste_commit_and_tag(self):   # final D1 and D3
         store.append(self.log, panel("p1", "2026-11-01T00:00:00Z", {"alpha": "model-a"}, {"alpha": (1, 0, 0, 1)}))
         r = self.bw()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("paste the bullet", r.stdout)
-        self.assertIn("re-sign the pack with esc", r.stdout)
+        self.assertNotIn("re-sign", r.stdout)
+        out = r.stdout
+        steps = [out.index(s) for s in ("run esc render --stdout", "paste the bullet", "commit both in the esc repo",
+                                         "make a new signed tag")]
+        self.assertEqual(steps, sorted(steps), "the next steps print in the order to do them")
+        readme = (HERE.parent / "README.md").read_text(encoding="utf-8")
+        at = readme.index("After an export, do four steps")
+        para = " ".join(readme[at:readme.index("\n\n", at)].split())
+        found = [para.index(s) for s in ("Run `esc render --stdout`", "Paste the changelog bullet",
+                                         "Commit `pack.json` and `CHANGELOG.md`", "Make a new signed tag")]
+        self.assertEqual(found, sorted(found), "the README gives the steps in the CLI's order")
+        self.assertNotIn("Re-sign", readme)
 
     def test_cli_success_says_check_with_esc(self):
         r = self.bw()

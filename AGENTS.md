@@ -50,7 +50,7 @@ coverage for behavioral changes, and cover the legacy/malformed shapes too: the 
 amendments and repairs truncated appends, so its edge cases are the ones that bite.
 
 - `tests/test_fuzz_*.py` feed seeded random input to the store, the config loader, `panel/merge.py`,
-  and the guard. `BW_FUZZ_SEED` replays a run. `BW_FUZZ_ITERATIONS` sets its length (default 300).
+  the guard, and the `pack.json` scan and splice in `packs/export.py`. `BW_FUZZ_SEED` replays a run. `BW_FUZZ_ITERATIONS` sets its length (default 300).
   A failing seed becomes a fixed regression test.
 - CI pins `BW_FUZZ_SEED=20261127` on pull requests and pushes, so a PR fails only on what it changed.
   A weekly job runs a new seed with `BW_FUZZ_ITERATIONS=5000` and opens an issue on failure.

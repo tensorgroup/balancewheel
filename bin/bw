@@ -452,7 +452,7 @@ def cmd_pack(a, config, state):
         print(f"bw: warning: the pack_export event was not logged ({r['event_error']})")
     print("bw: next: check that esc loads the pack: run esc render --stdout in a repo that uses it")
     print(f"bw: next: paste the bullet in {r['bullet_path']} into esc's CHANGELOG.md, "
-          "re-sign the pack with esc, and commit both in the esc repo")
+          "commit both in the esc repo, and make a new signed tag on that commit")
     return 0
 
 
