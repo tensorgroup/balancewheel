@@ -153,7 +153,7 @@ def entries(config, data, state):
     collides is refused, because `bump_kind` and `bullet` key by name."""
     seats = exported_seats(config)
     if not seats:  # lead entries alone are no model-seats export
-        raise PackError("no seats to export (check that the seat CLIs are on PATH); nothing written")
+        raise PackError("no enabled seats in a profile checkpoint or the reserved tier; nothing written")
     _check_policies(config, seats)
     items = []
     for s in seats:

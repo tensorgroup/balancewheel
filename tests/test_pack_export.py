@@ -189,7 +189,7 @@ class Entries(Base):
             with self.assertRaises(export.PackError) as e:
                 export.entries(self.make_config(), self.load([]), self.state)
         self.assertEqual(str(e.exception),
-                         "no seats to export (check that the seat CLIs are on PATH); nothing written")
+                         "no enabled seats in a profile checkpoint or the reserved tier; nothing written")
 
     def test_entries_are_seats_then_leads(self):
         names = [e["name"] for e in export.entries(self.make_config(), self.load([]), self.state)]
