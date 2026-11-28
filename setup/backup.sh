@@ -11,6 +11,8 @@
 # UTC timestamp, preserving each path's layout relative to $HOME, plus:
 #   manifest.txt   one line per listed path: "present <path>" or "absent <path>"
 #   paths.txt      the list that was used, so restore.sh needs nothing from the repo
+#   clone.txt      the commit of the balancewheel clone this script ran from
+#                  (root, commit, dirty); written only for a balancewheel clone with git
 # Prints the backup directory on stdout. Exit 0 even if nothing existed (the manifest
 # records that), non-zero only on a copy failure.
 set -euo pipefail
@@ -22,7 +24,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1; shift ;;
     --paths)   paths_file="${2:?--paths needs a file}"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;;
     *) echo "backup.sh: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
@@ -120,5 +122,24 @@ fi
 mkdir -p "$dest"
 printf '%s' "$manifest" > "$dest/manifest.txt"
 cp "$paths_file" "$dest/paths.txt"
+
+# Record which commit of the clone these skills came from, so a restore can say how to
+# return to it. Only for a real balancewheel clone: git must name this very directory as
+# its top level (a setup/ nested in another repo does not count) and origin must name
+# balancewheel. Every git call sits in an `if` or ends in `|| true`: no git, no repo, or
+# a git error means no clone.txt, never a failed backup.
+clone_root="$(cd "$here/.." && pwd -P)"
+if command -v git >/dev/null 2>&1; then
+  top="$(git -C "$clone_root" rev-parse --show-toplevel 2>/dev/null || true)"
+  [ -z "$top" ] || top="$(cd "$top" 2>/dev/null && pwd -P || true)"
+  origin="$(git -C "$clone_root" remote get-url origin 2>/dev/null || true)"
+  head="$(git -C "$clone_root" rev-parse HEAD 2>/dev/null || true)"
+  if [ -n "$top" ] && [ "$top" = "$clone_root" ] && [ -n "$head" ] \
+     && [[ "$origin" =~ [/:]balancewheel(\.git)?/?$ ]]; then
+    dirty=no
+    if [ -n "$(git -C "$clone_root" status --porcelain 2>/dev/null || true)" ]; then dirty=yes; fi
+    printf 'root %s\ncommit %s\ndirty %s\n' "$clone_root" "$head" "$dirty" > "$dest/clone.txt" || true
+  fi
+fi
 echo "backed up $present path(s) to $dest ($absent listed path(s) did not exist)" >&2
 echo "$dest"

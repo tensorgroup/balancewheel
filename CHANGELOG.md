@@ -15,6 +15,8 @@ not against the prose.
 
 ### Added (skills)
 
+- **`clone.txt` in each backup.** `setup/backup.sh` writes `clone.txt` (root, commit, dirty) when it runs from a balancewheel clone with git. `setup/restore.sh` prints the command that returns the skills to that commit and never changes the checkout. `backup.sh --help` and `restore.sh --help` now print the whole header.
+
 - **`bw setup commands [--check]`** (`lead/setuplinks.py`): links `bw` and `bw-statusline` from the clone into `~/.local/bin`; refuses a file or a link it did not make (a different program named `bw`), a symlinked parent, and a command that leaves the clone; shares the `links.json` record with `bw setup skills`. Replaces the two `ln -sf` lines in the Quick start. `setup/paths.txt` adds `~/.local/bin/bw` and `~/.local/bin/bw-statusline`.
 
 - **`bw setup skills [--check]`** (`lead/setuplinks.py`): one link per skill into `~/.claude/skills` and `~/.agents/skills`; refuses a real directory, a foreign link, a symlinked parent, and a skill that leaves the clone; removes only links it recorded in `state_dir/links.json`. `setup/paths.txt` adds `~/.agents/skills`.

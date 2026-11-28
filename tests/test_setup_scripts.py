@@ -4,12 +4,15 @@ The scripts only ever touch paths under $HOME (via "~/" in the path list) and th
 root, so pointing both at a temporary directory exercises the real code end to end.
 """
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+
+from lead import setuplinks
 
 REPO = Path(__file__).resolve().parent.parent
 BACKUP = REPO / "setup" / "backup.sh"
@@ -25,7 +28,7 @@ PATHS = """\
 """
 
 
-class SetupScriptsTest(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="bw-setup-"))
         self.home = self.tmp / "home"
@@ -52,6 +55,8 @@ class SetupScriptsTest(unittest.TestCase):
         r = self.run_script(BACKUP, "--paths", str(self.paths), *extra)
         return Path(r.stdout.strip()) if r.stdout.strip() else None, r
 
+
+class SetupScriptsTest(Fixture):
     def test_backup_copies_present_paths_and_records_absent_ones(self):
         dest, r = self.backup()
         self.assertTrue(dest.is_dir() and dest.parent == self.root)
@@ -165,6 +170,261 @@ class SetupScriptsTest(unittest.TestCase):
         for s in (BACKUP, RESTORE):
             r = self.run_script(s, "--help")
             self.assertIn("Usage:", r.stdout)
+
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+}
+
+
+class CloneRecordTest(Fixture):
+    """clone.txt: the commit of the balancewheel clone the scripts ran from."""
+
+    def git(self, repo, *args):
+        r = subprocess.run(["git", "-C", str(repo), *args], env=dict(os.environ, **GIT_ENV),
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def make_clone(self, name="balancewheel", origin="https://example.com/x/balancewheel.git"):
+        repo = self.tmp / name
+        repo.mkdir()
+        shutil.copytree(REPO / "setup", repo / "setup")
+        shutil.copytree(REPO / "metrics", repo / "metrics", ignore=shutil.ignore_patterns("__pycache__"))
+        (repo / ".gitignore").write_text("__pycache__/\n")
+        self.git(repo, "init", "-q")
+        if origin:
+            self.git(repo, "remote", "add", "origin", origin)
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "one")
+        return repo
+
+    def commit_more(self, repo):
+        (repo / "more.txt").write_text("more\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "two")
+
+    def backup_from(self, repo, env=None):
+        script = repo / "setup" / "backup.sh"
+        r = subprocess.run(["bash", str(script), "--paths", str(self.paths)], env=env or self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return Path(r.stdout.strip())
+
+    def restore_from(self, repo, *args):
+        r = subprocess.run(["bash", str(repo / "setup" / "restore.sh"), *args], env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r
+
+    def record(self, dest):
+        out = {}
+        for line in (dest / "clone.txt").read_text().splitlines():
+            k, _, v = line.partition(" ")
+            out[k] = v
+        return out
+
+    def test_backup_records_the_clone_commit(self):
+        repo = self.make_clone()
+        dest = self.backup_from(repo)
+        rec = self.record(dest)
+        self.assertEqual(os.path.realpath(rec["root"]), os.path.realpath(repo))
+        self.assertEqual(rec["commit"], self.git(repo, "rev-parse", "HEAD"))
+        self.assertEqual(rec["dirty"], "no")
+        self.assertEqual(len((dest / "clone.txt").read_text().splitlines()), 3)
+
+    def test_backup_records_dirty_clone(self):
+        repo = self.make_clone()
+        (repo / "scratch.txt").write_text("x\n")
+        self.assertEqual(self.record(self.backup_from(repo))["dirty"], "yes")
+
+    def test_no_clone_record_for_other_remote(self):
+        repo = self.make_clone(origin="https://example.com/x/other.git")
+        self.assertFalse((self.backup_from(repo) / "clone.txt").exists())
+
+    def test_no_clone_record_without_origin(self):
+        repo = self.make_clone(origin=None)
+        self.assertFalse((self.backup_from(repo) / "clone.txt").exists())
+
+    def test_no_clone_record_when_setup_is_nested(self):
+        outer = self.tmp / "outer"
+        outer.mkdir()
+        inner = outer / "sub" / "balancewheel"
+        inner.mkdir(parents=True)
+        shutil.copytree(REPO / "setup", inner / "setup")
+        self.git(outer, "init", "-q")
+        self.git(outer, "remote", "add", "origin", "https://example.com/x/balancewheel.git")
+        self.git(outer, "add", "-A")
+        self.git(outer, "commit", "-q", "-m", "one")
+        self.assertFalse((self.backup_from(inner) / "clone.txt").exists())
+
+    def test_backup_without_git_writes_no_clone_record(self):
+        plain = self.tmp / "plain"
+        shutil.copytree(REPO / "setup", plain / "setup")
+        shutil.copytree(REPO / "metrics", plain / "metrics", ignore=shutil.ignore_patterns("__pycache__"))
+        dest = self.backup_from(plain)
+        self.assertTrue((dest / "manifest.txt").exists())
+        self.assertFalse((dest / "clone.txt").exists())
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        for tool in "bash cp mkdir date sed cat mktemp rm dirname find".split():
+            found = shutil.which(tool)
+            self.assertTrue(found, tool)
+            (bindir / tool).symlink_to(found)
+        repo = self.make_clone()
+        for target in (plain, repo):
+            r = subprocess.run([str(bindir / "bash"), str(target / "setup" / "backup.sh"), "--paths", str(self.paths)],
+                               env=dict(self.env, PATH=str(bindir)), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            dest = Path(r.stdout.strip())
+            self.assertTrue((dest / "manifest.txt").exists())
+            self.assertFalse((dest / "clone.txt").exists())
+
+    def test_restore_prints_checkout_when_commit_differs(self):
+        for name in ("balancewheel", "bw dir/balancewheel"):
+            with self.subTest(name=name):
+                shutil.rmtree(self.root, ignore_errors=True)
+                parent = self.tmp / ("sp" + str(len(name)))
+                parent.mkdir()
+                repo = parent / "x"
+                shutil.rmtree(repo, ignore_errors=True)
+                repo = self.make_clone_at(parent, name)
+                dest = self.backup_from(repo)
+                old = self.git(repo, "rev-parse", "HEAD")
+                self.commit_more(repo)
+                head = self.git(repo, "rev-parse", "HEAD")
+                status = self.git(repo, "status", "--porcelain")
+                time.sleep(1.1)
+                r = self.restore_from(repo, dest.name)
+                self.assertIn(f"skills: the clone was at {old}", r.stderr)
+                root = self.record(dest)["root"]
+                printf_q = subprocess.run(["bash", "-c", 'printf "%q" "$1"', "x", root],
+                                          capture_output=True, text=True).stdout
+                self.assertIn(f"git -C {printf_q} checkout {old}", r.stderr)
+                self.assertEqual(self.git(repo, "rev-parse", "HEAD"), head, "the restore never changes the checkout")
+                self.assertEqual(self.git(repo, "status", "--porcelain"), status)
+
+    def make_clone_at(self, parent, name):
+        repo = parent / name
+        repo.mkdir(parents=True)
+        shutil.copytree(REPO / "setup", repo / "setup")
+        shutil.copytree(REPO / "metrics", repo / "metrics", ignore=shutil.ignore_patterns("__pycache__"))
+        (repo / ".gitignore").write_text("__pycache__/\n")
+        self.git(repo, "init", "-q")
+        self.git(repo, "remote", "add", "origin", "https://example.com/x/balancewheel.git")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "one")
+        return repo
+
+    def test_restore_notes_dirty_record(self):
+        repo = self.make_clone()
+        (repo / "scratch.txt").write_text("x\n")
+        dest = self.backup_from(repo)
+        r = self.restore_from(repo, dest.name)
+        self.assertIn("skills: the clone had uncommitted changes then; they are not in the backup.", r.stderr)
+
+    def test_restore_is_silent_when_commit_matches(self):
+        repo = self.make_clone()
+        dest = self.backup_from(repo)
+        time.sleep(1.1)
+        r = self.restore_from(repo, dest.name)
+        self.assertNotIn("skills:", r.stderr)
+
+    def test_restore_survives_a_broken_clone_note(self):
+        repo = self.make_clone()
+        good = "a" * 40
+        for body in (f"root {self.tmp}/missing-root\ncommit {good}\ndirty no\n",
+                     f"root {repo}\ncommit not-a-sha\ndirty no\n",
+                     "garbage\n"):
+            with self.subTest(body=body):
+                dest = self.backup_from(repo)
+                (dest / "clone.txt").write_text(body)
+                (self.home / ".claude" / "CLAUDE.md").write_text("edited\n")
+                time.sleep(1.1)
+                r = self.restore_from(repo, dest.name)
+                self.assertIn("skills: clone.txt cannot be read; ignored", r.stderr)
+                self.assertEqual((self.home / ".claude" / "CLAUDE.md").read_text(), "original rules\n")
+                self.assertNotIn("checkout", r.stderr)
+
+    def test_restore_dry_run_note(self):
+        repo = self.make_clone()
+        dest = self.backup_from(repo)
+        old = self.git(repo, "rev-parse", "HEAD")
+        self.commit_more(repo)
+        head = self.git(repo, "rev-parse", "HEAD")
+        (self.home / ".claude" / "CLAUDE.md").write_text("edited\n")
+        r = self.restore_from(repo, "--dry-run", dest.name)
+        self.assertIn(f"skills: dry run: the clone was at {old}", r.stderr)
+        self.assertIn(f"checkout {old}", r.stderr)
+        self.assertEqual((self.home / ".claude" / "CLAUDE.md").read_text(), "edited\n")
+        self.assertEqual(self.git(repo, "rev-parse", "HEAD"), head)
+        self.assertEqual(len(list(self.root.iterdir())), 1)
+
+    def test_help_shows_the_whole_header(self):
+        r = self.run_script(BACKUP, "--help")
+        self.assertIn("clone.txt", r.stdout)
+        self.assertIn("non-zero only on a copy failure.", r.stdout)
+        self.assertNotIn("set -euo", r.stdout)
+        r = self.run_script(RESTORE, "--help")
+        self.assertIn("Restoring a directory replaces the current directory wholesale.", r.stdout)
+        self.assertNotIn("set -euo", r.stdout)
+
+
+class LinksAfterRestoreTest(Fixture):
+    """A restore puts the link directories back; bw setup skills copes with what it finds."""
+
+    def setUp(self):
+        super().setUp()
+        self.clone = self.tmp / "clone"
+        for n in ("alpha", "beta"):
+            (self.clone / "skills" / n).mkdir(parents=True)
+            (self.clone / "skills" / n / "SKILL.md").write_text(f"---\nname: {n}\n---\n")
+        self.state = self.tmp / "state"
+        self.paths.write_text("~/.claude/skills\n~/.agents/skills\n")
+
+    def links(self, check=False):
+        return setuplinks.link_skills(root=str(self.clone), home=str(self.home), state=str(self.state), check=check)
+
+    def wipe_links(self):
+        for d in (".claude/skills", ".agents/skills"):
+            shutil.rmtree(self.home / d, ignore_errors=True)
+
+    def test_links_after_restore(self):
+        self.assertEqual(self.links()[0], 0)
+        dest, _ = self.backup()
+        self.wipe_links()
+        self.run_script(RESTORE, dest.name)
+        code, lines = self.links(check=True)
+        self.assertEqual(code, 0, lines)
+
+    def test_links_made_after_the_backup_are_found_again(self):
+        for d in (".claude/skills", ".agents/skills"):  # the user's own skill, so the directory exists
+            (self.home / d / "mine").mkdir(parents=True)
+            (self.home / d / "mine" / "SKILL.md").write_text("mine\n")
+        dest, _ = self.backup()
+        self.assertEqual(self.links()[0], 0)
+        self.run_script(RESTORE, dest.name)
+        code, lines = self.links(check=True)
+        self.assertEqual(code, 1)
+        self.assertIn("would link", "\n".join(lines))
+        code, lines = self.links()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.links(check=True)[0], 0)
+
+    def test_restored_link_to_another_clone_is_refused(self):
+        other = self.tmp / "other" / "skills" / "alpha"
+        other.mkdir(parents=True)
+        (other / "SKILL.md").write_text("---\nname: alpha\n---\n")
+        (self.home / ".claude" / "skills").mkdir(parents=True)
+        (self.home / ".claude" / "skills" / "alpha").symlink_to(other)
+        dest, _ = self.backup()
+        self.wipe_links()
+        self.run_script(RESTORE, dest.name)
+        code, lines = self.links()
+        self.assertEqual(code, 1, lines)
+        self.assertIn("refusing", "\n".join(lines))
+        self.assertEqual(os.path.realpath(self.home / ".claude" / "skills" / "alpha"), os.path.realpath(other))
 
 
 if __name__ == "__main__":

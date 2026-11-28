@@ -12,6 +12,9 @@
 # marks "present" are restored; a path that did not exist when the backup was taken is
 # left as it is now and reported, so you can delete it by hand for a full rollback.
 # Restoring a directory replaces the current directory wholesale.
+# If the backup holds clone.txt, the restore also says which commit of the balancewheel
+# clone the skills came from and prints the command that returns the clone to it. It never
+# changes the checkout itself.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +24,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1; shift ;;
     --list)    list=1; shift ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"; exit 0 ;;
     -*) echo "restore.sh: unknown option '$1'" >&2; exit 2 ;;
     *)  stamp="$1"; shift ;;
   esac
@@ -108,4 +111,35 @@ else
   msg="restored $restored path(s) from $stamp"
   [ "$skipped" -gt 0 ] && msg="$msg ($skipped skipped)"
   echo "$msg" >&2
+fi
+
+# The clone record. Read it, compare with the clone's current commit, and print the command
+# that would return the clone to the recorded commit. Nothing here changes the checkout, and
+# no git call can fail the restore (this script runs under set -e).
+if [ -f "$src/clone.txt" ]; then
+  c_root=""; c_commit=""; c_dirty=""
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in
+      "root "*)   c_root="${l#root }" ;;
+      "commit "*) c_commit="${l#commit }" ;;
+      "dirty "*)  c_dirty="${l#dirty }" ;;
+    esac
+  done < "$src/clone.txt"
+  now=""
+  if [ -n "$c_root" ] && [ -d "$c_root" ] && [[ "$c_commit" =~ ^[0-9a-f]{40}$ ]] \
+     && command -v git >/dev/null 2>&1; then
+    now="$(git -C "$c_root" rev-parse HEAD 2>/dev/null || true)"
+  fi
+  if [[ ! "$now" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "skills: clone.txt cannot be read; ignored" >&2
+  else
+    pre="skills: "; [ "$dry_run" -eq 1 ] && pre="skills: dry run: "
+    if [ "$now" != "$c_commit" ]; then
+      echo "${pre}the clone was at $c_commit" >&2
+      printf 'skills: to return the skills to that commit: git -C %q checkout %q\n' "$c_root" "$c_commit" >&2
+    fi
+    if [ "$c_dirty" = "yes" ]; then
+      echo "${pre}the clone had uncommitted changes then; they are not in the backup." >&2
+    fi
+  fi
 fi
