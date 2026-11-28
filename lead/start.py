@@ -238,10 +238,11 @@ def _item_line(rep, item):
     else:
         lines = [ln.strip() for ln in reason.splitlines() if ln.strip()]
         why = re.sub(r"^bw: (not recorded — )?(failed: )?", "", lines[-1]) if lines else ""
-        # Only the attack script's own verdict line: a bw: message can quote tool text that says "evidence in".
-        found = re.findall(r"^(?:FAIL|PASS)\b.*?evidence in (.+?)\s*$", reason, re.M)  # the path may hold spaces
+        # Only the attack script's own verdict line, after its LAST marker: a bw: message can quote tool
+        # text, and an `outside-written:` list holds names the attacked model chose.
+        found = startview.evidence_path(reason)  # the path may hold spaces
         why = why.replace("; see the evidence", "") if found else why
-        rep.bad("Checks", f"{label}: failed" + (f": {why}" if why else "") + (f". Evidence: {found[-1]}" if found else ""))
+        rep.bad("Checks", f"{label}: failed" + (f": {why}" if why else "") + (f". Evidence: {found}" if found else ""))
 
 
 def _wait_text(runtime, todo, updated):
@@ -321,8 +322,9 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
           bw_path=None, env=os.environ, fetch=probes._fetch, clock=None, stdin=None, tty=None, width=None,
           cwd=None, chdir=os.chdir, execve=os.execve, foreground=_foreground, tab=False, self_update=False,
           restart=None) -> int:
-    """`clock` (default time.time; a fixed `now` freezes it) is read at the start, again before
-    quota (step 4, after updates and attacks that can take minutes), and again before the registry.
+    """`clock` (default time.time; a fixed `now` freezes it) is read at the start (quota and the lead
+    decision, before the updates and checks), again for the second decision after the front checks,
+    and again before the registry.
     `tty` (default: `out` is a terminal) picks the sectioned layout; `width` its line width.
     With stdin and stdout on a terminal and the target the worktree of `cwd` (default: the current
     directory) and `tab` is not set, the lead starts in this process (`chdir`, then `execve`, as the last step) instead of
@@ -380,7 +382,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     decision, quota_rows = _refresh_and_decide(config, state, project, profile, plans, run, fetch, env, now, later)
     lead_rt = config["leads"][decision.lead]["runtime"] if decision.lead else None
     back = [rt for rt in runtimes if verify and lead_rt and rt != lead_rt and verifymod.items_for_runtime(config, rt)]
-    runtimes = [rt for rt in runtimes if rt not in back]
+    all_runtimes, runtimes = runtimes, [rt for rt in runtimes if rt not in back]
 
     # 2 and 3. updates, and the re-verify pool fed as each tool finishes
     items_by_rt, updated_rts = {}, set()
@@ -429,7 +431,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
                     if rt not in waiting:
                         submit(rt, True)
                 if update:
-                    _no_lock_line(rep, config, runtimes, rt_tool, tools)
+                    _no_lock_line(rep, config, all_runtimes, rt_tool, tools)
                     names = updates.will_update_names(config, previous, now)
                     if names:
                         rep.wait("Updates", f"updating {', '.join(names)}. This can take a minute.")
@@ -448,6 +450,15 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
                         submit(rt, True)
         finally:
             rep.end("Updates")
+        # The decision again, on what is on disk now: `bw lead` decides once more in a moment, and a cap
+        # that came or went during the updates and checks can change it. A lead on a runtime sent to the
+        # background would then be refused; check that runtime here too.
+        decision, quota_rows = _redecide(config, state, project, profile, plans, clock(), decision, quota_rows, later)
+        moved = config["leads"][decision.lead]["runtime"] if decision.lead else None
+        if moved in back:
+            back.remove(moved)
+            runtimes.append(moved)
+            check(moved, True)
         verify_items = [i for rt in runtimes for i in items_by_rt.get(rt, [])]
         _guard_evals(config, runtimes, state, verify, run, rep, profile=project.profile, progress=progress)
         for rt in back:
@@ -462,7 +473,8 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     orca_version = (orca_entry.get("after") if isinstance(orca_entry, dict) else None) or (orca.app_version() if orca.in_use(config) else None)
     if decision.lead:
         startview.write_summary(state, project.worktree_key,
-                                _summary_lines(decision, quota_rows, results if update else {}, verify_items, back, verify))
+                                _summary_lines(decision, quota_rows, results if update else {}, verify_items, back, verify),
+                                unread=not _lead_running(state, project))
     write_json_atomic(os.path.join(state, "start.json"),
                       {"ts": started, "project": project.worktree, "tools": results,
                        "verify": [i._asdict() for i in verify_items], "orca_version": orca_version})
@@ -561,16 +573,38 @@ def _quota_and_lead(config, state, project, profile, plans, now, rep):
     """Print the plans' quota; return the lead decision (printed by `_announce`, once the lead is certain)."""
     snaps = quota.read_quota(state, config, now)
     rot = config.get("rotation") or {}
-    rows = []
+    rows, summary = _Rows(), []
+    rows.summary = summary
     for p in plans:
         pcfg = config["plans"].get(p) or {}
         n = quota.notice(snaps.get(p), pcfg, now, rot.get("probe_every_min", 15))
         rows.append((p, quota.describe(snaps.get(p), pcfg) + (f" — {quota.plain_notice(n)}" if n else "")))
+        summary.append((p, _summary_quota(snaps.get(p), pcfg)))
     rep.rows("Quota", rows, "quota")
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5), include_expired=True)
     pinned = runner.read_pin(state, project.worktree_key)
     d = decide(profile, config["leads"], rot, None, pinned, snaps, caps, now, "start")
     return d._replace(reason=_lead_reason(d, profile)), rows  # words from here on
+
+
+def _lead_running(state, project):
+    """True when this worktree's lead lock is held: a lead runs, and bw start opens no other."""
+    lock = runner.Lock(state, project.worktree_key)
+    try:
+        return not lock.acquire()
+    finally:
+        os.close(lock.fd)
+
+
+def _redecide(config, state, project, profile, plans, now, decision, quota_rows, later):
+    """The lead decision again from the files on disk (no probe: bw lead refreshes its own). When it
+    changed, its Quota and decision lines replace the first ones."""
+    trial = _Later()
+    d2, rows2 = _quota_and_lead(config, state, project, profile, plans, now, trial)
+    if d2.lead == decision.lead:
+        return decision, quota_rows
+    later.calls = [c for c in later.calls if c[0] != "rows"] + [c for c in trial.calls if c[0] == "rows"]
+    return d2, rows2
 
 
 class _Later:
@@ -608,7 +642,7 @@ def _refresh_and_decide(config, state, project, profile, plans, run, fetch, env,
 def _summary_lines(decision, quota_rows, results, items, back, verify):
     """What the lead's start.md says: bw's own words, names, numbers, and paths only."""
     lines = [f"Lead: {decision.lead} ({decision.reason})"]
-    lines += [f"Quota {name}: {text}" for name, text in quota_rows]
+    lines += [f"Quota {name}: {text}" for name, text in quota_rows.summary]
     lines += [f"Update {tool}: {entry.get('result')}" for tool, entry in sorted(results.items())
               if isinstance(entry, dict) and entry.get("result")]
     lines += [startview.item_text(i) for i in items]
@@ -626,12 +660,28 @@ def _background(state, project, back, env, rep):
         started = bgchecks.spawn(state, project.worktree_key, back, env=dict(_passed(env)))
     except Exception as e:  # never the start's end, and never the exception's text
         rep.bad("Also", f"lead checks ({', '.join(back)}): could not start in the background ({type(e).__name__})")
+        bgchecks.not_run(state, project.worktree_key, back, f"the check could not start ({type(e).__name__})")
         return
     if started:
         rep.line("Also", f"lead checks ({', '.join(back)}): running in the background. Log: {bgchecks.log_path(state)}")
-    else:
-        rep.line("Also", f"lead checks ({', '.join(back)}): another background check is running; "
-                         "run `bw start` again when it ends")
+        return
+    rep.line("Also", f"lead checks ({', '.join(back)}): another background check is running; "
+                     "run `bw start` again when it ends")
+    bgchecks.not_run(state, project.worktree_key, back, "another background check was running")
+
+
+class _Rows(list):
+    """The Quota rows as printed, with `summary`: the same plans in bw's own words for the lead."""
+    summary = ()
+
+
+def _summary_quota(snapshot, plan_cfg):
+    """A plan's quota for start.md: the windows and the age, never a snapshot's notes or reason, which
+    can carry a tool's text."""
+    if not isinstance(snapshot, dict) or snapshot.get("unknown"):
+        return "unknown (see `bw status`)"
+    text = quota.describe({**snapshot, "note": None, "notes": None, "reason": None}, plan_cfg)
+    return "unknown (see `bw status`)" if text.startswith("unknown") else text
 
 
 def _pane_line(rep, config, lead):

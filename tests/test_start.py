@@ -299,7 +299,7 @@ class StartCase(unittest.TestCase):
             code, out = self.start(FakeRun(orca="running"), verify=False, update=False, now=None,
                                    clock=lambda: next(ticks))
         self.assertEqual(code, 0, out)
-        self.assertEqual(seen, {"refresh": NOW, "decide": NOW, "registry": NOW + 600})
+        self.assertEqual(seen, {"refresh": NOW, "decide": NOW + 600, "registry": NOW + 1200})  # decide: the second one
 
     def test_a_pinned_lead_outside_the_order_gets_its_plan_refreshed(self):
         self.config["plans"]["px"] = {"billing": "plan", "quota": "probe"}
@@ -1134,6 +1134,35 @@ class StartCase(unittest.TestCase):
         self.assertIn("- kimi sandbox: checking in the background", text)
         self.assertIn("- Quota pp:", text)
         self.assertIsNotNone(start.startview.take_unread(self.state, runner_key(self.repo)))
+
+    def test_start_json_names_the_background_checks(self):
+        self.start(FakeRun())
+        items = json.loads((Path(self.state) / "start.json").read_text())["verify"]
+        self.assertIn({"runtime": "kimi", "kind": "containment", "state": "background", "reason": ""}, items)
+
+    def test_a_lead_that_changes_after_the_checks_gets_its_runtime_checked_in_front(self):
+        real = start._quota_and_lead
+        calls = []
+
+        def ql(config, state, project, profile, plans, now, rep):
+            calls.append(now)
+            d, rows = real(config, state, project, profile, plans, now, rep)
+            if len(calls) > 1:  # the second decision: the cap on pi's plan came during the checks
+                d = d._replace(lead="lk")
+            return d, rows
+        run = FakeRun()
+        with mock.patch.object(start, "_quota_and_lead", ql):
+            code, out = self.start(run)
+        attacked = [c[0] for c in run.calls if c[0] and c[0][0].endswith(".sh")]
+        self.assertTrue([a for a in attacked if "kimi" in " ".join(a)], attacked)  # kimi moved to the front
+        self.bg.assert_not_called()  # nothing left for the background
+        self.assertIn("Lead: lk", (Path(start.startview.path(self.state, runner_key(self.repo)))).read_text())
+
+    def test_a_busy_background_check_ends_the_wait_in_start_md(self):
+        self.bg.return_value = False
+        self.start(FakeRun())
+        text = Path(start.startview.path(self.state, runner_key(self.repo))).read_text()
+        self.assertIn("kimi checks: not run: another background check was running", text)
 
     def test_no_background_with_no_verify(self):
         code, out = self.start(FakeRun(), verify=False)

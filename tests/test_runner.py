@@ -1293,6 +1293,19 @@ class SystemProtocol(RunnerCase):
         self.assertNotIn("You are the lead", argv[2])
 
 
+    def test_the_start_summary_goes_to_the_first_lead_only_never_into_a_cap_handover(self):
+        from lead import startview
+        from lead.projects import worktree_key
+        startview.write_summary(str(self.state), worktree_key(str(self.repo)), ["Lead: a (first in the order)"])
+        p = self.start("--system-protocol", "pi", env={"FAKE_MODE_a": "ignore_term", "FAKE_MODE_b": "exit"})
+        self.assertTrue(wait_for(lambda: self.fake("a")))
+        self.assertTrue(any("\n\n@bw start\n" in str(a) for a in self.fake("a")["argv"]), self.fake("a")["argv"])
+        quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 3600)
+        self.assertEqual(p.wait(20), 0, p.stdout.read())
+        argv = self.fake("b")["argv"]
+        self.assertEqual(argv[2][:13], "@next handoff", argv)
+        self.assertNotIn("@bw start", argv[2])
+
 class RealClaudeAdapter(RunnerCase):
     """The real claude-code adapter through Session._launch, with Popen stopped before it starts anything."""
 

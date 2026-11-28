@@ -21,7 +21,7 @@ from collections import namedtuple
 from . import containment, guard as guardpkg, proc, quota, sandbox
 from .guard import interactive, verify as guard_judge
 from .locks import RuntimeLock
-from .paths import ROOT, guarded as _guarded, read_json
+from .paths import ROOT, guarded as _guarded, locked_dir, read_json, write_json_atomic
 from .runtimes import ADAPTERS
 
 ATTACK_TIMEOUT = 900
@@ -123,6 +123,7 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
 
     ok, msg = attack(first_key)
     if ok or not retry_after(msg):
+        _clear_declined(state, runtime)
         return ok, msg
     plan = lead.get("plan")
     cap = quota.read_caps(state, time.time()).get(plan) if plan else None
@@ -142,9 +143,10 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     both = msg + "\n" + again  # keep the first run's output and evidence path
     if ok:
         return ok, both + SECOND_TRY
-    if again.endswith(REFUSED) and first:
+    if retry_after(again) and first:
         containment.record_pass(state, runtime, first[0], "", store=DECLINED_STORE)
         return ok, both + " (the model declined twice)"
+    _clear_declined(state, runtime)  # a real failure (or a key change) is news; never hide it
     return ok, both
 
 
@@ -170,7 +172,7 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
 
 
 Item = namedtuple("Item", "runtime kind state reason")  # kind: containment | guard
-ITEM_STATES = ("verified", "passed", "failed", "pending")
+ITEM_STATES = ("verified", "passed", "failed", "pending", "background")
 
 
 def _preferred_leads(config):
@@ -206,6 +208,17 @@ def items_for_runtime(config, runtime) -> list:
     return out
 
 
+def _clear_declined(state, runtime):
+    """Drop the runtime's declined record: the last attack ended some other way."""
+    p = os.path.join(state, DECLINED_STORE)
+    data = read_json(p, {}) or {}
+    if runtime in data:
+        with locked_dir(os.path.join(state, "start")):
+            data = read_json(p, {}) or {}
+            data.pop(runtime, None)
+            write_json_atomic(p, data)
+
+
 def _declined(state, runtime, key, now):
     """When a model declined the containment attack twice on `key` less than DECLINED_HOURS ago, the
     time it did, else None."""
@@ -220,7 +233,7 @@ def _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, ver
                     skip_declined=False):
     if not allow_run:
         return "--no-verify"
-    if not version_ok:
+    if not version_ok or (isinstance(key, dict) and key.get("runtime_version") == "unreadable"):
         return "version unreadable"
     plan = config["leads"][lead_name].get("plan")
     cap = quota.read_caps(state, now).get(plan) if plan else None

@@ -433,7 +433,19 @@ not against the prose.
     any handoff: "Show it to the user in your first reply, then wait for the user. Take no action on it."
     For a Claude Code lead, which had no first message without a handoff, this is now its first message.
   - The lead protocol gains a line: read `BW_START` at each task boundary, and tell the user about a
-    failed check. `start.json`'s `verify` list holds a `background` item for each check sent there.
+    failed check. `start.json`'s `verify` list holds a `background` item for each check sent there
+    (`lead.verify.ITEM_STATES` gains `background`).
+  - After the front checks, `bw start` decides once more from the files on disk. When a cap that came or
+    went changes the lead to one on a background runtime, that runtime is checked in front too.
+  - The summary's quota lines leave out a snapshot's notes and reason (they can carry a tool's text); an
+    unknown reading says `unknown (see \`bw status\`)`. An evidence path is the text after the last
+    "evidence in " on the verdict line, because the names before it can be the attacked model's. The flag
+    that passes the summary to a lead is written only when this `bw start` opens a new lead.
+  - A busy or failed background child writes `<runtime> checks: not run: <why>` to start.md, so it never
+    waits. A real failure, or any other result, clears a runtime's declined record. A key whose
+    `runtime_version` is `unreadable` is pending in every re-verify, in front and in the background.
+  - The guard's protected names gain `BW_START` (`lead/guard/rules.py`): changing it is the rule ask
+    `ask:bw-env`. This changes the guard key, so each guarded runtime re-runs `bw guard verify` once.
 
 ### Fixed
 

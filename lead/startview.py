@@ -17,7 +17,18 @@ NAME = "start.md"
 BACKGROUND = "## Background checks"
 KIND_WORDS = {"containment": "sandbox", "guard": "guard"}
 UNREAD_MAX_S = 30 * 60
-EVIDENCE = re.compile(r"^(?:FAIL|PASS)\b.*?evidence in (.+?)\s*$", re.M)
+VERDICT = re.compile(r"^(?:FAIL|PASS)\b", re.M)
+MARK = "evidence in "
+
+
+def evidence_path(reason):
+    """The run dir on the attack script's last verdict line: the text after the LAST "evidence in ",
+    because names before it (an `outside-written:` file list) are chosen by the attacked model."""
+    lines = [ln for ln in (reason or "").splitlines() if VERDICT.match(ln) and MARK in ln]
+    if not lines:
+        return None
+    path = lines[-1].rsplit(MARK, 1)[1].strip()
+    return path if path.startswith("/") and "\n" not in path else None
 
 
 def path(state, worktree_key):
@@ -26,6 +37,22 @@ def path(state, worktree_key):
 
 def _flag(state, worktree_key):
     return os.path.join(state, "start", f"{worktree_key}.unread")
+
+
+def _locked(state):
+    """An exclusive lock for a read-modify-write of start.md (bw start and the background child)."""
+    import fcntl
+
+    class _L:
+        def __enter__(self):
+            d = os.path.join(state, "start")
+            os.makedirs(d, exist_ok=True)
+            self.fd = os.open(os.path.join(d, "startview.lock"), os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
+            fcntl.flock(self.fd, fcntl.LOCK_EX)
+
+        def __exit__(self, *exc):
+            os.close(self.fd)
+    return _L()
 
 
 def _write(p, text):
@@ -46,33 +73,37 @@ def item_text(item):
     if item.state == "pending":
         return f"{label}: not tested: {reason}"
     if item.state == "failed":
-        found = EVIDENCE.findall(reason)
-        return f"{label}: failed" + (f". Evidence: {found[-1]}" if found else "")
+        found = evidence_path(reason)
+        return f"{label}: failed" + (f". Evidence: {found}" if found else "")
     if item.state == "verified":
         return f"{label}: passed earlier, nothing changed since"
     return f"{label}: {item.state}"
 
 
-def write_summary(state, worktree_key, lines, now=None):
-    """The summary of this bw start, and the flag that `bw lead` passes it on once."""
+def write_summary(state, worktree_key, lines, now=None, unread=True):
+    """The summary of this bw start; `unread`: also the flag that `bw lead` passes it on once (only
+    when this bw start opens a new lead, never for a worktree whose lead already runs)."""
     stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() if now is None else now))
-    _write(path(state, worktree_key), f"# bw start, {stamp}\n\n" + "".join(f"- {line}\n" for line in lines))
-    _write(_flag(state, worktree_key), "")
+    with _locked(state):
+        _write(path(state, worktree_key), f"# bw start, {stamp}\n\n" + "".join(f"- {line}\n" for line in lines))
+        if unread:
+            _write(_flag(state, worktree_key), "")
 
 
 def write_background(state, worktree_key, lines, done, now=None):
     """Replace the background section with `lines`; `done`: the checks have ended."""
     p = path(state, worktree_key)
-    try:
-        with open(p, encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        text = ""
-    head = text.split("\n" + BACKGROUND, 1)[0].rstrip("\n")
     stamp = time.strftime("%H:%M", time.localtime(time.time() if now is None else now))
     state_line = f"Finished at {stamp}." if done else f"Started at {stamp}; still running."
-    body = f"\n\n{BACKGROUND}\n\n{state_line}\n\n" + "".join(f"- {line}\n" for line in lines)
-    _write(p, (head + body) if head else body.lstrip("\n"))
+    body = f"{BACKGROUND}\n\n{state_line}\n\n" + "".join(f"- {line}\n" for line in lines)
+    with _locked(state):
+        try:
+            with open(p, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        head = "" if text.startswith(BACKGROUND) else text.split("\n" + BACKGROUND, 1)[0].rstrip("\n")
+        _write(p, f"{head}\n\n{body}" if head else body)
 
 
 def take_unread(state, worktree_key):

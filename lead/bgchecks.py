@@ -73,6 +73,11 @@ def spawn(state, worktree_key, runtimes, env, popen=subprocess.Popen) -> bool:
     return True
 
 
+def not_run(state, worktree_key, runtimes, why):
+    """start.md says these checks did not run, and why (bw's words), so it never waits for them."""
+    startview.write_background(state, worktree_key, [f"{rt} checks: not run: {why}" for rt in runtimes], done=True)
+
+
 def run(config, state, worktree_key, runtimes, notify=None, guard=None, now=None):
     """Check each runtime; write the lines to start.md as they come; notify once when any failed.
     `guard(config, state, runtimes)` -> [(runtime, status)] runs the guard evals (default: bw start's)."""
@@ -102,6 +107,7 @@ def run(config, state, worktree_key, runtimes, notify=None, guard=None, now=None
                 failed.append(lines[-1])
     except Exception as e:
         lines.append(f"guard evals: failed to run ({type(e).__name__})")
+        failed.append(lines[-1])
     startview.write_background(state, worktree_key, lines, done=True)
     if failed:
         notify("bw: a background check failed", "; ".join(failed))
@@ -119,6 +125,7 @@ def main(argv=None):
     with hold_lock(state) as free:
         if not free:
             print("bw bgchecks: another background check runs; exiting", file=sys.stderr)
+            not_run(state, a.worktree_key, a.runtime, "another background check was running")
             return 75
         print(f"bw bgchecks {time.strftime('%Y-%m-%d %H:%M:%S')}: {' '.join(a.runtime)}", flush=True)
         for line in run(config, state, a.worktree_key, a.runtime):

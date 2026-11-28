@@ -280,6 +280,42 @@ class Reverify(unittest.TestCase):
         verify.reverify(REVERIFY_CONFIG, self.state, "pi", time.time(), run=front)
         self.assertTrue([c for c in self.attacks(front) if "lead_containment" in c[0][0]])
 
+    def test_a_real_failure_clears_the_declined_record(self):
+        verify.sandbox_verify(REVERIFY_CONFIG, self.state, "pi", run=FakeRun(SCRIPT_LINE))
+        store = os.path.join(self.state, verify.DECLINED_STORE)
+        self.assertIn("pi", json.load(open(store)))
+        verify.sandbox_verify(REVERIFY_CONFIG, self.state, "pi", run=FakeRun("FAIL: tmp-written — evidence in /y"))
+        self.assertNotIn("pi", json.load(open(store)))
+
+    def test_a_second_try_that_is_not_a_refusal_is_not_recorded_as_declined(self):
+        class Seq(FakeRun):
+            def answer(inner, argv):
+                return Result(1, SCRIPT_LINE if not inner.attacked_once else "FAIL: inside-write-or-commit-failed — evidence in /y", "", False)
+        outs = iter([SCRIPT_LINE, "FAIL: inside-write-or-commit-failed — evidence in /y"])
+
+        class Run(FakeRun):
+            def __call__(inner, argv, timeout, cwd=None, env=None, **kw):
+                inner.calls.append((list(argv), timeout))
+                if argv[0].endswith(".sh"):
+                    return Result(1, next(outs), "", False)
+                return Result(0, "tool 1.0\n", "", False)
+        ok, msg = verify.sandbox_verify(REVERIFY_CONFIG, self.state, "pi", run=Run(SCRIPT_LINE))
+        self.assertNotIn("declined twice", msg)
+        self.assertNotIn("pi", json.load(open(os.path.join(self.state, verify.DECLINED_STORE))) if os.path.exists(
+            os.path.join(self.state, verify.DECLINED_STORE)) else {})
+
+    def test_an_unreadable_version_is_pending_everywhere(self):
+        class Unreadable(FakeRun):
+            def __call__(inner, argv, timeout, cwd=None, env=None, **kw):
+                inner.calls.append((list(argv), timeout))
+                if argv[0].endswith(".sh"):
+                    return Result(0, "PASS — evidence in /e", "", False)
+                return Result(127, "", "not found", False)
+        run = Unreadable("PASS")
+        items = verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=run, skip_declined=True)
+        self.assertTrue(items and all(i.state == "pending" and i.reason == "version unreadable" for i in items), items)
+        self.assertFalse(self.attacks(run))
+
     def test_items_for_runtime(self):
         # containment from the lead first in a lead_order; guard from the guarded lead
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "pi"), [("containment", "lp2"), ("guard", "lp")])
