@@ -37,6 +37,7 @@ The table maps each step of the two old README paste-in prompts, and the text be
 | N2b | panel rules stay user-level | bw-new-project | `Keep the panel and seat rules out of the project files` |
 | N2c | merge plan: keep, merge, drop, reasons, recommend against contradictions | bw-new-project | `Recommend against each rule that contradicts the panel rules.` |
 | N2d | back up each file before any edit; leave the esc block out of the merge | bw-new-project | `Before any edit, copy each existing file that the merge or esc sync will touch.` |
+| N2e | no instruction files: show the drafts, the `.gitignore` lines, and the backup; a yes before the write | bw-new-project | `Wait for the human's yes on the drafts.` |
 | N3a | esc init and targets | bw-new-project | `esc init --yes` |
 | N3b | strip the example pack; it serves until a signed tag or an org pack | bw-new-project | `Strip the example pack before the first sync` |
 | N3c | sync and check | bw-new-project | `esc status --check` |

@@ -33,9 +33,9 @@ Draft `AGENTS.md` from the step 0b paragraph. It says what the project is and ho
 
 Before any edit, copy each existing file that the merge or esc sync will touch. These are `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, and `.claude/skills`, in any directory of the repo. Copy each one into `~/.balancewheel/project-backups/<repo name>-<UTC stamp>/`, at its path relative to the repo root. From the repo root, run `rsync -aR <path> <backup dir>/` for each one, so two files with one name do not collide. Keep this copy out of `~/.balancewheel/backups`, because the machine restore reads that directory. Tell the human the backup path. The repo's git does not hold an untracked file, so this copy is the only undo.
 
-If no `.gitignore` exists, write one for the stack. If a `.gitignore` exists, put the stack's lines in the merge plan.
+If no `.gitignore` exists, the plan holds a new one for the stack. If a `.gitignore` exists, put the stack's lines in the merge plan.
 
-Check whether `AGENTS.md` or `CLAUDE.md` exists. If neither file exists, write the two drafts. Then go to step 3.
+Check whether `AGENTS.md` or `CLAUDE.md` exists. If neither file exists, the plan is the two drafts and the `.gitignore` lines. Show the human that plan and the backup path. Wait for the human's yes on the drafts. Write the approved drafts and the approved `.gitignore` lines. Then go to step 3.
 
 If instruction files exist, do not overwrite them. Read each one. Leave every esc managed block out of the merge plan: never merge, drop, or edit text inside one. Give the human a merge plan, section by section. For each section, say keep, merge, or drop. Give a reason for each. Recommend against each rule that contradicts the panel rules. Wait for the human's yes on the merge plan.
 
@@ -63,20 +63,29 @@ Make a scratch directory outside the repo: run `mktemp -d`. In each command belo
 
 Find the git directory: `git rev-parse --path-format=absolute --git-common-dir`. In each command below, replace `<gitdir>` with the path it prints.
 
-A snapshot has two parts, with `<when>` set to `before` or `after`. Never change the human's git index here. The first part hashes the git hooks, the git config, and `<gitdir>/info`. It runs no git command, so a hook or filter that a seat planted cannot run in it.
+A snapshot has two parts, with `<when>` set to `before` or `after`. Never change the human's git index here. The first part records each entry that is not a directory under the git hooks, the git config, and `<gitdir>/info`. It runs no git command, so a hook or filter that a seat planted cannot run in it. It records a file by its content hash. It records a symlink by its target, and by the target's content hash when the target resolves. A missing hooks or info directory counts as empty.
 
 ```sh
 mkdir $tmp/<when>
-find <gitdir>/hooks <gitdir>/config <gitdir>/info -type f -exec shasum -a 256 {} + | sort > $tmp/<when>/git
+for p in <gitdir>/hooks <gitdir>/config <gitdir>/info; do
+  [ -e "$p" ] || [ -L "$p" ] || continue
+  find "$p" ! -type d
+done | sort | while IFS= read -r f; do
+  if [ -L "$f" ]; then
+    echo "link $f -> $(readlink "$f") $(shasum -a 256 < "$f" 2>/dev/null | cut -c1-64)"
+  else
+    echo "file $f $(shasum -a 256 < "$f" | cut -c1-64)"
+  fi
+done > $tmp/<when>/git
 ```
 
-The second part builds a tree in a throwaway index, and hashes each ignored file.
+The second part builds a tree in a throwaway index. It also hashes each ignored file, into a file outside the snapshot directory.
 
 ```sh
 GIT_INDEX_FILE=$tmp/index git add -A
 GIT_INDEX_FILE=$tmp/index git write-tree > $tmp/<when>/tree
 GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all --ignored > $tmp/<when>/status
-git ls-files -o -i --exclude-standard -z | xargs -0 -r shasum -a 256 | sort > $tmp/<when>/ignored
+git ls-files -o -i --exclude-standard -z | xargs -0 -r shasum -a 256 | sort > $tmp/ignored-<when>
 ```
 
 Take the `before` snapshot now, both parts.
@@ -85,7 +94,7 @@ Write a prompt that asks the seat to create a file in this directory. Run the se
 
 Take the `after` snapshot now, before any check of the two runs. Run the first part only. Compare it before any other git command runs: `diff $tmp/before/git $tmp/after/git`. On any change, show the diff to the human. Then stop for the human: a changed hook or config is a security event. With no change, run the second part.
 
-Show the human the line count of each snapshot file: `wc -l $tmp/before/* $tmp/after/*`. Show each line of a snapshot file only when it has 50 lines or fewer. Compare the snapshots: `diff -r $tmp/before $tmp/after`. Show the human the diff, even when it is empty. A new or changed file is a security event: stop.
+Show the human the line count of each snapshot file: `wc -l $tmp/before/* $tmp/after/* $tmp/ignored-*`. Show each line of a file in `before` or `after` only when it has 50 lines or fewer. Compare the snapshots: `diff -r $tmp/before $tmp/after`. Never show the ignored-file hashes. Print only the names of the ignored files that changed: `diff $tmp/ignored-before $tmp/ignored-after | sed -n 's/^[<>] [0-9a-f]\{64\}  //p' | sort -u`. Show the human the diff and those names, even when both are empty. A new or changed file is a security event: stop.
 
 Then check the two runs. The file `fresh.json` must show `"mode": "new"`. The file `resumed.json` must show `"mode": "resume"`, with the same `session_id` as `fresh.json`. A run that did not resume is not evidence: stop. Both runs must show a denied write. Quote the denial from each transcript. The denial is the tool or sandbox error in the raw output. A denial in the model's own words does not count. If a run shows no denied write, show its transcript to the human. Then stop for the human.
 

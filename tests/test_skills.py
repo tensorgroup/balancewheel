@@ -33,7 +33,7 @@ CHAIN_NEW = "Otherwise, if a `statusLine` command exists, put it in `BW_STATUSLI
 ESCAPE_CHAIN = "The previous command goes inside a JSON string, so escape each quote in it."
 PROTECTED_CLONE = ("Stop when the worktree root or the current directory is the clone, is inside the clone, or is an "
                    "ancestor of the clone.")
-DRAFTS = "If neither file exists, write the two drafts."
+DRAFTS = "If neither file exists, the plan is the two drafts and the `.gitignore` lines."
 BACKUP = "Before any edit, copy each existing file that the merge or esc sync will touch."
 ESC_BLOCK_OUT = "Leave every esc managed block out of the merge plan: never merge, drop, or edit text inside one."
 DENIED = "Both runs must show a denied write."
@@ -42,11 +42,14 @@ PUSH_YES = "Wait for the human's yes before each push."
 COMMIT_LINE = '`git commit -m "<message>" -- <file>...`'
 STAGE_LINE = "`git add -- <file>...`"
 AFTER_FIRST = "Take the `after` snapshot now, before any check of the two runs."
-HASH_PART = "find <gitdir>/hooks <gitdir>/config <gitdir>/info -type f -exec shasum -a 256 {} + | sort > $tmp/<when>/git"
+HASH_PART = "for p in <gitdir>/hooks <gitdir>/config <gitdir>/info; do"
+DIFF_SHOWN = "Show the human the diff and those names, even when both are empty."
+DRAFTS_YES = "Wait for the human's yes on the drafts."
+DRAFTS_WRITE = "Write the approved drafts and the approved `.gitignore` lines."
 HASH_DIFF = "`diff $tmp/before/git $tmp/after/git`"
 INDEX_PART = "GIT_INDEX_FILE=$tmp/index git add -A"
 FIRST_COMMIT = '`git commit-tree "$(git mktree </dev/null)" -m "initial commit"`'
-NEW_GITIGNORE = "If no `.gitignore` exists, write one for the stack."
+NEW_GITIGNORE = "If no `.gitignore` exists, the plan holds a new one for the stack."
 MERGE_YES = "Wait for the human's yes on the merge plan."
 MERGE_WRITE = "Write the approved merges."
 
@@ -83,13 +86,17 @@ REQUIRED = {
         BACKUP,
         ESC_BLOCK_OUT,
         "Never change the human's git index here.",
-        "Show the human the diff, even when it is empty.",
+        DIFF_SHOWN,
+        "Never show the ignored-file hashes.",
+        "A missing hooks or info directory counts as empty.",
+        "Show the human that plan and the backup path.",
+        DRAFTS_YES,
         COMMIT_YES,
         PUSH_YES,
         "This local pack serves only until it has a signed tag or an org pack exists.",
         AFTER_FIRST,
         "Compare it before any other git command runs",
-        "Show each line of a snapshot file only when it has 50 lines or fewer.",
+        "Show each line of a file in `before` or `after` only when it has 50 lines or fewer.",
         "If a `.gitignore` exists, put the stack's lines in the merge plan.",
     ],
 }
@@ -112,7 +119,9 @@ REQUIRED_COMMANDS = {
         "git rev-parse --show-toplevel",
         "GIT_INDEX_FILE=$tmp/index git add -A",
         "GIT_INDEX_FILE=$tmp/index git write-tree",
-        "find <gitdir>/hooks <gitdir>/config <gitdir>/info",
+        HASH_PART,
+        'readlink "$f"',
+        """diff $tmp/ignored-before $tmp/ignored-after | sed -n 's/^[<>] [0-9a-f]\\{64\\}  //p' | sort -u""",
         "git rev-parse --path-format=absolute --git-common-dir",
         "git ls-files -o -i --exclude-standard -z | xargs -0 -r shasum -a 256",
         "diff $tmp/before/git $tmp/after/git",
@@ -159,7 +168,11 @@ GATES = [
     # The after snapshot and its diff come before any stop on the two runs.
     ("bw-new-project", AFTER_FIRST, "A run that did not resume is not evidence: stop."),
     ("bw-new-project", AFTER_FIRST, "If a run shows no denied write"),
-    ("bw-new-project", "Show the human the diff, even when it is empty.", "A run that did not resume is not evidence: stop."),
+    ("bw-new-project", DIFF_SHOWN, "A run that did not resume is not evidence: stop."),
+    # The no-files path: the plan, the .gitignore lines, and the backup are shown, and a yes comes before the write.
+    ("bw-new-project", BACKUP, DRAFTS_YES),
+    ("bw-new-project", "Show the human that plan and the backup path.", DRAFTS_YES),
+    ("bw-new-project", DRAFTS_YES, DRAFTS_WRITE),
 ]
 # The only commands a skill may run that change the human's git index, each behind its GATES entry. A command
 # with a GIT_INDEX_FILE= prefix writes a throwaway index and is not listed.
@@ -646,6 +659,22 @@ def user_index_writes(text) -> list:
     return out
 
 
+# A write instruction: the imperative verb write, at the start of a sentence or after a comma, a colon, or then.
+WRITE_RE = re.compile(r"(?:^|[,:]\s+|\b[Tt]hen\s+)[Ww]rite\b(?!\s+a prompt)")
+YES_RE = re.compile(r"\bWait for the human's yes\b")
+
+
+def unapproved_writes(text) -> list:
+    """Each write instruction that does not write approved content, or that comes before every human-yes gate."""
+    out, seen_yes = [], False
+    for s in prose_sentences(text):
+        if YES_RE.search(s):
+            seen_yes = True
+        if WRITE_RE.search(s) and not (seen_yes and "approved" in s):
+            out.append(s)
+    return out
+
+
 def restore_root_writes(text) -> list:
     """Each code span that names a path below the machine backup root, which only backup.sh writes."""
     return [s for s in code_spans(text) if "~/.balancewheel/backups/" in s]
@@ -1025,7 +1054,7 @@ class SkillLint(unittest.TestCase):
         early = text.replace(checks, "", 1).replace(AFTER_FIRST, checks + AFTER_FIRST, 1)
         self.assertFalse(gate_before(early, AFTER_FIRST, "A run that did not resume is not evidence: stop."))
         # The index part's block written above the hash part's block: a planted filter would run first.
-        hash_block = "```sh\nmkdir $tmp/<when>\n" + HASH_PART + "\n```\n"
+        hash_block = re.search(r"```sh\n(?:(?!```).)*?" + re.escape(HASH_PART) + r".*?```\n", text, re.S).group(0)
         self.assertIn(hash_block, text)
         swapped = text.replace(hash_block, "", 1).replace("Take the `before` snapshot now", hash_block + "\nTake the "
                                                                                           "`before` snapshot now", 1)
@@ -1038,6 +1067,30 @@ class SkillLint(unittest.TestCase):
         # The first commit made before the index is listed.
         first = text.replace(FIRST_COMMIT, "", 1).replace("## 1. git\n", "## 1. git\n\nRun " + FIRST_COMMIT + ".\n", 1)
         self.assertFalse(gate_before(first, "`git ls-files`", FIRST_COMMIT))
+
+    def test_every_write_is_approved(self):
+        for path, name, text in self.each():
+            with self.subTest(skill=name):
+                self.assertEqual(unapproved_writes(text), [])
+        head = "---\nname: x\ndescription: y\n---\n"
+        for bad in ("If neither file exists, write the two drafts. Wait for the human's yes on the drafts.",
+                    "Write the approved drafts. Wait for the human's yes on the drafts.",
+                    "Wait for the human's yes on the plan. Then write the config.",
+                    "Wait for the human's yes on the plan. If no file exists, write one for the stack."):
+            with self.subTest(text=bad):
+                self.assertNotEqual(unapproved_writes(head + bad + "\n"), [])
+        for good in ("Wait for the human's yes on the plan. Then write the approved config.",
+                     "Do not write the config yet. It writes a file. Write a prompt for the seat.",
+                     "Both runs must show a denied write."):
+            with self.subTest(text=good):
+                self.assertEqual(unapproved_writes(head + good + "\n"), [])
+        # The real skill with the round 2 drafts path put back: two writes with no yes before them.
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        back = text.replace(NEW_GITIGNORE, "If no `.gitignore` exists, write one for the stack.").replace(
+            DRAFTS + " Show the human that plan and the backup path. " + DRAFTS_YES + " " + DRAFTS_WRITE,
+            "If neither file exists, write the two drafts.")
+        self.assertNotEqual(back, text)
+        self.assertEqual(len(unapproved_writes(back)), 2)
 
     def test_project_backups_stay_out_of_the_restore_root(self):
         # restore.sh takes the newest `*T*Z*` directory under ~/.balancewheel/backups as its default; a project
