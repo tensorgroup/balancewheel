@@ -62,7 +62,7 @@ On a line that says the clone had uncommitted changes then, show the line. Then 
 
 A `skills: the clone was at <commit>` line means that the clone moved since the backup. Show that line to the human. The printed checkout line names an absolute, shell-quoted path. Compare that path with the clone path, `$HOME/.local/share/balancewheel`, expanded. The commit id must have 40 hex characters. A mismatch: show the line to the human. Then stop.
 
-Ask the human before you return the clone to the backup's commit. A no: leave the clone as it is. Tell the human the printed checkout line, for later use. Then stop. With a yes, run the section 3 clean check again. Any output: show it to the human. Then stop. With no output, run the printed checkout line. Then link the skills again with the section 3 link command. Then run `bw setup skills --check`. A non-zero exit: show the output to the human. Then stop. A restore can put back an old config. Then do the seat verification from section 1.
+Ask the human before you return the clone to the backup's commit. A no: leave the clone as it is. Tell the human the printed checkout line, for later use. Tell the human that the restored config is not verified yet. Tell the human to run bw seat verify <id> for each enabled seat, as in section 1. Then stop. With a yes, run the section 3 clean check again. Any output: show it to the human. Then stop. With no output, run the printed checkout line. Then link the skills again with the section 3 link command. Then run `bw setup skills --check`. A non-zero exit: show the output to the human. Then stop. A restore can put back an old config. Then do the seat verification from section 1.
 
 ## 5. Report
 

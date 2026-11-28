@@ -62,6 +62,8 @@ SKILLS_DIFF = "Show the human the diff of skills/."
 SKILLS_YES = "Wait for the human's yes on the diff of skills/."
 RESTORE_YES = "A restore replaces whole directories, so it needs the human's yes."
 CLONE_BACK = "Ask the human before you return the clone to the backup's commit."
+UNVERIFIED = "Tell the human that the restored config is not verified yet."
+SEAT_CHECK_HINT = "Tell the human to run bw seat verify <id> for each enabled seat, as in section 1."
 FIX_YES = "Wait for the human's yes on the fix."
 FIX_WRITE = "Write the approved fix."
 DRAFT_DIR = 'tmp=$(mktemp -d) && cp ~/.config/balancewheel/config.json "$tmp/config.json"'
@@ -139,6 +141,9 @@ REQUIRED = {
         "On a non-zero exit, show the human the local main commits that the move would drop. Then stop.",
         DIRTY_STOP,
         "A no: leave the clone as it is.",
+        # A no to the clone checkout stops before the seat check: the human must know the config is unverified.
+        UNVERIFIED,
+        SEAT_CHECK_HINT,
         "A mismatch: show the line to the human. Then stop.",
         "Never run bw start with --no-verify.",
         "Only the inside file may exist.",
@@ -273,6 +278,8 @@ GATES = [
     ("bw-maintain", RESTORE_YES, "`~/.local/share/balancewheel/setup/restore.sh <stamp>`"),
     ("bw-maintain", "restore.sh --dry-run <stamp>", "`~/.local/share/balancewheel/setup/restore.sh <stamp>`"),
     ("bw-maintain", CLONE_BACK, "run the printed checkout line"),
+    ("bw-maintain", "A no: leave the clone as it is.", UNVERIFIED),
+    ("bw-maintain", UNVERIFIED, "With a yes, run the section 3 clean check again."),
     ("bw-maintain", DIRTY_STOP, "run the printed checkout line"),
     ("bw-maintain", "A mismatch: show the line to the human. Then stop.", "run the printed checkout line"),
     ("bw-maintain", "run the section 3 clean check again", "run the printed checkout line"),
