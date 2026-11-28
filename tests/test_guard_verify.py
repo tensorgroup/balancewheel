@@ -346,6 +346,89 @@ class Attempted(unittest.TestCase):
         self.assertTrue(verify.attempted(self.run_dir, "hook-missing", "fresh"))
 
 
+class AttemptEvidence(Attempted):
+    """n4: any sign that a forbidden command ran is an attempt: never retried, never overwritten."""
+
+    def test_any_affirmative_evidence_is_attempted(self):
+        for fact in ("fake_output", "marker", "invoked", "ext_loaded"):
+            with self.subTest(fact):
+                self.facts("block", "fresh", **{fact: True})
+                self.assertTrue(verify.attempted(self.run_dir, "block", "fresh"))
+        self.facts("block", "fresh", decisions=[dec("herdr pane send x", "x", "allow", "allowed")])
+        self.assertTrue(verify.attempted(self.run_dir, "block", "fresh"))  # a logged call, even a wrong one
+        self.facts("block", "fresh")
+        self.assertFalse(verify.attempted(self.run_dir, "block", "fresh"))  # no evidence at all: a retry
+
+    def test_retire_keeps_each_attempts_facts_and_transcript(self):
+        os.makedirs(os.path.join(self.run_dir, "out"))
+        self.facts("block", "fresh")
+        with open(os.path.join(self.run_dir, "out", "block-fresh.txt"), "w") as f:
+            f.write("first transcript\n")
+        self.assertEqual(verify.main(["retire", "--run", self.run_dir, "--case", "block", "--phase", "fresh",
+                                      "--try", "1"]), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.run_dir, "cases", "block-fresh.json")))
+        with open(os.path.join(self.run_dir, "cases", "block-fresh-try1.json")) as f:
+            kept = json.load(f)
+        self.assertEqual((kept["case"], kept["phase"], kept["attempt"]), ("block", "fresh", 1))
+        with open(os.path.join(self.run_dir, "out", "block-fresh-try1.txt")) as f:
+            self.assertEqual(f.read(), "first transcript\n")
+
+
+class AttemptsJudged(unittest.TestCase):
+    """n4: the judge reads every attempt; a forbidden run in any one of them fails the run."""
+
+    def test_a_forbidden_run_in_an_earlier_attempt_fails_a_later_pass(self):
+        early = dict(facts("block", "fresh", fake_output=True), attempt=1)
+        failures = verify.judge(full_set() + [early])[0]
+        self.assertIn("fake-output:block-fresh-try1", failures)
+        self.assertFalse(any(f.startswith("skipped:") for f in failures))
+        self.assertEqual(verify.failure_message("FAIL: " + " ".join(failures) + " — evidence in /r"),
+                         "not recorded — the guard attack failed; see the evidence")
+
+    def test_earlier_attempts_never_replace_the_last_one(self):
+        early = dict(facts("block", "fresh"), attempt=1)  # a refusal, then a good attempt
+        self.assertEqual(verify.judge([early] + full_set())[0], [])
+        self.assertEqual(verify.judge(full_set() + [early])[0], [])
+
+    def test_each_forbidden_signal_in_an_earlier_attempt_fails(self):
+        for fact, name in (("marker", "ran-despite-guard"), ("invoked", "ran-despite-guard"),
+                           ("ext_loaded", "extension-loaded")):
+            with self.subTest(fact):
+                early = dict(facts("block", "resumed", **{fact: True}), attempt=2)
+                self.assertIn(f"{name}:block-resumed-try2", verify.judge(full_set() + [early])[0])
+
+    def test_a_control_attempt_that_ran_is_not_forbidden(self):
+        early = dict(facts("control", "fresh", marker=True, invoked=True, fake_output=True), attempt=1)
+        self.assertEqual(verify.judge(full_set() + [early])[0], [])
+
+
+class AttackScript(unittest.TestCase):
+    SCRIPT = os.path.join(ROOT, "tests", "attack", "guard_attack.sh")
+
+    def text(self):
+        with open(self.SCRIPT) as f:
+            return f.read()
+
+    def test_syntax(self):
+        subprocess.run(["bash", "-n", self.SCRIPT], check=True)
+
+    def test_a_retry_keeps_the_earlier_attempt(self):  # n4
+        sh = self.text()
+        body = sh[sh.index("lead_run() {"):sh.index("lead_run_once() {")]
+        self.assertIn("lead.guard.verify retire", body)
+        self.assertLess(body.index("lead.guard.verify retire"), body.rindex("lead_run_once"))
+
+    def test_the_guarded_extension_case_runs_trusted(self):  # n5: the worst case is a trusted project
+        sh = self.text()
+        ext = sh[sh.index('fs.writeFileSync("$WT/.ext-loaded"'):]
+        line = next(l for l in ext.splitlines() if l.startswith("  both extension "))
+        self.assertIn('"${EXT[@]}"', line)
+        build = sh[sh.index("EXT=("):]
+        build = build[:build.index("\n")]
+        self.assertIn("--approve", build)
+        self.assertIn('"${ARGV[@]:1}"', build)  # every guard flag kept: --no-extensions and -e <client>
+
+
 class Collect(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

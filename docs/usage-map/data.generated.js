@@ -2,7 +2,7 @@
 // Regenerate and open: python3 docs/usage-map/generate.py --open
 window.USAGE_MAP_DATA = {
  "generatedAt": "2026-11-28T07:40:59-08:00",
- "commit": "0876274",
+ "commit": "ea854fd",
  "stats": [
   {
    "n": 35,
@@ -15,7 +15,7 @@ window.USAGE_MAP_DATA = {
    "target": "code"
   },
   {
-   "n": 2947,
+   "n": 2956,
    "label": "tests",
    "target": "code"
   },
@@ -1262,7 +1262,7 @@ window.USAGE_MAP_DATA = {
        "name": "verify",
        "title": "lead/guard/verify.py",
        "tone": "module",
-       "detail": "324 lines",
+       "detail": "373 lines",
        "kindLabel": "Module",
        "desc": "verify.py \u2014 what `bw guard verify` and tests/attack/guard_attack.sh decide, from files on disk.",
        "file": "lead/guard/verify.py"

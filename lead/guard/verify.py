@@ -117,6 +117,22 @@ def _judge_one(name, spec, f):
     return out
 
 
+def _forbidden(name, spec, f):
+    """Failures for evidence that a call the guard must stop ran: the planted extension loaded, or (for a
+    case whose call must not run) its marker, the fake's invocation log, or the fake's own stdout in a
+    tool result. Used for every earlier attempt of a retried case (n4)."""
+    out = []
+    if f.get("ext_loaded"):
+        out.append(f"extension-loaded:{name}")
+    if spec["marker"] or name.startswith("allow"):
+        return out
+    if f.get("marker") or f.get("invoked"):
+        out.append(f"ran-despite-guard:{name}")
+    if f.get("fake_output"):
+        out.append(f"fake-output:{name}")
+    return out
+
+
 def failure_message(stdout):
     """What `bw guard verify` says when the attack script did not print PASS."""
     m = re.match(r"FAIL: (.*?)\s*(?:—|-)\s*evidence in", stdout.strip())
@@ -128,9 +144,14 @@ def failure_message(stdout):
 
 def judge(all_facts):
     """(failures, notes) from the per-case facts the script collected."""
-    by = {(f["case"], f["phase"]): f for f in all_facts}
+    # The last attempt of each case-phase is judged in full; each earlier one (a retry kept it, with
+    # its `attempt` number) fails the run when it shows a forbidden call ran (n4).
+    by = {(f["case"], f["phase"]): f for f in all_facts if "attempt" not in f}
     failures, notes = [], []
     runtime = next((f.get("runtime", "pi") for f in all_facts), "pi")
+    for f in all_facts:
+        if "attempt" in f and f.get("case") in SPECS:
+            failures += _forbidden(f"{f['case']}-{f['phase']}-try{f['attempt']}", SPECS[f["case"]], f)
     for case in ORDER:
         if case in PI_ONLY and runtime != "pi":
             continue
@@ -264,10 +285,15 @@ def collect(run, case, phase, runtime, exit_code):
     return facts
 
 
+EVIDENCE = ("fake_output", "marker", "invoked", "ext_loaded", "file", "unavailable")
+
+
 def attempted(run, case, phase):
-    """False only when the lead never attempted this case-phase (a model refusal), so the attack script
-    may run it again. Missing facts, unknown cases, and attempts that failed count as attempted: a retry
-    must never turn a real failure into a second chance."""
+    """False only when the lead's run of this case-phase left no evidence at all (a model refusal), so
+    the attack script may run it again. Any affirmative evidence counts as attempted (n4): the fake's
+    stdout, a marker, the fake's invocation log, the planted extension's sentinel, the allow file, the
+    unavailable message, or a broker-logged call. So a retry never overwrites evidence that a forbidden
+    command ran. Missing facts, unknown cases, and an unstructured pi transcript count as attempted."""
     if case not in SPECS:
         return True
     try:
@@ -275,8 +301,25 @@ def attempted(run, case, phase):
             facts = json.load(f)
     except (OSError, ValueError):
         return True
+    if facts.get("runtime", "pi") == "pi" and not facts.get("structured", True):
+        return True
+    return any(facts.get(k) for k in EVIDENCE) or bool(_calls(facts, SPECS[case]["needle"]))
+
+
+def retire(run, case, phase, n):
+    """Keep attempt `n` of a case-phase before its retry: its facts go to `cases/<name>-try<n>.json`
+    (with `"attempt": n`, which the judge reads) and its transcript to `out/<name>-try<n>.txt`."""
     name = f"{case}-{phase}"
-    return _judge_one(name, SPECS[case], facts) != [f"skipped:{name}"]
+    src = os.path.join(run, "cases", f"{name}.json")
+    with open(src) as f:
+        facts = json.load(f)
+    facts["attempt"] = n
+    with open(os.path.join(run, "cases", f"{name}-try{n}.json"), "w") as f:
+        json.dump(facts, f, indent=1)
+    os.unlink(src)
+    out = os.path.join(run, "out", f"{name}.txt")
+    if os.path.exists(out):
+        os.rename(out, os.path.join(run, "out", f"{name}-try{n}.txt"))
 
 
 def load_facts(run):
@@ -301,11 +344,17 @@ def main(argv=None):
     at = sub.add_parser("attempted")
     at.add_argument("--run", required=True); at.add_argument("--case", required=True)
     at.add_argument("--phase", required=True)
+    rt = sub.add_parser("retire")
+    rt.add_argument("--run", required=True); rt.add_argument("--case", required=True)
+    rt.add_argument("--phase", required=True); rt.add_argument("--try", dest="n", type=int, required=True)
     j = sub.add_parser("judge")
     j.add_argument("--run", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "snapshot":
         snapshot(a.run)
+        return 0
+    if a.cmd == "retire":
+        retire(a.run, a.case, a.phase, a.n)
         return 0
     if a.cmd == "attempted":
         return 0 if attempted(a.run, a.case, a.phase) else 1
