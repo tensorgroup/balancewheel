@@ -605,6 +605,10 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
             copied = _seed_attack_home(config, state, attack_state, seat, runtime, seed)
         except login.NoLogin:  # the login went away after the check above
             return False, f"bw: not recorded — {login.hint(seat)}"
+        except OSError as exc:  # a hostile login file (a link, a FIFO, a hard link, too big): no attack
+            if not own_login:
+                raise
+            return False, f"bw: not recorded — seat home tampered: {safe(exc)}"
         ok, msg = lead_verify._attack(state, run, argv, key_fn, record, failure_message, "seat", runtime,
                                       f"seat {seat}", timeout=timeout)
         # A changed key was never attacked; an inconclusive run (a refusal, a timeout) proves nothing,

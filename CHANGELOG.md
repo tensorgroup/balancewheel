@@ -71,8 +71,8 @@ not against the prose.
   seat home, holds the login lock exclusive for the attack, and copies a refreshed file back only when it is a
   regular JSON object with the same keys and the seat's own file did not change meanwhile. It then removes the
   copy. A copy-back problem is a line on stderr and never changes the verdict.
-- **More read denies.** No lead reads `state_dir/seats/homes`, `state_dir/seats/logins`, or
-  `~/.cache/bw-seat-attack`; no seat reads `~/.cache/bw-seat-attack` except its own attack's target and home.
+- **More read denies.** No lead that bw contains (`bw sandbox`: pi, Kimi) reads `state_dir/seats/homes`,
+  `state_dir/seats/logins`, or `~/.cache/bw-seat-attack`; no seat reads `~/.cache/bw-seat-attack` except its own attack's target and home.
   Every seat key and the containment key of each `bw sandbox` lead reset once: run `bw seat verify --all` and
   `bw sandbox verify <runtime>` (or let `bw start` do it).
 

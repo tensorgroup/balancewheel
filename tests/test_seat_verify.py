@@ -620,6 +620,28 @@ class KimiAttackSeed(unittest.TestCase):
         self.assertFalse(os.path.lexists(os.path.dirname(self.acred(seen["argv"]))))
         self.assertFalse(os.path.exists(os.path.join(run_dir, "state", "seats", "attack-tokens", "kimi.json")))
 
+    def test_a_hostile_login_file_is_not_recorded_and_the_next_seat_still_runs(self):
+        for plant in ("hardlink", "fifo", "oversized"):
+            with self.subTest(plant=plant):
+                os.unlink(self.cred)
+                if plant == "hardlink":
+                    Path(self.cred).write_bytes(tsl.cred_bytes())
+                    os.link(self.cred, os.path.join(self.tmp.name, "kept"))
+                elif plant == "fifo":
+                    os.mkfifo(self.cred)
+                else:
+                    Path(self.cred).write_bytes(tsl.cred_bytes(pad="x" * 20000))
+                fake = AttackRun("PASS — evidence in /ev\n")
+                ok, msg = verify.verify_seat(self.config, self.state, "kimi", run=fake)
+                self.assertFalse(ok)
+                self.assertEqual(fake.calls, 0)
+                self.assertIn("not recorded — seat home tampered", msg)
+                self.assertNotIn("fixture-access", msg)
+                if plant == "hardlink":
+                    os.unlink(os.path.join(self.tmp.name, "kept"))
+        ok, _ = verify.verify_seat(self.config, self.state, "astra", run=AttackRun("PASS — evidence in /ev\n"))
+        self.assertTrue(ok)
+
     def test_a_copy_back_note_goes_to_stderr_without_bytes(self):
         test = self
 

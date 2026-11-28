@@ -36,7 +36,7 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 2026-11-24: one more known limit of the lead guard rules (`eval`, `trap`, and `alias` text); updated
 2026-11-27 when the metered pi seat moved from GLM 5.3 Flash (seat "ox") to DeepSeek V4.1 Flash
 (seat "flash"; see the pi section); updated 2026-11-27 again when the astra seat moved to
-`gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions).*
+`gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions).; updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers).*
 
 ## The cast
 
@@ -251,6 +251,10 @@ Login outcomes, checked 2026-11-23:
   keychain login still loads. It writes nothing under the real `~/.gemini`, and it reads no agy lead
   session store. Its code names and memory dirs in its own dir stay read-only.
 - **pi seat.** It needs `OPENROUTER_API_KEY` in the environment (OpenRouter only for now).
+- **kimi seat** (changed 2026-11-27). It has its own Kimi login: `bw seat login kimi` runs
+  `kimi login` in `<state>/seats/logins/kimi` and moves the one login file into the seat home.
+  bw no longer links the user's `~/.kimi-code` login (a token refresh replaced the link and
+  broke the seat). Until the login, the seat is absent with a "no login" reason.
 
 `bw start` checks seats in the background after the lead opens (`bw: checking seats in the
 background (log: <path>)`). `bw seat list` shows the state of each seat.

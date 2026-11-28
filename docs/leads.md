@@ -571,7 +571,8 @@ once for each bw-contained lead runtime.
      ``no login: run `bw seat login kimi` ``. The seat login is a separate OAuth session. It can
      use the same Kimi account as yours. To revoke it, log out that device in your Kimi
      account settings. Then delete `<state>/seats/logins/kimi` and
-     `<state>/seats/homes/kimi/credentials`. Leads and other seats cannot read either dir.
+     `<state>/seats/homes/kimi/credentials`. Other seats, and the leads that bw contains (pi,
+     Kimi), cannot read either dir.
      While `bw seat verify kimi` runs, a kimi seat run is refused as busy: the attack works
      on a copy of the login and copies a refreshed token back when it ends.
 

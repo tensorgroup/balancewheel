@@ -276,6 +276,7 @@ def login(config, state, seat, region=None, run_login=None, out=sys.stdout) -> i
         print(f"  {path}", file=out)
         _say(out, "This is a separate Kimi login for the seat. It may use the same account as yours.")
         env = {**os.environ, "KIMI_CODE_HOME": path, "HOME": path}
+        out.flush()  # these lines first, then kimi's own output on the same terminal
         try:
             rc = run_login(argv, env, path)
         except FileNotFoundError:

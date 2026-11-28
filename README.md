@@ -182,11 +182,12 @@ opus  claude-code  claude-opus-5-5  plan=claude-plan  fallback=-  tier=default  
 …
 ```
 
-A seat with `verified=no` never runs in a panel. Log each seat in first. Two seats need more
+A seat with `verified=no` never runs in a panel. Log each seat in first. Three seats need more
 than the CLI's own login:
 
 - A Claude seat: run `claude setup-token`, and export the token as `CLAUDE_CODE_OAUTH_TOKEN`.
 - A pi seat: export `OPENROUTER_API_KEY`.
+- A kimi seat: run `bw seat login kimi` once. It gets its own Kimi login; bw never uses yours.
 
 Put these in your shell profile, not only in this terminal: the lead that `bw start` opens
 runs in a new terminal. Details: [seat logins](docs/leads.md#start-leading-first-run). Then
