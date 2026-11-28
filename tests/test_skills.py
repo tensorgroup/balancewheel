@@ -23,7 +23,7 @@ BW = os.path.join(ROOT, "bin", "bw")
 EXAMPLE = os.path.join(ROOT, "balancewheel.example.json")
 CLONE = "~/.local/share/balancewheel/"
 
-USER_SKILLS = ("bw-setup",)
+USER_SKILLS = ("bw-setup", "bw-new-project")
 MAINTAINER_SKILLS = ()
 
 EXPLICIT = {("bw", "seat"): {"list", "verify"}, ("bw", "panel"): {"ask", "log", "amend", "status"}}
@@ -31,6 +31,9 @@ EXPLICIT = {("bw", "seat"): {"list", "verify"}, ("bw", "panel"): {"ask", "log", 
 KEEP_CHAIN = "If the existing command already runs bw-statusline, keep its `BW_STATUSLINE_CHAIN` value."
 CHAIN_NEW = "Otherwise, if a `statusLine` command exists, put it in `BW_STATUSLINE_CHAIN` in front of the new command."
 ESCAPE_CHAIN = "The previous command goes inside a JSON string, so escape each quote in it."
+PROTECTED_CLONE = "Stop when the clone is the worktree root or the current directory, or a parent of either."
+MERGE_YES = "Wait for the human's yes on the merge plan."
+MERGE_WRITE = "Write the approved merges."
 
 REQUIRED = {
     "bw-setup": [
@@ -50,6 +53,19 @@ REQUIRED = {
         "Replace only the plan name.",
         ESCAPE_CHAIN,
     ],
+    "bw-new-project": [
+        "Give the human a merge plan, section by section.",
+        "Recommend against each rule that contradicts the panel rules.",
+        "Strip the example pack before the first sync: its rules belong to a fictional org.",
+        "A new or changed file is a security event: stop.",
+        "Both runs must show a denied write.",
+        "Never edit an esc managed block.",
+        "Report with evidence: the command output, never your own account.",
+        # Plan review rulings: the protected clone, the resume proof, and the backup path.
+        PROTECTED_CLONE,
+        "A run that did not resume is not evidence: stop.",
+        "Tell the human the backup path.",
+    ],
 }
 
 REQUIRED_COMMANDS = {
@@ -60,6 +76,14 @@ REQUIRED_COMMANDS = {
         "bw setup skills",
         "~/.local/share/balancewheel/setup/backup.sh",
         "python3 ~/.local/share/balancewheel/metrics/log.py config",
+    ],
+    "bw-new-project": [
+        "esc init --yes",
+        "esc status --check",
+        "git status --porcelain --untracked-files=all",
+        "python3 ~/.local/share/balancewheel/metrics/log.py config",
+        "bw seat list --json",
+        "git rev-parse --show-toplevel",
     ],
 }
 
@@ -72,11 +96,18 @@ GATES = [
     ("bw-setup", YES, "`bw setup skills`"),
     # A re-run must not nest bw-statusline inside its own chain: the keep rule comes first.
     ("bw-setup", KEEP_CHAIN, CHAIN_NEW),
+    ("bw-new-project", MERGE_YES, MERGE_WRITE),
+    ("bw-new-project", "Ask the human whether to create the GitHub repo.", "gh repo create"),
+    ("bw-new-project", "Copy each file you will edit", MERGE_WRITE),
+    # The protected-clone check comes before the first command that writes in the directory.
+    ("bw-new-project", PROTECTED_CLONE, "`git init -b main`"),
 ]
 # A flag the skills may name only to forbid it, in a prose sentence that says never.
 FORBIDDEN_FLAGS = ("--no-verify", "--changed")
 # Where the quoted output lines of a skill must exist, as string literals.
 OUTPUT_SOURCES = ("seats", "lead")
+# The section of each skill whose list items start with a quoted output line, and how many it holds.
+OUTPUT_SECTIONS = {"bw-setup": ("## 8.", 10), "bw-new-project": ("## 5.", 2)}
 
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -538,6 +569,90 @@ def _gate_mutations(text, gate, gated):
     return deleted, moved
 
 
+def restore_root_writes(text) -> list:
+    """Each code span that names a path below the machine backup root, which only backup.sh writes."""
+    return [s for s in code_spans(text) if "~/.balancewheel/backups/" in s]
+
+
+# The step map: skills/README.md maps each step of the two old README paste-in prompts to a skill line.
+STEP_MAP = os.path.join(ROOT, "skills", "README.md")
+README = os.path.join(ROOT, "README.md")
+MAP_HEADER = "| Old step | What it did | Skill | Anchor |"
+PROMPTS = {"S": ("Paste-in prompt: set up a balancewheel panel on this machine", 10),
+           "N": ("Paste-in prompt: start a new project with balancewheel and OpenEscapement", 8)}
+STEP_RE = re.compile(r"^([SN])(?:(-pre)|(\d+)[a-z]?)$")
+ANCHOR_RE = re.compile(r"^`([^`]+)`$")
+
+
+def step_map_rows(text):
+    """(rows, problems): each row of the table under MAP_HEADER as (step, did, skill, anchor)."""
+    lines = text.split("\n")
+    if MAP_HEADER not in lines:
+        return [], ["no step map table"]
+    rows, problems = [], []
+    for line in lines[lines.index(MAP_HEADER) + 2:]:
+        if not line.startswith("|"):
+            break
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 4:
+            problems.append(f"row {line!r} does not have 4 cells")
+            continue
+        step, did, skill, anchor = cells
+        m = ANCHOR_RE.match(anchor)
+        if not STEP_RE.match(step):
+            problems.append(f"{step!r} is not an old step id")
+        elif not m:
+            problems.append(f"{step}: the anchor {anchor!r} is not one code span")
+        else:
+            rows.append((step, did, skill, m.group(1)))
+    return rows, problems
+
+
+def prompt_blocks(readme):
+    """{"S" or "N": the text of that paste-in prompt's code block}, for each summary the README holds."""
+    out = {}
+    for key, (summary, _) in PROMPTS.items():
+        if summary in readme:
+            m = re.search(r"```text\n(.*?)```", readme[readme.index(summary):], re.S)
+            out[key] = m.group(1) if m else ""
+    return out
+
+
+def step_map_problems(map_text, readme, skill_texts):
+    """Each way the step map fails to cover the old prompts. `skill_texts` maps a skill name to its text."""
+    rows, problems = step_map_rows(map_text)
+    for step, _, skill, anchor in rows:
+        if skill not in skill_texts:
+            problems.append(f"{step}: {skill!r} is not a skill")
+        elif anchor not in skill_texts[skill]:
+            problems.append(f"{step}: the anchor {anchor!r} is not in {skill}")
+    nums = {k: set() for k in PROMPTS}
+    pre = set()
+    for step, _, _, _ in rows:
+        m = STEP_RE.match(step)
+        if m.group(2):
+            pre.add(m.group(1))
+        else:
+            nums[m.group(1)].add(int(m.group(3)))
+    for key, (_, last) in PROMPTS.items():
+        for n in range(last + 1):
+            if n not in nums[key]:
+                problems.append(f"no row for {key}{n}")
+        if key not in pre:
+            problems.append(f"no row for {key}-pre")
+    blocks = prompt_blocks(readme)
+    if len(blocks) == 1:
+        problems.append("the README holds one paste-in prompt: the prompts go away together")
+    for key, block in blocks.items():
+        steps = [int(n) for n in re.findall(r"^\s*(\d+)\.\s", block, re.M)]
+        if set(steps) != nums[key]:
+            problems.append(f"{key}: the prompt steps {sorted(set(steps))} are not the map steps {sorted(nums[key])}")
+        first = re.search(r"^\s*0\.\s", block, re.M)
+        if (block[:first.start()] if first else block).strip() and key not in pre:
+            problems.append(f"{key}: the prompt has text before step 0 and the map has no {key}-pre row")
+    return problems
+
+
 class SkillLint(unittest.TestCase):
     def setUp(self):
         self.files = skill_files()
@@ -603,6 +718,14 @@ class SkillLint(unittest.TestCase):
                 self.assertIn(good, text)
                 found = [c for c in bw_commands(text.replace(good, bad)) if check_command(c)]
                 self.assertEqual(found, [bad])
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        for good, bad in (("--transcript $tmp/resumed.txt", "--transcrpt $tmp/resumed.txt"), ("bw panel design", "bw panel desgin"),
+                          ("bw seat <id> -d .", "bw seat <id> -x .")):
+            with self.subTest(bad=bad):
+                self.assertEqual(text.count(good), 1)
+                found = [c for c in bw_commands(text.replace(good, bad)) if check_command(c)]
+                self.assertEqual(len(found), 1)
+                self.assertIn(bad, found[0])
 
     def test_command_finder_reads_each_segment(self):
         for span in ("cd x && bw seat verfy <id>", "FOO=1 bw start --frob", "true; bw setup skils",
@@ -689,6 +812,9 @@ class SkillLint(unittest.TestCase):
         text = read(os.path.join(ROOT, "skills", "bw-setup", "SKILL.md"))
         self.assertNotEqual(forbidden_flag_problems(text.replace("`bw start --dry-run <path>`",
                                                                  "`bw start --no-verify <path>`")), [])
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        self.assertIn("`bw start .`", text)
+        self.assertNotEqual(forbidden_flag_problems(text.replace("`bw start .`", "`bw start --no-verify .`")), [])
 
     def test_one_instruction_per_sentence(self):
         for path, name, text in self.each():
@@ -701,14 +827,17 @@ class SkillLint(unittest.TestCase):
         self.assertEqual(two_instruction_sentences("---\nname: x\ndescription: y\n---\nFix the login or wait.\n"), [])
 
     def test_output_lines_exist_in_the_code(self):
-        lines = output_lines(read(os.path.join(ROOT, "skills", "bw-setup", "SKILL.md")), "## 8.")
-        self.assertGreaterEqual(len(lines), 10)
-        self.assertEqual(missing_outputs(lines), [])
+        for skill, (heading, least) in OUTPUT_SECTIONS.items():
+            with self.subTest(skill=skill):
+                lines = output_lines(read(os.path.join(ROOT, "skills", skill, "SKILL.md")), heading)
+                self.assertGreaterEqual(len(lines), least)
+                self.assertEqual(missing_outputs(lines), [])
 
     def test_output_checker_catches_mutations(self):
         for bad in ("bw: recorded a seat win for <runtime> on seat <id>", "seat <id>: waiting — <reason>",
                     "bw seat: another seat check is running", "the seat attack was refused",
-                    "bw: not recorded — the seat attack is fine"):
+                    "bw: not recorded — the seat attack is fine", "hostile: <file> runs code for <runtime>",
+                    "bw seat: no session for <id> in <dir>; resuming it"):
             with self.subTest(line=bad):
                 self.assertEqual(missing_outputs([bad]), [bad])
 
@@ -757,16 +886,94 @@ class SkillLint(unittest.TestCase):
                 self.assertFalse(gate_before(deleted, gate, gated))
             with self.subTest(skill=skill, gated=gated, mutation="moved"):
                 self.assertFalse(gate_before(moved, gate, gated))
-        # The write commands moved above the gate: each later gate entry catches it.
-        text = read(os.path.join(ROOT, "skills", "bw-setup", "SKILL.md"))
-        for skill, gate, gated in GATES[1:]:
-            with self.subTest(gated=gated, mutation="command moved up"):
-                early = text.replace(gated, "", 1).replace("## 1.", gated + "\n\n## 1.", 1)
+        # Each gated text (a write command or rule) moved above the first step of its skill: its gate entry
+        # catches it.
+        for skill, gate, gated in GATES:
+            text = read(os.path.join(ROOT, "skills", skill, "SKILL.md"))
+            with self.subTest(skill=skill, gated=gated, mutation="command moved up"):
+                self.assertIn("\n## ", text)
+                early = text.replace(gated, "", 1).replace("\n## ", "\n" + gated + "\n\n## ", 1)
                 self.assertFalse(gate_before(early, gate, gated))
         synthetic = "Wait for a yes. Then run `x`."
         self.assertTrue(gate_before(synthetic, "Wait for a yes.", "`x`"))
         self.assertFalse(gate_before("Run `x`. Wait for a yes.", "Wait for a yes.", "`x`"))
         self.assertFalse(gate_before("Run `x`.", "Wait for a yes.", "`x`"))
+
+    def test_project_backups_stay_out_of_the_restore_root(self):
+        # restore.sh takes the newest `*T*Z*` directory under ~/.balancewheel/backups as its default; a project
+        # copy there, with no manifest.txt, would make a bare restore fail.
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        self.assertEqual(restore_root_writes(text), [])
+        self.assertIn("~/.balancewheel/project-backups/", text)
+        bad = text.replace("~/.balancewheel/project-backups/", "~/.balancewheel/backups/project-")
+        self.assertNotEqual(restore_root_writes(bad), [])
+
+    def _step_map_inputs(self):
+        texts = {s: read(os.path.join(ROOT, "skills", s, "SKILL.md")) for s in USER_SKILLS}
+        return read(STEP_MAP), read(README), texts
+
+    def test_step_map(self):
+        self.assertEqual(step_map_problems(*self._step_map_inputs()), [])
+
+    def test_step_map_reads_both_prompts(self):
+        _, readme, _ = self._step_map_inputs()
+        blocks = prompt_blocks(readme)
+        # While the README holds the prompts, both blocks are read; phase 4 removes both together.
+        if blocks:
+            self.assertEqual(sorted(blocks), ["N", "S"])
+            for key, block in blocks.items():
+                self.assertEqual(max(int(n) for n in re.findall(r"^\s*(\d+)\.\s", block, re.M)), PROMPTS[key][1])
+
+    def test_step_map_checker_catches_mutations(self):
+        smap, readme, texts = self._step_map_inputs()
+        rows = [line for line in smap.split("\n") if re.match(r"^\| [SN]", line)]
+        row = {line.split("|")[1].strip(): line for line in rows}
+        s_summary, n_summary = PROMPTS["S"][0], PROMPTS["N"][0]
+        s_block = prompt_blocks(readme)["S"]
+        cases = {  # mutation: (map, README, skill texts, the problem it must report)
+            "a deleted row": (smap.replace(row["N4"] + "\n", ""), readme, texts, "no row for N4"),
+            "every row of one step deleted": (smap.replace(row["S7a"] + "\n", "").replace(row["S7b"] + "\n", ""),
+                                              readme, texts, "no row for S7"),
+            "a deleted pre row": (smap.replace(row["S-pre"] + "\n", ""), readme, texts,
+                                  "S: the prompt has text before step 0 and the map has no S-pre row"),
+            "an anchor not in the skill": (smap.replace("`Both runs must show a denied write.`",
+                                                        "`Both runs must show a refusal.`"), readme, texts,
+                                           "is not in bw-new-project"),
+            "an anchor the skill lost": (smap, readme, dict(texts, **{"bw-new-project": texts["bw-new-project"].replace(
+                "Both runs must show a denied write.", "")}), "is not in bw-new-project"),
+            "an anchor with no backticks": (smap.replace("`Both runs must show a denied write.`",
+                                                         "Both runs must show a denied write."), readme, texts,
+                                            "is not one code span"),
+            "an anchor with a backtick inside": (smap.replace("`Both runs must show a denied write.`",
+                                                              "`Both runs` must `show a denied write.`"), readme, texts,
+                                                 "is not one code span"),
+            "an unknown skill": (smap.replace("| bw-new-project | `Both", "| bw-newproject | `Both"), readme, texts,
+                                 "'bw-newproject' is not a skill"),
+            "a bad step id": (smap.replace("| N4 |", "| N4x1 |"), readme, texts, "'N4x1' is not an old step id"),
+            "a row past the last step": (smap.replace(row["S10"], row["S10"] + "\n" + row["S10"].replace("S10", "S11")),
+                                         readme, texts, "are not the map steps"),
+            "a new prompt step": (smap, readme.replace(s_block, s_block + "11. Do one more thing.\n"), texts,
+                                  "S: the prompt steps"),
+            "one prompt gone": (smap, readme.replace(n_summary, "Paste-in prompt: gone"), texts,
+                                "the prompts go away together"),
+            "no table": (smap.replace(MAP_HEADER, "| Step | Did | Skill | Anchor |"), readme, texts,
+                         "no step map table"),
+            "a short row": (smap.replace(row["N7"], "| N7 | branch | bw-new-project |"), readme, texts,
+                            "does not have 4 cells"),
+        }
+        for name, (m, r, s, want) in cases.items():
+            with self.subTest(mutation=name):
+                self.assertTrue(any(want in p for p in step_map_problems(m, r, s)), step_map_problems(m, r, s))
+        # The prompts gone together (phase 4): only the rows are checked, and they still pass.
+        gone = readme.replace(s_summary, "Paste-in prompt: gone").replace(n_summary, "Paste-in prompt: gone too")
+        self.assertEqual(step_map_problems(smap, gone, texts), [])
+        self.assertNotEqual(step_map_problems(smap.replace(row["N4"] + "\n", ""), gone, texts), [])
+        # A preamble check that reads the block: an empty preamble needs no pre row.
+        bare = "<summary>" + s_summary + "</summary>\n```text\n0. a\n1. b\n```\n"
+        self.assertIn("S: the prompt has text before step 0 and the map has no S-pre row",
+                      step_map_problems("", bare.replace("0. a", "Intro.\n0. a"), texts))
+        self.assertNotIn("S: the prompt has text before step 0 and the map has no S-pre row",
+                         step_map_problems("", bare, texts))
 
 
 if __name__ == "__main__":
