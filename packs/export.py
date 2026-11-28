@@ -15,6 +15,7 @@ from lead import handoff
 from lead import paths  # noqa: F401  (puts metrics/ on sys.path)
 from lead import quota
 from seats import verify
+from config import json_int  # noqa: E402  (a parameter named config shadows the module everywhere else)
 import store  # noqa: E402
 import summary  # noqa: E402
 
@@ -187,7 +188,6 @@ CATEGORY = "model-seat"
 TOP_KEYS = ("schema", "name", "version", "description", "notes", "rules", "skills", "mcp", "catalog", "constraints",
             "update_check", "reporting", "custom_targets")
 ENTRY_KEYS = ("name", "category", "status", "notes", "owner")
-_MAX_INT_DIGITS = 4300
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _STALE_CATEGORIES = ("model-seat", "lead")
@@ -207,9 +207,10 @@ def _constant(literal):
 
 
 def _int(digits):
-    if len(digits.lstrip("-")) > _MAX_INT_DIGITS:
-        raise PackError(f"pack.json holds an integer with more than {_MAX_INT_DIGITS} digits; bw cannot read it")
-    return int(digits)
+    try:
+        return json_int(digits)
+    except ValueError as e:
+        raise PackError(f"pack.json holds {e}; bw cannot read it") from None
 
 
 def _check_surrogates(doc):

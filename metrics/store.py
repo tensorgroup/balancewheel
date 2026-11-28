@@ -12,6 +12,8 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from config import json_int  # noqa: E402  (metrics/ is on sys.path wherever store is imported)
+
 PANEL_AMENDABLE = ("findings_detail", "findings", "findings_raw", "findings_after_triage", "notes")
 COUNT_KEYS = ("total", "confirmed", "refuted", "partial", "unique")
 WATCH_STATUSES = ("open", "resolved", "dismissed")
@@ -68,8 +70,9 @@ def read_events(path):
         if not line.strip():
             continue
         try:
-            obj = json.loads(line)
-        except (json.JSONDecodeError, RecursionError):  # RecursionError: a line nested too deep to parse
+            obj = json.loads(line, parse_int=json_int)
+        # RecursionError: a line nested too deep to parse; ValueError covers JSONDecodeError and a json_int refusal
+        except (ValueError, RecursionError):
             kind = "truncated final line" if i == last_index else "unparseable line"
             warnings.append(f"{kind} {i + 1} skipped")
             continue

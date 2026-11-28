@@ -189,6 +189,16 @@ class DeepLines(unittest.TestCase):
         self.assertEqual(warnings, ["unparseable line 1 skipped"])
 
 
+    def test_a_line_with_a_huge_integer_is_skipped_with_a_warning(self):   # B4
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, ignore_errors=True)
+        p = os.path.join(d, "m.jsonl")
+        Path(p).write_text('{"type": "usage", "n": ' + "9" * 5000 + "}\n" + json.dumps({"type": "usage", "seat": "a"}) + "\n")
+        events, warnings = store.read_events(p)
+        self.assertEqual([e.get("seat") for e in events], ["a"])
+        self.assertEqual(warnings, ["unparseable line 1 skipped"])
+
+
 class Ids(unittest.TestCase):
     def test_watch_id_is_stable_and_timestamp_free(self):
         a = store.watch_id("panel-bloat", "t", "p1")

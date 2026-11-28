@@ -12,6 +12,8 @@ read as a JSON object; the error names the file and the line, never a value.
 import json
 import sys
 
+from config import json_int  # metrics/config.py: the one integer limit for every user file
+
 
 def _key(k):
     """A key as it prints: plain when it is a simple name, JSON-quoted when not (a dot, a space, a newline)."""
@@ -49,11 +51,13 @@ def load(path, missing_ok):
     except (OSError, UnicodeDecodeError) as e:
         raise ReadError(f"{path}: cannot be read ({type(e).__name__})")
     try:
-        obj = json.loads(text)
+        obj = json.loads(text, parse_int=json_int)
     except json.JSONDecodeError as e:
         raise ReadError(f"{path}: invalid JSON at line {e.lineno} column {e.colno}")
     except RecursionError:
         raise ReadError(f"{path}: JSON nested too deep")
+    except ValueError as e:  # json_int; its text holds no value from the file
+        raise ReadError(f"{path}: {e}")
     if not isinstance(obj, dict):
         raise ReadError(f"{path}: the top level is not an object")
     return obj

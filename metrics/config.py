@@ -456,6 +456,18 @@ def _resolve_canvas(obj, plans, tools, version):
     return "orca" if uses else "terminal"
 
 
+MAX_INT_DIGITS = 4300  # Python's own limit on int() from text (3.10.7+, 3.9.14+); an older 3.9 has none
+
+
+def json_int(digits):
+    """`parse_int` for every json.loads of a user's file: the same limit on every Python, as a ValueError
+    (not a JSONDecodeError) that each caller turns into its own one-line error. An older Python also never
+    spends quadratic time on a huge literal."""
+    if len(digits.lstrip("-")) > MAX_INT_DIGITS:
+        raise ValueError(f"an integer with more than {MAX_INT_DIGITS} digits")
+    return int(digits)
+
+
 def _no_dupes(pairs):
     out = {}
     for key, value in pairs:
@@ -474,11 +486,13 @@ def load_config(path=None):
     except UnicodeDecodeError as e:
         raise ConfigError(f"{p}: not UTF-8 text (byte {e.start})") from e
     try:
-        obj = json.loads(raw, object_pairs_hook=_no_dupes)
+        obj = json.loads(raw, object_pairs_hook=_no_dupes, parse_int=json_int)
     except json.JSONDecodeError as e:
         raise ConfigError(f"{p}: invalid JSON at line {e.lineno} column {e.colno}: {e.msg}") from e
     except RecursionError as e:
         raise ConfigError(f"{p}: JSON nested too deep") from e
+    except ValueError as e:  # json_int
+        raise ConfigError(f"{p}: {e}") from e
     try:
         return _from_obj(obj, p)
     except RecursionError as e:

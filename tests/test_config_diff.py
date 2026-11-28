@@ -60,7 +60,8 @@ class ConfigDiff(unittest.TestCase):
         good = self.write("good.json", {})
         for name, text, why in (("bad.json", '{"k": "' + SECRET + '",}', "invalid JSON at line 1"),
                                 ("list.json", '["' + SECRET + '"]', "the top level is not an object"),
-                                ("deep.json", "[" * 200000 + "]" * 200000, "nested too deep")):
+                                ("deep.json", "[" * 200000 + "]" * 200000, "nested too deep"),
+                                ("huge.json", '{"k": ' + "9" * 5000 + "}", "more than 4300 digits")):   # B4
             with self.subTest(name=name):
                 code, out, err = self.run_main(good, self.write(name, text))
                 self.assertEqual(code, 2)

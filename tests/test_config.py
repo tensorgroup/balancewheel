@@ -280,6 +280,15 @@ class LoadErrors(unittest.TestCase):
     def test_json_nested_too_deep(self):
         self.rejects(b"[" * 200000 + b"]" * 200000, "nested too deep")
 
+    def test_an_integer_with_too_many_digits(self):   # B4: a ValueError, not a JSONDecodeError, on 3.10+
+        self.rejects(b'{"schema_version": ' + b"9" * 5000 + b"}", "more than 4300 digits")
+        self.rejects(b'{"schema_version": -' + b"9" * 4301 + b"}", "more than 4300 digits")
+        with self.assertRaises(cfg.ConfigError) as e:   # 4300 digits still parse; the value is then refused
+            Path(self.path).write_bytes(b'{"schema_version": ' + b"9" * 4300 + b"}")
+            cfg.load_config(self.path)
+        self.assertNotIn("digits", str(e.exception))
+        self.assertEqual(cfg.json_int("-" + "9" * 4300), -int("9" * 4300))
+
     def test_a_non_finite_budget(self):
         obj = json.loads((HERE / "fixtures" / "config_v2.json").read_text())
         for bad in ("Infinity", "-Infinity", "NaN"):
