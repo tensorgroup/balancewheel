@@ -4,6 +4,7 @@ Resolved config has absolute paths, defaults applied, and every seat filled in
 (`enabled`, `roles`, `args`, `effort`, `provider`, `policy`). Errors name the key path.
 """
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -174,8 +175,8 @@ def _validate_plans(obj, version):
         if "budget_usd_month" in p:
             _expect(p["billing"] == "metered", f"{kp}.budget_usd_month: only on metered plans")
             b = p["budget_usd_month"]
-            _expect(isinstance(b, (int, float)) and not isinstance(b, bool) and b >= 0,
-                    f"{kp}.budget_usd_month: must be a non-negative number")
+            _expect(isinstance(b, (int, float)) and not isinstance(b, bool) and math.isfinite(b) and b >= 0,
+                    f"{kp}.budget_usd_month: must be a finite non-negative number")
         provider = p.get("orca_provider")
         if "orca_provider" in p:
             _expect(isinstance(provider, str) and ORCA_PROVIDER.fullmatch(provider),
@@ -467,13 +468,24 @@ def _no_dupes(pairs):
 def load_config(path=None):
     p = config_path(path)
     try:
-        raw = Path(p).read_text()
+        raw = Path(p).read_text(encoding="utf-8")
     except OSError as e:
         raise ConfigError(f"{p}: {e.strerror or e}") from e
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"{p}: not UTF-8 text (byte {e.start})") from e
     try:
         obj = json.loads(raw, object_pairs_hook=_no_dupes)
     except json.JSONDecodeError as e:
         raise ConfigError(f"{p}: invalid JSON at line {e.lineno} column {e.colno}: {e.msg}") from e
+    except RecursionError as e:
+        raise ConfigError(f"{p}: JSON nested too deep") from e
+    try:
+        return _from_obj(obj, p)
+    except RecursionError as e:
+        raise ConfigError(f"{p}: config nested too deep") from e
+
+
+def _from_obj(obj, p):
     _expect(isinstance(obj, dict), "top level must be an object")
     version = obj.get("schema_version", 1)
     _expect(_is_int(version) and version in SCHEMA_VERSIONS,

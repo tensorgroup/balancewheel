@@ -29,8 +29,8 @@ HOME_UNIX = re.compile(r"(?<![\w./-])/(?:Users|home)/" + _NAME)
 # A URL (file:///Users/<n>, scheme://host/home/<n>) and the macOS firmlink (/System/Volumes/Data/Users/<n>).
 HOME_URL = re.compile(r"[A-Za-z][\w+.-]*://[^/\s]*/(?:Users|home)/" + _NAME)
 HOME_FIRMLINK = re.compile(r"(?<![\w./-])/System/Volumes/Data/(?:Users|home)/" + _NAME)
-# Any drive letter, Users in any case, one backslash or two (escaped in JSON or a string literal).
-HOME_WIN = re.compile(r"[A-Za-z]:\\{1,2}(?i:users)\\{1,2}([^\\\s<>\"'`]+)")
+# Any drive letter, Users in any case, one backslash or two (escaped in JSON or a string literal), or a slash.
+HOME_WIN = re.compile(r"[A-Za-z]:(?:\\{1,2}|/)(?i:users)(?:\\{1,2}|/)([^\\/\s<>\"'`]+)")
 TEMP_VAR = re.compile(r"/(?:private/)?var/folders/")
 TEMP_ROOT = re.compile(r"(?<![\w./-])/" + "root" + r"/")
 EMAIL = re.compile(r"[\w.+-]+@((?:[\w-]+\.)+[\w-]+)")
@@ -92,14 +92,26 @@ def scan(paths, read, terms, allow):
     return hits
 
 
+RULES = ("home-path", "temp-path", "email", "log-shape", "private-term")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+class ListError(Exception):
+    """A terms or allow line that is not well formed. A bad line must fail the check, never be skipped:
+    a typo in a digest would otherwise turn a private term off in silence."""
+
+
 def load_terms(path):
     terms = set()
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
-            for raw in f:
+            for n, raw in enumerate(f, 1):
                 tok = raw.split("#", 1)[0].strip().lower()
-                if tok:
-                    terms.add(tok)
+                if not tok:
+                    continue
+                if not DIGEST.fullmatch(tok):
+                    raise ListError(f"{path}:{n}: a terms line must be one SHA-256 digest (64 hex characters)")
+                terms.add(tok)
     return terms
 
 
@@ -107,11 +119,26 @@ def load_allow(path):
     allow = set()
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
-            for raw in f:
+            for n, raw in enumerate(f, 1):
                 body = raw.split("#", 1)[0].split()
-                if len(body) == 3:
-                    allow.add(tuple(body))
+                if not body:
+                    continue
+                if len(body) != 3 or body[1] not in RULES or not DIGEST.fullmatch(body[2]):
+                    raise ListError(f"{path}:{n}: an allow line must be <path>  <rule>  <64-hex line hash>")
+                allow.add(tuple(body))
     return allow
+
+
+def normalise(p):
+    """A --files path as git names it: relative to the repo root with `/` separators. A path outside the
+    repo stays as given."""
+    full = os.path.normpath(os.path.join(os.getcwd(), p))
+    # Resolve the parent only: a symlink at the path itself is scanned as a link, never followed.
+    full = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
+    rel = os.path.relpath(full, os.path.realpath(ROOT))
+    if rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return p
+    return rel.replace(os.sep, "/")
 
 
 def read_path(p):
@@ -148,9 +175,13 @@ def main(argv=None):
             return 2
         print(sha256(term))
         return 0
-    terms = load_terms(args.terms)
-    allow = load_allow(args.allow)
-    paths = args.files if args.files is not None else tracked_files()
+    try:
+        terms = load_terms(args.terms)
+        allow = load_allow(args.allow)
+    except ListError as e:
+        print(f"privacy_check: {e}", file=sys.stderr)
+        return 2
+    paths = [normalise(p) for p in args.files] if args.files is not None else tracked_files()
 
     all_hits = scan(paths, read_path, terms, set())
     used = {(h.path, h.rule, h.line_hash) for h in all_hits}

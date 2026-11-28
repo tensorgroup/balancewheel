@@ -11,6 +11,8 @@ This repo is public. The check keeps private text out of it. It stores private t
 
 Run `python3 tests/privacy_check.py --files <paths>`. Take the changed paths from `git diff --name-only main`. Take the new files from `git ls-files --others --exclude-standard`. Both commands cover edits that are not committed yet.
 
+An exit of 2 with a `privacy_check: <file>:<line>:` message means a bad line in the terms file or the allow file. Fix that line. Then run the scan again.
+
 ## 2. Fix each hit
 
 A hit has the form `<path>:<line>: <rule> (line hash <hash>)`. Fix the hit by its rule.

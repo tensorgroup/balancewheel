@@ -161,6 +161,59 @@ class PrivacyCheckTests(unittest.TestCase):
         hits = privacy_check.scan(["a.bin"], {"a.bin": data}.__getitem__, set(), set())
         self.assertEqual(hits, [])
 
+    def test_flags_windows_home_path_with_forward_slashes(self):
+        for line in ["C:/Us" + "ers/carol/x", "d:/us" + "ers/carol", "C:\\Us" + "ers/carol"]:
+            self.assertEqual(rules(line), ["home-path"], repr(line))
+        self.assertEqual(rules("C:/Us" + "ers/alice/x"), [])
+
+    def run_lists(self, terms_text, allow_text):
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        allow, terms = os.path.join(d, "allow.txt"), os.path.join(d, "terms.sha256")
+        with open(allow, "w") as f:
+            f.write(allow_text)
+        with open(terms, "w") as f:
+            f.write(terms_text)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), __import__("contextlib").redirect_stderr(err):
+            code = privacy_check.main(["--files", "tests/test_privacy_check.py", "--allow", allow, "--terms", terms])
+        return code, err.getvalue()
+
+    def test_a_malformed_terms_line_fails(self):
+        for bad in ("secretproj\n", sha("x")[:63] + "\n", sha("x") + "0\n", "zz" * 32 + "\n"):
+            with self.subTest(line=bad):
+                code, err = self.run_lists("# comment\n" + bad, "")
+                self.assertEqual(code, 2)
+                self.assertIn("terms.sha256:2: a terms line must be one SHA-256 digest", err)
+        self.assertEqual(self.run_lists("# c\n\n" + sha("zq" + "xj") + "  # note\n", "")[0], 0)
+
+    def test_a_malformed_allow_line_fails(self):
+        good = "docs/x.md  home-path  " + "0" * 64
+        for bad in ("docs/x.md  home-path\n", good + " extra\n", "docs/x.md  home-pth  " + "0" * 64 + "\n",
+                    "docs/x.md  home-path  " + "0" * 63 + "\n", "docs/x.md  home-path  " + "G" * 64 + "\n"):
+            with self.subTest(line=bad):
+                code, err = self.run_lists("", "# c\n" + bad)
+                self.assertEqual(code, 2)
+                self.assertIn("allow.txt:2: an allow line must be", err)
+        self.assertEqual(self.run_lists("", good + "  # reason\n")[0], 0)
+
+    def test_files_paths_are_normalised_to_the_repo_root(self):
+        # An allow entry names the path as git does; `./x` and an absolute path inside the repo must match it.
+        rel = "tests/test_privacy_check.py"
+        absolute = os.path.join(privacy_check.ROOT, rel)
+        for given in ("./" + rel, "tests/../" + rel, "tests//test_privacy_check.py"):
+            with self.subTest(given=given):
+                self.assertEqual(privacy_check.normalise(os.path.join(privacy_check.ROOT, given)), rel)
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(os.path.join(privacy_check.ROOT, "tests"))
+        self.assertEqual(privacy_check.normalise("./test_privacy_check.py"), rel)
+        code, out = self.run_main([absolute], rel + "  home-path  " + "0" * 64 + "  # stale\n")
+        self.assertEqual(code, 1)
+        self.assertIn("unused allow entry: " + rel, out)
+        self.assertEqual(privacy_check.normalise("/elsewhere/x"), "/elsewhere/x")
+
     def test_hash_flag(self):
         out = io.StringIO()
         with redirect_stdout(out):

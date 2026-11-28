@@ -16,12 +16,15 @@ import config as cfg  # noqa: E402
 import fuzzing  # noqa: E402
 
 FIXTURE = HERE / "fixtures" / "config.json"
+# The shipped example config is a seed too: it holds the schema 3 keys the small fixture does not.
+EXAMPLE = ROOT / "balancewheel.example.json"
+SEEDS = (FIXTURE, EXAMPLE)
 LOG = ROOT / "metrics" / "log.py"
 SUBPROCESS_RUNS = 20
 
 
 def gen(rng):
-    text = FIXTURE.read_text()
+    text = rng.choice(SEEDS).read_text()
     if rng.random() < 0.5:
         for _ in range(rng.randint(1, 3)):
             text = fuzzing.mutate(rng, text)
@@ -75,7 +78,8 @@ class FuzzConfig(fuzzing.FuzzCase):
         self.each(gen, self.check_cli, runs=SUBPROCESS_RUNS)
 
     def test_fixed_outcomes(self):
-        self.assertEqual(run_cli(FIXTURE).returncode, 0)
+        for seed in SEEDS:
+            self.assertEqual(run_cli(seed).returncode, 0, seed.name)
         obj = json.loads(FIXTURE.read_text())
         obj["schema_version"] = "x"
         Path(self.path).write_text(json.dumps(obj))

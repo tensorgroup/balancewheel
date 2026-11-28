@@ -178,6 +178,17 @@ class ReadAndLoad(unittest.TestCase):
             self.assertEqual(len(d["warnings"]), 1)
 
 
+class DeepLines(unittest.TestCase):
+    def test_a_line_nested_too_deep_is_skipped_with_a_warning(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, ignore_errors=True)
+        p = os.path.join(d, "m.jsonl")
+        Path(p).write_text("[" * 200000 + "]" * 200000 + "\n" + json.dumps({"type": "usage", "seat": "a"}) + "\n")
+        events, warnings = store.read_events(p)
+        self.assertEqual([e["type"] for e in events], ["usage"])
+        self.assertEqual(warnings, ["unparseable line 1 skipped"])
+
+
 class Ids(unittest.TestCase):
     def test_watch_id_is_stable_and_timestamp_free(self):
         a = store.watch_id("panel-bloat", "t", "p1")

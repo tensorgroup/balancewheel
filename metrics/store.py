@@ -69,7 +69,7 @@ def read_events(path):
             continue
         try:
             obj = json.loads(line)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):  # RecursionError: a line nested too deep to parse
             kind = "truncated final line" if i == last_index else "unparseable line"
             warnings.append(f"{kind} {i + 1} skipped")
             continue

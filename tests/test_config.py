@@ -252,5 +252,41 @@ class FoundByRandomizedTests(unittest.TestCase):
                     self.assertNotIn("\n", str(e), where)
 
 
+
+class LoadErrors(unittest.TestCase):
+    """A file the loader cannot read is one config error line, never a traceback."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, ignore_errors=True)
+        self.path = os.path.join(self.tmp, "config.json")
+
+    def rejects(self, data, needle):
+        Path(self.path).write_bytes(data)
+        with self.assertRaises(cfg.ConfigError) as e:
+            cfg.load_config(self.path)
+        self.assertIn(needle, str(e.exception))
+        self.assertNotIn("\n", str(e.exception))
+        r = __import__("subprocess").run([sys.executable, str(HERE.parent / "metrics" / "log.py"), "config"],
+                                         env=dict(os.environ, BALANCEWHEEL_CONFIG=self.path), capture_output=True,
+                                         text=True, timeout=30)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(r.stderr.count("\n"), 1, r.stderr)
+        self.assertTrue(r.stderr.startswith("config error:"), r.stderr)
+
+    def test_bytes_that_are_not_utf8(self):
+        self.rejects(b'{"seats": {"a\xff": {}}}', "not UTF-8 text")
+
+    def test_json_nested_too_deep(self):
+        self.rejects(b"[" * 200000 + b"]" * 200000, "nested too deep")
+
+    def test_a_non_finite_budget(self):
+        obj = json.loads((HERE / "fixtures" / "config_v2.json").read_text())
+        for bad in ("Infinity", "-Infinity", "NaN"):
+            with self.subTest(budget=bad):
+                obj["plans"]["metered"]["budget_usd_month"] = "@"
+                self.rejects(json.dumps(obj).replace('"@"', bad).encode(), "plans.metered.budget_usd_month")
+
+
 if __name__ == "__main__":
     unittest.main()
