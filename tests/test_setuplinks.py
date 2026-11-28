@@ -491,6 +491,9 @@ class CliTest(unittest.TestCase):
     def bw(self, t, *args, config=None, state=True):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BW_", "BALANCEWHEEL"))}
         env.update(HOME=t, BALANCEWHEEL_CONFIG=config or os.path.join(t, "missing.json"))
+        # Some interpreters (Apple's Python 3.9) put their bytecode cache under ~/Library/Caches. That write is the
+        # interpreter's, not bw's: keep it out so "writes nothing to HOME" checks bw alone.
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
         if state:
             env["BW_STATE_DIR"] = os.path.join(t, "state")
         return subprocess.run([sys.executable, BW, "setup", *args], env=env, capture_output=True, text=True, cwd=t)

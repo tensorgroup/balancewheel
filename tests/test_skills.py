@@ -56,6 +56,10 @@ FRESH_RUN = '`bw seat <id> -d . --result "$tmp/fresh.json" --transcript "$tmp/fr
 RESUMED_RUN = '`bw seat <id> -r -d . --result "$tmp/resumed.json" --transcript "$tmp/resumed.txt" "<prompt>"`'
 LINKED = "Stop when they are the same path: the current directory is a linked worktree of the clone."
 ESC_YES = "Wait for the human's yes on what esc wrote."
+PACK_SHOW = "Show the human the target pack path and the list of files that the new pack will hold."
+PACK_YES = "Wait for the human's yes on the pack plan."
+PACK_WRITE = "Write the approved pack: copy only the approved files to the approved path, without the stripped parts."
+NEWLINE_STOP = "On any other number, a path holds a newline, and a manifest line cannot hold that path."
 ESC_VERSION = "This skill needs esc 0.2.0 or later."
 SECRETS = "Never print a whole config, a whole settings file, or a seat transcript into your output."
 FIRST_COMMIT = '`git commit-tree "$(git mktree </dev/null)" -m "initial commit"`'
@@ -146,6 +150,10 @@ REQUIRED = {
         COMMIT_YES,
         PUSH_YES,
         ESC_YES,
+        PACK_SHOW,
+        PACK_YES,
+        "On any answer other than a yes, stop.",
+        NEWLINE_STOP,
         "This local pack serves only until it has a signed tag or an org pack exists.",
         AFTER1,
         AFTER2,
@@ -323,6 +331,12 @@ GATES = [
     ("bw-new-project", ESC_BLOCK_OUT, MERGE_WRITE),
     # What esc wrote is shown, and approved, before the next step.
     ("bw-new-project", "`esc status --check`", ESC_YES),
+    # The new pack repo outside the project: its path and files are shown, and a yes comes before the copy and the sync.
+    ("bw-new-project", PACK_SHOW, PACK_YES),
+    ("bw-new-project", PACK_YES, PACK_WRITE),
+    ("bw-new-project", PACK_YES, "`esc sync`"),
+    # The newline check runs before the before snapshot.
+    ("bw-new-project", NEWLINE_STOP, "Take the `before` snapshot now"),
     ("bw-new-project", ESC_YES, "## 4. Compare", "skill"),
     # Nothing is committed before the seat attack showed its denials, and only the files the human approved.
     ("bw-new-project", DENIED, COMMIT_LINE, "skill"),
@@ -1002,9 +1016,6 @@ EXEMPT_WRITES = {
         "If a `.gitignore` exists, put the stack's lines in the merge plan.",
         "In each command below, replace",
         "When it is not the same path as `<gitdir>`, replace",
-        # A new pack repo next to this one, from the esc example, which the human asked for with "none yet".
-        "With no pack repo, copy",
-        "Remove its example rules",
     ],
     "bw-configure": [
         # The draft is a copy in a private scratch dir; the live config changes only after the yes.
@@ -1561,6 +1572,14 @@ class SkillLint(unittest.TestCase):
         both = head + "## 1. A\n\nWait for the human's yes on the plan. Copy the approved draft. Then remove the old one.\n"
         self.assertEqual(unapproved_writes(both), ["Then remove the old one."])
         self.assertEqual(unapproved_writes(both, exempt=("Then remove the old one.",)), [])
+        # The new pack repo with its yes taken out: the write outside the project is flagged.
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        self.assertIn(PACK_YES, text)
+        self.assertEqual(unapproved_writes(text.replace(PACK_YES, ""), EXEMPT_WRITES["bw-new-project"]), [PACK_WRITE])
+        # The round 1 text, copy and strip with no yes, is flagged too: it has no exemption any more.
+        old = text.replace(PACK_WRITE, "With no pack repo, copy `examples/packs/acme-org` into a new pack repo. "
+                                       "Remove its example rules.")
+        self.assertEqual(len(unapproved_writes(old, EXEMPT_WRITES["bw-new-project"])), 2)
         # The real skill with the round 2 drafts path put back: two writes with no yes before them.
         text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
         back = text.replace(NEW_GITIGNORE, "If no `.gitignore` exists, write one for the stack.").replace(
@@ -1579,7 +1598,7 @@ class SkillLint(unittest.TestCase):
             # The skill drops "<wtdir>" when it is the common git dir: an empty, unquoted $WD does the same.
             return s.replace('"<wtdir>"', "$WD").replace("<when>", "$1").replace("<gitdir>", "$GD").replace("$tmp", "$TMP")
         return (f"part1() {{\n{fill(blocks[0])}}}\npart2() {{\n{fill(blocks[1])}}}\nnames() {{ {fill(names)}; }}\n"
-                f"gitdiff() {{ {fill(HASH_DIFF.strip('`'))}; }}\n")
+                f"gitdiff() {{ {fill(HASH_DIFF.strip('`'))}; }}\nnewlines() {{\n{fill(blocks[2])}}}\n")
 
     def _run_snapshot(self, plant, parts="part1 W", setup="", worktree=False):
         """Run the snapshot before and after `plant` (bash) in a scratch repo, after `setup`. With `worktree`, in a
@@ -1657,6 +1676,19 @@ class SkillLint(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertRegex(out, r"> file -\S{9} [0-9a-f]{64} -n\n")
         self.assertRegex(out, r"> file -\S{9} [0-9a-f]{64} a b\n")
+
+    def test_a_path_with_a_newline_stops_before_the_snapshot(self):
+        # The manifest is one line per path. A path that holds a newline would read as two paths: fail closed.
+        for where, plant in (("work tree", "printf x > \"$(printf 'a\\nb')\""),
+                             ("ignored file", "printf 'ig*\\n' > .gitignore && printf x > \"$(printf 'ig\\nb')\""),
+                             ("git dir", "printf x > \"$GD/hooks/$(printf 'h\\nk')\"")):
+            with self.subTest(where=where):
+                code, out, err = self._run_snapshot("true", setup=plant, parts="if [ W = before ]; then newlines; fi")
+                self.assertEqual(code, 0, err)
+                self.assertNotEqual(out.split("\n")[0].strip(), "0", out)
+        code, out, err = self._run_snapshot("true", setup="printf x > 'a b' && printf x > ./-n",
+                                            parts="if [ W = before ]; then newlines; fi")
+        self.assertEqual((code, out.split("\n")[0].strip()), (0, "0"), err)
 
     def test_the_files_part_runs_no_planted_filter_or_monitor(self):
         # A clean filter and an fsmonitor hook that a seat planted: `git add` and `git status` run them. The files part

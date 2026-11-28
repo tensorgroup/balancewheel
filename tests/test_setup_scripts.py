@@ -216,6 +216,32 @@ class SetupScriptsTest(Fixture):
         self.assertEqual((dest / "clone.txt").read_text(), "mine\n")
         self.assertIn("present ~/clone.txt", (dest / META / "manifest.txt").read_text().splitlines())
 
+    def test_a_backup_and_restore_round_trip_uses_the_new_layout(self):
+        # A user path named like an old top-level file (~/manifest.txt) is data in the new layout, never the manifest.
+        (self.home / "manifest.txt").write_text("my notes\n")
+        self.paths.write_text(PATHS + "~/manifest.txt\n")
+        dest, _ = self.backup()
+        self.assertEqual(sorted(p.name for p in (dest / META).iterdir()), ["clone.txt", "manifest.txt", "paths.txt"]
+                         if (dest / META / "clone.txt").exists() else ["manifest.txt", "paths.txt"])
+        self.assertFalse((dest / "paths.txt").exists())
+        self.assertEqual((dest / "manifest.txt").read_text(), "my notes\n")
+        (self.home / ".claude" / "CLAUDE.md").write_text("damaged\n")
+        (self.home / "manifest.txt").write_text("damaged\n")
+        time.sleep(1.1)
+        r = self.run_script(RESTORE, dest.name)
+        self.assertIn("restored 4 path(s) from " + dest.name, r.stderr)
+        self.assertEqual((self.home / ".claude" / "CLAUDE.md").read_text(), "original rules\n")
+        self.assertEqual((self.home / "manifest.txt").read_text(), "my notes\n")
+        safety = [b for b in self.root.iterdir() if b.name != dest.name]
+        self.assertEqual(len(safety), 1)
+        self.assertTrue((safety[0] / META / "safety").exists())
+        self.assertTrue((safety[0] / META / "manifest.txt").exists())
+        self.assertEqual((safety[0] / ".claude" / "CLAUDE.md").read_text(), "damaged\n")
+        r = self.run_script(RESTORE, "--list")
+        self.assertIn(dest.name + "  4 path(s)", r.stdout)
+        r = self.run_script(RESTORE, "--dry-run")
+        self.assertIn(dest.name, r.stderr, "the safety copy is never the default")
+
     def test_a_backup_in_the_old_layout_still_restores(self):
         dest, _ = self.backup()
         for f in ("manifest.txt", "paths.txt", "clone.txt"):

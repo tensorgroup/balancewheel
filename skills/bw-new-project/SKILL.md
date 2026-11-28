@@ -57,7 +57,7 @@ Run `esc init --yes`. It writes `.escapement/config.json`. In that file, set `ta
 
 Point `packs` at the pack repo from step 0b. Use a git source with a `ref` and a trusted signer.
 
-With no pack repo, copy `examples/packs/acme-org` from the esc checkout into a new pack repo next to this one. Strip the example pack before the first sync: its rules belong to a fictional org. Remove its example rules, its paved-path pointers, its skill, and its MCP server entry. A sync would install each of them as policy. Point `packs` at that pack as a local path, with `"trust": "unsigned"` and no ref. The esc `examples/governed-service` config shows that shape. This local pack serves only until it has a signed tag or an org pack exists. Ask the human for the rules of their own to put in it. With no rules, the first managed block is short.
+With no pack repo, plan a new pack repo next to this one, from `examples/packs/acme-org` in the esc checkout. The new repo is outside this project, so it needs its own yes. Strip the example pack before the first sync: its rules belong to a fictional org. The plan leaves out its example rules, its paved-path pointers, its skill, and its MCP server entry. A sync would install each of them as policy. Show the human the target pack path and the list of files that the new pack will hold. Wait for the human's yes on the pack plan. On any answer other than a yes, stop. Write the approved pack: copy only the approved files to the approved path, without the stripped parts. Point `packs` at that pack as a local path, with `"trust": "unsigned"` and no ref. The esc `examples/governed-service` config shows that shape. This local pack serves only until it has a signed tag or an org pack exists. Ask the human for the rules of their own to put in it. With no rules, the first managed block is short.
 
 Run `esc sync`. Next, run `esc status --check`. It must exit 0. On any other exit, show the output to the human. Then stop for the human. Add the esc GitHub Action only when the pack is a git source. The Action runs in a bare checkout, where a local sibling path does not exist.
 
@@ -79,7 +79,7 @@ Sessions are per directory, so this directory is a new session for every seat. P
 
 Make a scratch directory outside the repo: run `mktemp -d`. In each command below, replace `$tmp` with the path it prints. A shell variable may not last from one command to the next. Keep the double quotes around each path, because the path can hold a space.
 
-Find the git directory with the step 0 command for the git common directory. In each command below, replace `<gitdir>` with the path it prints. Find the per-worktree git directory: `git rev-parse --path-format=absolute --git-dir`. When it is not the same path as `<gitdir>`, replace `<wtdir>` with it. When it is the same path, leave `"<wtdir>"` out of the first part.
+Find the git directory with the step 0 command for the git common directory. In each command below, replace `<gitdir>` with the path it prints. Find the per-worktree git directory: `git rev-parse --path-format=absolute --git-dir`. When it is not the same path as `<gitdir>`, replace `<wtdir>` with it. When it is the same path, leave `"<wtdir>"` out of each command below.
 
 A snapshot has two parts, with `<when>` set to `before`, `after1`, or `after2`. Never change the human's git index here. Neither part writes to the git object store.
 
@@ -120,6 +120,17 @@ rec() {
 git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -co --exclude-standard | rec > "$tmp/<when>/files"
 git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -o -i --exclude-standard | rec > "$tmp/ignored-<when>"
 ```
+
+A manifest holds one path per line. Before the first snapshot, check that no path holds a newline. The check lists every path with NUL separators and counts the newlines in them:
+
+```sh
+{ git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -co --exclude-standard
+  git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -o -i --exclude-standard
+  find "<gitdir>" "<wtdir>" -print0
+} | tr -d -c '\n' | wc -l
+```
+
+It must print 0. On any other number, a path holds a newline, and a manifest line cannot hold that path. Tell the human to rename the path. Then stop.
 
 Take the `before` snapshot now, both parts.
 
