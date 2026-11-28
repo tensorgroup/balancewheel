@@ -290,7 +290,7 @@ REQUIRED_COMMANDS = {
         "git -C ~/.local/share/balancewheel status --porcelain",
         "git -C ~/.local/share/balancewheel fetch origin",
         STAT_DIFF.strip("`"),
-        "git -C ~/.local/share/balancewheel diff HEAD <commit> -- bin/ seats/ setup/ skills/",
+        "git -C ~/.local/share/balancewheel diff HEAD <commit> -- . ':(exclude)docs' ':(exclude)tests'",
         SUMMARY.strip("`"),
         "git -C ~/.local/share/balancewheel merge-base --is-ancestor HEAD <commit>",
         "git -C ~/.local/share/balancewheel merge --ff-only <commit>",
