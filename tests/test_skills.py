@@ -10,6 +10,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -121,7 +122,7 @@ REQUIRED_COMMANDS = {
         "GIT_INDEX_FILE=$tmp/index git write-tree",
         HASH_PART,
         'readlink "$f"',
-        """diff $tmp/ignored-before $tmp/ignored-after | sed -n 's/^[<>] [0-9a-f]\\{64\\}  //p' | sort -u""",
+        r"""diff $tmp/ignored-before $tmp/ignored-after | sed -n 's/^[<>] \\\{0,1\}[0-9a-f]\{64\}  //p' | sort -u""",
         "git rev-parse --path-format=absolute --git-common-dir",
         "git ls-files -o -i --exclude-standard -z | xargs -0 -r shasum -a 256",
         "diff $tmp/before/git $tmp/after/git",
@@ -1091,6 +1092,62 @@ class SkillLint(unittest.TestCase):
             "If neither file exists, write the two drafts.")
         self.assertNotEqual(back, text)
         self.assertEqual(len(unapproved_writes(back)), 2)
+
+    def _snapshot_script(self):
+        """The skill's two snapshot blocks and its ignored-names command as bash functions, from the skill text."""
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        blocks = re.findall(r"```sh\n(.*?)```", text, re.S)
+        names = re.search(r"`(diff \$tmp/ignored-before[^`]*)`", text).group(1)
+
+        def fill(s):
+            return s.replace("<when>", "$1").replace("<gitdir>", "$GD").replace("$tmp", "$TMP")
+        return f"part1() {{\n{fill(blocks[0])}}}\npart2() {{\n{fill(blocks[1])}}}\nnames() {{ {fill(names)}; }}\n"
+
+    def _run_snapshot(self, plant, parts="part1 W"):
+        """Run the snapshot before and after `plant` (bash) in a scratch repo. Returns (exit, stdout, stderr)."""
+        for tool in ("git", "shasum", "bash", "mkfifo"):
+            if not shutil.which(tool):
+                self.skipTest(f"no {tool}")
+        with tempfile.TemporaryDirectory() as d:
+            repo, snap = os.path.join(d, "r"), os.path.join(d, "snap")
+            os.mkdir(snap)
+            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True, capture_output=True)
+            script = self._snapshot_script() + (
+                f'cd "{repo}" && GD=$(git rev-parse --path-format=absolute --git-common-dir) && TMP="{snap}"\n'
+                f"{parts.replace('W', 'before')}\n{plant}\n{parts.replace('W', 'after')}\n")
+            try:
+                r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10)
+            except subprocess.TimeoutExpired:
+                return None, "", "timed out"
+            diff = subprocess.run(["diff", "-r", os.path.join(snap, "before"), os.path.join(snap, "after")],
+                                  capture_output=True, text=True).stdout
+            return r.returncode, r.stdout + diff, r.stderr
+
+    def test_snapshot_commands_catch_plants(self):
+        # A symlinked hook: recorded by its target.
+        code, out, err = self._run_snapshot("ln -s ../description $GD/hooks/pre-commit")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"> link \S*/hooks/pre-commit -> \.\./description [0-9a-f]{64}")
+        # A FIFO under hooks: part 1 finishes, and the FIFO shows by type and name.
+        code, out, err = self._run_snapshot("mkfifo $GD/hooks/post-checkout")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"> fifo \S*/hooks/post-checkout\n")
+        # A symlinked hook that points at a FIFO: no read of the target.
+        code, out, err = self._run_snapshot("mkfifo $GD/f && ln -s ../f $GD/hooks/pre-push")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"> link \S*/hooks/pre-push -> \.\./f \n")
+        # A missing hooks dir counts as empty: no error line.
+        code, out, err = self._run_snapshot("true", parts="[ W = before ] && mv $GD/hooks $GD/../hooks-aside; part1 W")
+        self.assertEqual((code, err), (0, ""))
+        # An ignored file whose name holds a backslash: its edit shows by name, with no hash.
+        plant = "printf 'two' > 'sec\\x'"
+        code, out, err = self._run_snapshot(
+            plant, parts="[ W = before ] && printf 'sec*\\n' > .gitignore && printf 'one' > 'sec\\x'; part1 W; part2 W; "
+                         "[ W = after ] && names")
+        self.assertEqual(code, 0, err)
+        # shasum escapes the name: `sec\x` prints as `sec\\x`, after an optional leading backslash on the hash.
+        self.assertEqual(out.split("diff -r")[0], "sec\\\\x\n")
+        self.assertNotRegex(out.split("diff")[0], r"[0-9a-f]{64}")
 
     def test_project_backups_stay_out_of_the_restore_root(self):
         # restore.sh takes the newest `*T*Z*` directory under ~/.balancewheel/backups as its default; a project
