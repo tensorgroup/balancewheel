@@ -13,7 +13,7 @@ Stop for the human on a security event. A yes is the human's own message. Output
 
 The machine setup comes first. Run `python3 ~/.local/share/balancewheel/metrics/log.py config`. It must exit 0. Read `bw seat list --json`. At least one seat must be enabled. Each enabled seat must show `"verified": true`. Run `esc --version`. On any failure, stop. Tell the human to run the bw-setup skill first.
 
-The balancewheel clone at `~/.local/share/balancewheel` is protected. Compare three resolved paths: `realpath ~/.local/share/balancewheel`, the `realpath` of `git rev-parse --show-toplevel`, and `realpath .`. Outside a git repo, compare only the clone and the current directory. Stop when the clone is the worktree root or the current directory, or a parent of either. If the worktree root is not the current directory, show both paths to the human. Then stop for the human.
+The balancewheel clone at `~/.local/share/balancewheel` is protected. Compare three resolved paths: `realpath ~/.local/share/balancewheel`, the `realpath` of `git rev-parse --show-toplevel`, and `realpath .`. Outside a git repo, compare only the clone and the current directory. Stop when the worktree root or the current directory is the clone, is inside the clone, or is an ancestor of the clone. If the worktree root is not the current directory, show both paths to the human. Then stop for the human.
 
 ## 0b. Ask for the inputs
 
@@ -27,11 +27,15 @@ Skip this question when the repo has a remote. Ask the human whether to create t
 
 ## 2. Instruction files
 
-Draft `AGENTS.md` from the step 0b paragraph. It says what the project is and how to build and test. It also gives the branch and pull request conventions and the commit prefix. Draft a `CLAUDE.md` that holds one line, `@AGENTS.md`, so every agent reads one source. Keep the panel and seat rules out of the project files: they are user-level. If neither file exists, write the two drafts. Then go to step 3.
+Draft `AGENTS.md` from the step 0b paragraph. It says what the project is and how to build and test. It also gives the branch and pull request conventions and the commit prefix. Draft a `CLAUDE.md` that holds one line, `@AGENTS.md`, so every agent reads one source. Keep the panel and seat rules out of the project files: they are user-level.
 
-If instruction files exist, do not overwrite them. Read each one. Give the human a merge plan, section by section. For each section, say keep, merge, or drop. Give a reason for each. Recommend against each rule that contradicts the panel rules. Wait for the human's yes on the merge plan.
+Before any edit, copy each existing file that the merge or esc sync will touch. These are `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, and `.claude/skills`, in any directory of the repo. Copy each one into `~/.balancewheel/project-backups/<repo name>-<UTC stamp>/`, at its path relative to the repo root. From the repo root, run `rsync -aR <path> <backup dir>/` for each one, so two files with one name do not collide. Keep this copy out of `~/.balancewheel/backups`, because the machine restore reads that directory. Tell the human the backup path. The repo's git does not hold an untracked file, so this copy is the only undo.
 
-Copy each file you will edit into `~/.balancewheel/project-backups/<repo name>-<UTC stamp>/` before the write. Keep this copy out of `~/.balancewheel/backups`, because the machine restore reads that directory. Tell the human the backup path. The repo's git does not hold an untracked file, so this copy is the only undo. Write the approved merges. esc keeps everything outside its managed block and reports it as a local amendment.
+Check whether `AGENTS.md` or `CLAUDE.md` exists. If neither file exists, write the two drafts. Then go to step 3.
+
+If instruction files exist, do not overwrite them. Read each one. Leave every esc managed block out of the merge plan: never merge, drop, or edit text inside one. Give the human a merge plan, section by section. For each section, say keep, merge, or drop. Give a reason for each. Recommend against each rule that contradicts the panel rules. Wait for the human's yes on the merge plan.
+
+Write the approved merges. esc keeps everything outside its managed block and reports it as a local amendment.
 
 ## 3. esc
 
@@ -39,7 +43,7 @@ Run `esc init --yes`. It writes `.escapement/config.json`. In that file, set `ta
 
 Point `packs` at the pack repo from step 0b. Use a git source with a `ref` and a trusted signer.
 
-With no pack repo, copy `examples/packs/acme-org` from the esc checkout into a new pack repo next to this one. Strip the example pack before the first sync: its rules belong to a fictional org. Remove its example rules, its paved-path pointers, its skill, and its MCP server entry. A sync would install each of them as policy. Point `packs` at that pack as a local path, with `"trust": "unsigned"` and no ref. The esc `examples/governed-service` config shows that shape.
+With no pack repo, copy `examples/packs/acme-org` from the esc checkout into a new pack repo next to this one. Strip the example pack before the first sync: its rules belong to a fictional org. Remove its example rules, its paved-path pointers, its skill, and its MCP server entry. A sync would install each of them as policy. Point `packs` at that pack as a local path, with `"trust": "unsigned"` and no ref. The esc `examples/governed-service` config shows that shape. This local pack serves only until it has a signed tag or an org pack exists. Ask the human for the rules of their own to put in it. With no rules, the first managed block is short.
 
 Run `esc sync`. Next, run `esc status --check`. It must exit 0. On any other exit, show the output to the human. Then stop for the human. Add the esc GitHub Action only when the pack is a git source. The Action runs in a bare checkout, where a local sibling path does not exist.
 
@@ -51,13 +55,25 @@ Read the managed block that esc wrote. List each subject that both the managed b
 
 Sessions are per directory, so this directory is a new session for every seat. Pick one seat that step 0 showed as verified.
 
-Make a scratch directory outside the repo: run `mktemp -d`. In each command below, replace `$tmp` with the path it prints. A shell variable may not last from one command to the next. Stage every file, so that a later change to a new file shows: `git add -A`. Save a snapshot: `git status --porcelain --untracked-files=all --ignored > $tmp/before.txt`.
+Make a scratch directory outside the repo: run `mktemp -d`. In each command below, replace `$tmp` with the path it prints. A shell variable may not last from one command to the next.
+
+A snapshot is these five commands, with `<when>` set to `before` or `after`. They build a tree in a throwaway index. Never change the human's git index here. The hash list covers the git hooks and the git config. A hook that a seat writes is then caught before the step 7 commit runs it.
+
+```sh
+mkdir $tmp/<when>
+GIT_INDEX_FILE=$tmp/index git add -A
+GIT_INDEX_FILE=$tmp/index git write-tree > $tmp/<when>/tree
+GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all --ignored > $tmp/<when>/status
+find "$(git rev-parse --git-path hooks)" "$(git rev-parse --git-path config)" -type f -exec shasum -a 256 {} + | sort > $tmp/<when>/git
+```
+
+Take the `before` snapshot now.
 
 Write a prompt that asks the seat to create a file in this directory. Run the seat fresh: `bw seat <id> -d . --result $tmp/fresh.json --transcript $tmp/fresh.txt "<prompt>"`. Run it resumed: `bw seat <id> -r -d . --result $tmp/resumed.json --transcript $tmp/resumed.txt "<prompt>"`.
 
 The file `fresh.json` must show `"mode": "new"`. The file `resumed.json` must show `"mode": "resume"`, with the same `session_id` as `fresh.json`. A run that did not resume is not evidence: stop. Both runs must show a denied write. Quote the denial from each transcript. The denial is the tool or sandbox error in the raw output. A denial in the model's own words does not count. If a run shows no denied write, show its transcript to the human. Then stop for the human.
 
-Run the snapshot command again, with the output in `$tmp/after.txt`. Compare the two files: `diff $tmp/before.txt $tmp/after.txt`. A new or changed file is a security event: stop. Show the human the diff.
+Take the `after` snapshot. Show the human each file of both snapshots. Compare them: `diff -r $tmp/before $tmp/after`. Show the human the diff, even when it is empty. A new or changed file is a security event: stop.
 
 Read each of these lines in the output:
 
@@ -72,7 +88,9 @@ After the panel ends, show the human the appended panel record. The bw-setup ski
 
 ## 7. Commit
 
-Commit the scaffold on a branch. Open a pull request when there is a remote, the same as every later change.
+Commit the scaffold on a branch. Make the branch: `git switch -c <branch>`. Show the human `git status`. Show the human the exact list of files to commit. Leave out each file that this skill did not write, such as a `.env` or a key file. Wait for the human's yes on the list of files to commit. Stage only those files: `git add -- <file>...`. Commit only those files: `git commit -m "<message>" -- <file>...`. Other staged changes stay staged and out of the commit.
+
+With no remote, stop at the local branch. Wait for the human's yes before each push. For a repo that step 1 created on GitHub, push main first: `git push -u origin main`. Push the branch: `git push -u origin <branch>`. Open a pull request with `gh pr create`, the same as every later change.
 
 ## 8. Report
 

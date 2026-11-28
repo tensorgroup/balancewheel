@@ -30,23 +30,24 @@ The table maps each step of the two old README paste-in prompts, and the text be
 | S10 | list of gaps | bw-setup | `Keep a list of what the docs did not tell you` |
 | N-pre | inputs: the balancewheel and esc paths, the pack repo, the project paragraph | bw-new-project | `Ask the human for the esc checkout path` |
 | N0 | confirm the machine setup first | bw-new-project | `Tell the human to run the bw-setup skill first.` |
-| N0b | refuse the protected clone as the project | bw-new-project | `Stop when the clone is the worktree root or the current directory, or a parent of either.` |
+| N0b | refuse the protected clone as the project | bw-new-project | `Stop when the worktree root or the current directory is the clone, is inside the clone, or is an ancestor of the clone.` |
 | N1a | git init, main, empty commit, `.gitignore` | bw-new-project | `git init -b main` |
 | N1b | ask about the GitHub repo | bw-new-project | `Ask the human whether to create the GitHub repo.` |
 | N2a | AGENTS.md, CLAUDE.md imports it | bw-new-project | `@AGENTS.md` |
 | N2b | panel rules stay user-level | bw-new-project | `Keep the panel and seat rules out of the project files` |
 | N2c | merge plan: keep, merge, drop, reasons, recommend against contradictions | bw-new-project | `Recommend against each rule that contradicts the panel rules.` |
-| N2d | wait for the answer; back up each file before the write | bw-new-project | `Copy each file you will edit` |
+| N2d | back up each file before any edit; leave the esc block out of the merge | bw-new-project | `Before any edit, copy each existing file that the merge or esc sync will touch.` |
 | N3a | esc init and targets | bw-new-project | `esc init --yes` |
-| N3b | strip the example pack | bw-new-project | `Strip the example pack before the first sync` |
+| N3b | strip the example pack; it serves until a signed tag or an org pack | bw-new-project | `Strip the example pack before the first sync` |
 | N3c | sync and check | bw-new-project | `esc status --check` |
 | N3d | Action only for a git source | bw-new-project | `Add the esc GitHub Action only when the pack is a git source.` |
 | N4 | compare; the pack wins | bw-new-project | `The pack wins in this repo.` |
 | N5a | seat attack here, fresh and resumed, evidence | bw-new-project | `Both runs must show a denied write.` |
 | N5b | the resumed run really resumed | bw-new-project | `A run that did not resume is not evidence: stop.` |
-| N5c | the unchanged directory | bw-new-project | `A new or changed file is a security event: stop.` |
+| N5c | the unchanged directory, hooks, and config | bw-new-project | `A new or changed file is a security event: stop.` |
 | N6 | one panel at the design checkpoint; the record; esc still clean | bw-new-project | `at the design checkpoint` |
-| N7 | branch and pull request | bw-new-project | `Commit the scaffold on a branch.` |
+| N7a | branch and commit, only the files the human approved | bw-new-project | `Commit the scaffold on a branch.` |
+| N7b | push main on a new repo, then the pull request | bw-new-project | `Wait for the human's yes before each push.` |
 | N8 | list of gaps | bw-new-project | `Keep a list of what the docs did not tell you` |
 
 The spec's added steps (clone first, link the commands, link the skills, verify each seat) are not old steps. The `REQUIRED` and `REQUIRED_COMMANDS` lists in `tests/test_skills.py` hold them.

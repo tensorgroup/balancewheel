@@ -31,7 +31,16 @@ EXPLICIT = {("bw", "seat"): {"list", "verify"}, ("bw", "panel"): {"ask", "log", 
 KEEP_CHAIN = "If the existing command already runs bw-statusline, keep its `BW_STATUSLINE_CHAIN` value."
 CHAIN_NEW = "Otherwise, if a `statusLine` command exists, put it in `BW_STATUSLINE_CHAIN` in front of the new command."
 ESCAPE_CHAIN = "The previous command goes inside a JSON string, so escape each quote in it."
-PROTECTED_CLONE = "Stop when the clone is the worktree root or the current directory, or a parent of either."
+PROTECTED_CLONE = ("Stop when the worktree root or the current directory is the clone, is inside the clone, or is an "
+                   "ancestor of the clone.")
+DRAFTS = "If neither file exists, write the two drafts."
+BACKUP = "Before any edit, copy each existing file that the merge or esc sync will touch."
+ESC_BLOCK_OUT = "Leave every esc managed block out of the merge plan: never merge, drop, or edit text inside one."
+DENIED = "Both runs must show a denied write."
+COMMIT_YES = "Wait for the human's yes on the list of files to commit."
+PUSH_YES = "Wait for the human's yes before each push."
+COMMIT_LINE = '`git commit -m "<message>" -- <file>...`'
+STAGE_LINE = "`git add -- <file>...`"
 MERGE_YES = "Wait for the human's yes on the merge plan."
 MERGE_WRITE = "Write the approved merges."
 
@@ -58,13 +67,20 @@ REQUIRED = {
         "Recommend against each rule that contradicts the panel rules.",
         "Strip the example pack before the first sync: its rules belong to a fictional org.",
         "A new or changed file is a security event: stop.",
-        "Both runs must show a denied write.",
+        DENIED,
         "Never edit an esc managed block.",
         "Report with evidence: the command output, never your own account.",
         # Plan review rulings: the protected clone, the resume proof, and the backup path.
         PROTECTED_CLONE,
         "A run that did not resume is not evidence: stop.",
         "Tell the human the backup path.",
+        BACKUP,
+        ESC_BLOCK_OUT,
+        "Never change the human's git index here.",
+        "Show the human the diff, even when it is empty.",
+        COMMIT_YES,
+        PUSH_YES,
+        "This local pack serves only until it has a signed tag or an org pack exists.",
     ],
 }
 
@@ -84,6 +100,11 @@ REQUIRED_COMMANDS = {
         "python3 ~/.local/share/balancewheel/metrics/log.py config",
         "bw seat list --json",
         "git rev-parse --show-toplevel",
+        "GIT_INDEX_FILE=$tmp/index git add -A",
+        "GIT_INDEX_FILE=$tmp/index git write-tree",
+        'git rev-parse --git-path hooks)" "$(git rev-parse --git-path config)"',
+        "diff -r $tmp/before $tmp/after",
+        "git push -u origin main",
     ],
 }
 
@@ -98,10 +119,26 @@ GATES = [
     ("bw-setup", KEEP_CHAIN, CHAIN_NEW),
     ("bw-new-project", MERGE_YES, MERGE_WRITE),
     ("bw-new-project", "Ask the human whether to create the GitHub repo.", "gh repo create"),
-    ("bw-new-project", "Copy each file you will edit", MERGE_WRITE),
-    # The protected-clone check comes before the first command that writes in the directory.
+    # The protected-clone check comes before the first command or rule that writes in the directory.
     ("bw-new-project", PROTECTED_CLONE, "`git init -b main`"),
+    ("bw-new-project", PROTECTED_CLONE, DRAFTS),
+    # The backup comes before every write that can change an existing repo file.
+    ("bw-new-project", BACKUP, DRAFTS),
+    ("bw-new-project", BACKUP, MERGE_WRITE),
+    ("bw-new-project", BACKUP, "`esc sync`"),
+    ("bw-new-project", ESC_BLOCK_OUT, MERGE_WRITE),
+    # Nothing is committed before the seat attack showed its denials, and only the files the human approved.
+    ("bw-new-project", DENIED, COMMIT_LINE),
+    ("bw-new-project", COMMIT_YES, STAGE_LINE),
+    ("bw-new-project", COMMIT_YES, COMMIT_LINE),
+    ("bw-new-project", PUSH_YES, "`git push -u origin main`"),
+    ("bw-new-project", PUSH_YES, "`git push -u origin <branch>`"),
 ]
+# The only commands a skill may run that change the human's git index, each behind its GATES entry. A command
+# with a GIT_INDEX_FILE= prefix writes a throwaway index and is not listed.
+ALLOWED_INDEX_WRITES = {"bw-new-project": ["git add -- <file>..."]}
+INDEX_WRITE_RE = re.compile(r"^((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)git\s+(?:add|rm|mv|reset|stash|restore|checkout"
+                            r"|update-index|read-tree|commit\s+(?:-[A-Za-z]*a[A-Za-z]*|--all))\b")
 # A flag the skills may name only to forbid it, in a prose sentence that says never.
 FORBIDDEN_FLAGS = ("--no-verify", "--changed")
 # Where the quoted output lines of a skill must exist, as string literals.
@@ -569,6 +606,19 @@ def _gate_mutations(text, gate, gated):
     return deleted, moved
 
 
+def user_index_writes(text) -> list:
+    """Each command segment in a code span or fenced line that writes the human's git index: an INDEX_WRITE_RE
+    command with no GIT_INDEX_FILE= prefix."""
+    out = []
+    for span in code_spans(text):
+        for seg in re.split(r"&&|\|\||\$\(|[;|&()]", span):
+            seg = seg.strip()
+            m = INDEX_WRITE_RE.match(seg)
+            if m and "GIT_INDEX_FILE=" not in m.group(1):
+                out.append(seg)
+    return out
+
+
 def restore_root_writes(text) -> list:
     """Each code span that names a path below the machine backup root, which only backup.sh writes."""
     return [s for s in code_spans(text) if "~/.balancewheel/backups/" in s]
@@ -613,8 +663,10 @@ def prompt_blocks(readme):
     out = {}
     for key, (summary, _) in PROMPTS.items():
         if summary in readme:
-            m = re.search(r"```text\n(.*?)```", readme[readme.index(summary):], re.S)
-            out[key] = m.group(1) if m else ""
+            rest = readme[readme.index(summary):]
+            end = rest.find("</details>")
+            m = re.search(r"```text\n(.*?)```", rest[:end] if end >= 0 else rest, re.S)
+            out[key] = m.group(1) if m else None  # a summary with no prompt block of its own
     return out
 
 
@@ -644,6 +696,9 @@ def step_map_problems(map_text, readme, skill_texts):
     if len(blocks) == 1:
         problems.append("the README holds one paste-in prompt: the prompts go away together")
     for key, block in blocks.items():
+        if block is None:
+            problems.append(f"{key}: the summary {PROMPTS[key][0]!r} has no prompt block")
+            continue
         steps = [int(n) for n in re.findall(r"^\s*(\d+)\.\s", block, re.M)]
         if set(steps) != nums[key]:
             problems.append(f"{key}: the prompt steps {sorted(set(steps))} are not the map steps {sorted(nums[key])}")
@@ -899,6 +954,39 @@ class SkillLint(unittest.TestCase):
         self.assertFalse(gate_before("Run `x`. Wait for a yes.", "Wait for a yes.", "`x`"))
         self.assertFalse(gate_before("Run `x`.", "Wait for a yes.", "`x`"))
 
+    def test_human_index_is_never_written_before_its_gate(self):
+        for path, name, text in self.each():
+            with self.subTest(skill=name):
+                self.assertEqual(user_index_writes(text), ALLOWED_INDEX_WRITES.get(name, []))
+        for skill, cmds in ALLOWED_INDEX_WRITES.items():
+            for cmd in cmds:
+                with self.subTest(gated=cmd):
+                    self.assertTrue(any(g == "`" + cmd + "`" for s, _, g in GATES if s == skill))
+        head = "---\nname: x\ndescription: y\n---\n"
+        for bad in ("Run `git add -A`.", "Run `cd x && git add .`.", "Run `A=1 git stash`.", "Run `git reset`.",
+                    "```sh\ngit add -A\n```", "Run `git commit -am x`.", "Run `true; git restore --staged x`.",
+                    "Run `GIT_OPTIONAL_LOCKS=0 git add -A`."):
+            with self.subTest(text=bad):
+                self.assertNotEqual(user_index_writes(head + bad + "\n"), [])
+        for good in ("Run `GIT_INDEX_FILE=$tmp/index git add -A`.", "Run `git status`.", 'Run `git commit -m "x" -- a`.',
+                     "Run `git write-tree`."):
+            with self.subTest(text=good):
+                self.assertEqual(user_index_writes(head + good + "\n"), [])
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        self.assertNotEqual(user_index_writes(text.replace("GIT_INDEX_FILE=$tmp/index git add -A", "git add -A")), [])
+
+    def test_named_gate_mutations_fail(self):
+        # The two mutations that passed the first review: the drafts moved above step 0, the commit moved into step 5.
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        drafts_up = text.replace(DRAFTS, "", 1).replace("## 0.", DRAFTS + "\n\n## 0.", 1)
+        self.assertFalse(gate_before(drafts_up, PROTECTED_CLONE, DRAFTS))
+        self.assertFalse(gate_before(drafts_up, BACKUP, DRAFTS))
+        commit_in_5 = text.replace(COMMIT_LINE, "", 1).replace("## 5. Seat attack here\n", "## 5. Seat attack here\n\n"
+                                                               "Run " + COMMIT_LINE + ".\n", 1)
+        self.assertNotEqual(commit_in_5, text)
+        self.assertFalse(gate_before(commit_in_5, DENIED, COMMIT_LINE))
+        self.assertFalse(gate_before(commit_in_5, COMMIT_YES, COMMIT_LINE))
+
     def test_project_backups_stay_out_of_the_restore_root(self):
         # restore.sh takes the newest `*T*Z*` directory under ~/.balancewheel/backups as its default; a project
         # copy there, with no manifest.txt, would make a bare restore fail.
@@ -958,8 +1046,11 @@ class SkillLint(unittest.TestCase):
                                 "the prompts go away together"),
             "no table": (smap.replace(MAP_HEADER, "| Step | Did | Skill | Anchor |"), readme, texts,
                          "no step map table"),
-            "a short row": (smap.replace(row["N7"], "| N7 | branch | bw-new-project |"), readme, texts,
+            "a short row": (smap.replace(row["N4"], "| N4 | compare | bw-new-project |"), readme, texts,
                             "does not have 4 cells"),
+            "a summary with no prompt block": (smap, readme.replace(s_summary + "</summary>\n\n```text",
+                                                                     s_summary + "</summary>\n\n```txt"), texts,
+                                               "has no prompt block"),
         }
         for name, (m, r, s, want) in cases.items():
             with self.subTest(mutation=name):
