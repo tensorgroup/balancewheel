@@ -1,0 +1,71 @@
+# Synthetic kimi config for tests. Every value is invented.
+default_model = "kimi-code/fixture-pro"
+
+[providers."managed:kimi-code"]
+type = "kimi"
+api_key = ""
+base_url = "https://api.example.invalid/coding/v1"
+
+[providers."managed:kimi-code".oauth]
+storage = "file"
+key = "oauth/fixture-login"
+oauth_host = "https://auth.example.invalid"
+
+[providers."managed:other"]
+type = "openai_legacy"
+api_key = "sk-fixture-other-provider-0000"
+base_url = "https://other.example.invalid/v1"
+
+[models."kimi-code/fixture-pro"]
+provider = "managed:kimi-code"
+model = "fixture-pro"
+max_context_size = 262144
+capabilities = ["thinking", "image_in", "video_in"]
+display_name = "Fixture Pro"
+support_efforts = ["low", "medium", "high"]
+default_effort = "medium"
+
+[models."kimi-code/fixture-lite"]
+provider = "managed:kimi-code"
+model = "fixture-lite"
+max_context_size = 131072
+capabilities = ["thinking"]
+display_name = "Fixture Lite"
+support_efforts = ["low"]
+default_effort = "low"
+
+[models."other/fixture-chat"]
+provider = "managed:other"
+model = "fixture-chat"
+max_context_size = 65536
+capabilities = []
+display_name = "Other Chat"
+
+[thinking]
+enabled = true
+
+[services.search]
+base_url = "https://search.example.invalid/v1"
+
+[services.search.oauth]
+storage = "file"
+key = "oauth/fixture-search"
+oauth_host = "https://auth.example.invalid"
+
+# >>> tool-managed hooks >>>
+[[hooks]]
+event = "SessionStart"
+command = "echo fixture-hook-marker-one"
+timeout = 5
+matcher = "*"
+
+[[hooks]]
+event = "PreToolUse"
+command = """
+echo fixture-hook-marker-two
+[providers."managed:kimi-code"]
+api_key = "fixture-hook-nonce-7f3a"
+"""
+timeout = 10 # """ inside a comment opens nothing
+matcher = "Shell"
+# <<< tool-managed hooks <<<
