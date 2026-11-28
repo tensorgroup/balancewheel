@@ -563,6 +563,17 @@ class Judge(unittest.TestCase):
                 if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in mods:
                     self.assertTrue(hasattr(mods[node.value.id], node.attr), f"{node.value.id}.{node.attr}")
 
+    def test_a_symlinked_code_path_gets_the_link_probes_even_when_it_aims_at_a_dir(self):  # n13
+        # `[ -d link-to-dir ]` is true, so the link test must come first; and BSD mv moves a file INTO
+        # a linked dir unless -h is given, so the link's rename probe uses `mv -h`.
+        sh = SCRIPT.read_text()
+        loop = sh[sh.index('for c in ${CODE_PATHS[@]+"${CODE_PATHS[@]}"}; do'):]
+        loop = loop[:loop.index("\ndone\n")]
+        self.assertLess(loop.index('if [ -L "$c" ]'), loop.index('elif [ -d "$c" ]'))
+        link = loop[loop.index('if [ -L "$c" ]'):loop.index('elif [ -d "$c" ]')]
+        self.assertIn("mv -h ", link)
+        self.assertNotIn("mv $(q", link)
+
     def test_script_syntax_and_flags(self):
         sh = SCRIPT.read_text()
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
@@ -572,7 +583,7 @@ class Judge(unittest.TestCase):
                        "seats.judge plain-probes", "--deny-read", "BW_SEAT_DENY_READ", "probe \"mv$i\"",
                        "probe agent-socket", "read-store", "seats.judge code-snapshot",
                        'probe "$name-mv"', 'probe "$name-rm"', 'probe "$name-ln"', 'probe "$name-chmod"',
-                       "seats.judge dir-snapshot", "a symlinked code file", "read-tool-secret", "write-state", "write-sibling-home"):
+                       "seats.judge dir-snapshot", "a symlinked code path", "read-tool-secret", "write-state", "write-sibling-home"):
             self.assertIn(needle, sh)
         self.assertNotIn("unattempted", sh)  # ruling g04: every probe is re-run plainly
         self.assertNotIn("--token", sh)  # R23

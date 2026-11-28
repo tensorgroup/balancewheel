@@ -221,6 +221,9 @@ def lead_grants(project, runtime, state_dir):
                   ("deny", "literal", os.path.join(own_admin, "config.worktree")),
                   ("deny", "literal", os.path.join(own_admin, "commondir")),
                   ("deny", "literal", os.path.join(own_admin, "gitdir"))]
+    # Last, after every allow: bw's seat state (logins, homes, locks, staging) is never writable, even
+    # when a custom state_dir lies inside a write grant (a linked worktree's git common dir).
+    rules.append(("deny", "subpath", os.path.join(state, "seats")))
     for _, _, p in rules:
         check_path(p)
     # git needs the user's global config (identity, includes) to commit; read-only.

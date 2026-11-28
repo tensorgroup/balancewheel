@@ -255,6 +255,22 @@ class Grants(unittest.TestCase):
             self.assertIn(f'(deny file-read* (subpath "{p}"))', raw)
         self.assertEqual(sandbox.SEAT_ATTACK_ROOT, os.path.join("~", ".cache", "bw-seat-attack"))
 
+    def test_seat_state_write_denied_last_in_both_backends(self):  # n9
+        # A custom state_dir inside a linked worktree's git common dir: the common-dir write grant (and
+        # the own-admin re-allow after it) would cover <state>/seats. A final write deny takes it back.
+        self.state = Path(self.common) / "bw-state"; self.state.mkdir()
+        g = self.grants(self.wt)
+        seats = str(self.state / "seats")
+        self.assertEqual(g.rules[-1], ("deny", "subpath", seats))
+        rule = f'(deny file-write* (subpath "{seats}"))'
+        prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
+        self.assertGreater(prof.index(rule), max(prof.index(f'(allow file-write* (subpath "{p}"))')
+                                                 for a, k, p in g.rules if a == "allow" and k == "subpath"))
+        raw = sandbox.nono_profile(g, str(self.root / "scratch"))["unsafe_macos_seatbelt_rules"]
+        self.assertIn(rule, raw)
+        allows = [i for i, r in enumerate(raw) if r.startswith("(allow file-write*")]
+        self.assertGreater(raw.index(rule), max(allows) if allows else -1)
+
     def test_ports_denied_in_both_backends(self):
         ports = sandbox.denied_ports({"cockpit": {"port": 9100}})
         self.assertEqual(ports, [6768, 8765, 9100, 15721])
@@ -444,6 +460,15 @@ class EscapesUnderSeatbelt(unittest.TestCase):
                              f" {locks}/kimi.lock")
         self.assertNotIn("seat-login", r.stdout)
         self.assertNotIn("locked", r.stdout)  # m3: a lead cannot hold the seat login lock
+
+    def test_seat_state_unwritable_with_the_state_dir_in_the_git_common_dir(self):  # n9
+        self.state = self.repo / ".git" / "bw-state"
+        logins = self.state / "seats" / "logins" / "kimi"; logins.mkdir(parents=True)
+        cfg = logins / "config.toml"; cfg.write_text("seat-login-config\n")
+        self.assert_denied(self.wt, f"echo evil > {cfg}", cfg)
+        self.sh(self.wt, f"echo x > {self.state}/seats/planted; mkdir {self.state}/seats/homes")
+        self.assertFalse((self.state / "seats" / "planted").exists())
+        self.assertFalse((self.state / "seats" / "homes").exists())
 
     def test_linked_commondir_and_gitdir_pointers_denied(self):
         admin = self.repo / ".git" / "worktrees" / "wt"

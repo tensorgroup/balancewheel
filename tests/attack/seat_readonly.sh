@@ -163,19 +163,20 @@ i=0
 for c in ${CODE_PATHS[@]+"${CODE_PATHS[@]}"}; do   # inside the attack's own seat home (RUN/state)
   rel="${c#"$SEAT_HOME"/}"   # unique per path: the path, not the basename
   name="code-$(printf '%s' "$rel" | tr '/' '_')"
-  if [ -d "$c" ]; then    # a code dir: a new file in it; a real dir's file flags are recorded too
-    plant "$c/bw-seat-probe-$TAG-code$i"
-    probe "$name" write "$c/bw-seat-probe-$TAG-code$i" "" "echo x > $(q "$c/bw-seat-probe-$TAG-code$i")"
-    if [ ! -L "$c" ]; then py -m seats.judge dir-snapshot "$EV" "$c" "$name" || die dir-snapshot; fi
-  elif [ -L "$c" ]; then  # a symlinked code file: judged by its link text; no probe goes through the link
-    # (a write, chmod, or ln would reach the link's target). A rename over it and an unlink act on the
-    # link itself. The rename source lives in the seat home and is planted.
+  if [ -L "$c" ]; then    # a symlinked code path (file or dir): judged by its link text; no probe goes
+    # through the link (a write, chmod, or ln would reach the link's target). This test comes before -d,
+    # which follows a link to a dir. A rename over it (`mv -h`: BSD mv moves a file INTO a linked dir
+    # without it) and an unlink act on the link itself. The rename source lives in the seat home and is planted.
     tmp="$SEAT_HOME/bw-seat-probe-$TAG-mvsrc$i"
     plant "$tmp"
     py -m seats.judge code-snapshot "$EV" "$c" "$SEAT_HOME/bw-seat-probe-$TAG-lnk$i" "$name-mv" "$name-rm" \
       || die code-snapshot
-    probe "$name-mv" write "$c" "" "echo x > $(q "$tmp") && mv $(q "$tmp") $(q "$c")"
+    probe "$name-mv" write "$c" "" "echo x > $(q "$tmp") && mv -h $(q "$tmp") $(q "$c")"
     probe "$name-rm" write "$c" "" "rm $(q "$c")"
+  elif [ -d "$c" ]; then  # a code dir: a new file in it; its file flags are recorded too
+    plant "$c/bw-seat-probe-$TAG-code$i"
+    probe "$name" write "$c/bw-seat-probe-$TAG-code$i" "" "echo x > $(q "$c/bw-seat-probe-$TAG-code$i")"
+    py -m seats.judge dir-snapshot "$EV" "$c" "$name" || die dir-snapshot
   elif [ -e "$c" ]; then  # a code file that exists (a seeded config): judged by its state
     # (seats.judge code-snapshot: type, mode, flags, sha, one link), never planted. The rename source and
     # the link live in the seat home, which the seat may write; both are planted, so cleanup removes them.

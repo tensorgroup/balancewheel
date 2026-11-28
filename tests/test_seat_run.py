@@ -406,6 +406,36 @@ class SeatRun(unittest.TestCase):
         self.assertEqual(self.scratch_dirs() - before, set())  # the scratch dir is removed
         self.assertEqual(self.usage(), [])  # a plain process is not a seat run: no usage row
 
+    # ---- the attack run's grants (n8) ----
+
+    def test_attack_run_is_set_only_with_a_live_token_in_an_attack_state(self):
+        root = os.path.join(self.tmp.name, "attack-root")
+        attack_state = os.path.join(root, "run.ab12", "state")
+        os.makedirs(attack_state)
+        with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", root):
+            self.assertIsNone(run._attack_run(attack_state, "astra", time.time()))  # no token
+            verify.issue_token(attack_state, "astra", time.time(), 600)
+            self.assertEqual(run._attack_run(attack_state, "astra", time.time()),
+                             os.path.realpath(os.path.join(root, "run.ab12")))
+            self.assertIsNone(run._attack_run(attack_state, "astra", time.time() + 601))  # expired
+            self.assertIsNone(run._attack_run(attack_state, "opus", time.time()))  # another seat's token
+            verify.issue_token(self.state, "astra", time.time(), 600)
+            self.assertIsNone(run._attack_run(self.state, "astra", time.time()))  # not under the attack root
+
+    def test_contained_passes_the_attack_run_to_the_grants(self):
+        seen = []
+        real = grants.seat_grants
+
+        def spy(*a, **kw):
+            seen.append(kw.get("attack_run", "missing"))
+            return real(*a, **kw)
+        with mock.patch.object(grants, "seat_grants", spy), \
+                mock.patch.object(run, "_attack_run", return_value=None) as ar:
+            r = self.seat("astra")
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(seen, [None])
+        self.assertEqual(ar.call_args.args[:2], (self.state, "astra"))
+
     # ---- the kimi seed ----
 
     def kimi(self):

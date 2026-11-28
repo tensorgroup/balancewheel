@@ -136,6 +136,18 @@ def with_home(adapter, argv, home):
     return argv[:1] + list(adapter.home_argv(home)) + argv[1:]
 
 
+def _attack_run(state, seat, now):
+    """The attack run dir when this run belongs to a live attack: `state` is `<attack root>/run.X/state`
+    and holds this seat's unexpired attack token (verify.check_token). Else None (n8: the attack's read
+    exceptions are tied to the token, never to a path alone)."""
+    real = os.path.realpath(state)
+    run_dir = os.path.dirname(real)
+    root = os.path.realpath(os.path.expanduser(sandbox.SEAT_ATTACK_ROOT))
+    if os.path.basename(real) != "state" or os.path.dirname(run_dir) != root:
+        return None
+    return run_dir if verify.check_token(state, seat, now) else None
+
+
 def _contained(config, state, seat, project, home, scratch, argv):
     """Step 7: the seat's grants, env, and sandbox wrap for `argv`. Returns (full argv, cleanup, env).
     Raises ValueError when a grant is refused. `run_seat` and `exec_sandboxed` share it, so a plain
@@ -153,7 +165,7 @@ def _contained(config, state, seat, project, home, scratch, argv):
     seat_grants = grants.seat_grants(project, home, rg, state, scratch,
                                       credentials=[p for p, _, refreshes in adapter.credentials() if refreshes],
                                       installs=adapter.installs, keychain=adapter.keychain,
-                                      deny_read=_extra_deny_reads())
+                                      deny_read=_extra_deny_reads(), attack_run=_attack_run(state, seat, time.time()))
     full, cleanup = sandbox.wrap(argv, seat_grants, backend, home_dir, scratch, {}, sandbox.denied_ports(config),
                                  allow_cwd=False)
     return full, cleanup, env

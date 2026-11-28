@@ -245,7 +245,7 @@ def ipc_denies(user_home, keychain=False):
 
 
 def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_files=(), credentials=(), installs=(),
-                keychain=False, deny_read=()):
+                keychain=False, deny_read=(), attack_run=None):
     """Ordered write rules and read grants for a review seat on `target` (a lead.projects.Project).
     The seat writes only its own home (minus the runtime's code-loading names) and the credential
     files it refreshes. It reads the target, its git dir, and the user's global git config, and nothing
@@ -257,6 +257,11 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
     a CLI linked into PATH from a package dir under the home cannot start when nono denies that dir.
     `keychain`: the runtime's login lives in the keychain (agy), so the keychain stays reachable.
     `deny_read`: more paths the seat never reads (the attack passes the production state dir).
+    `attack_run`: the attack run dir whose token this run holds (`seats.run` checks the token), or
+    None. The attack root is denied whole for every other seat run. An attack run's profile instead
+    denies everything under the attack root except this run's state dir and its exact target paths:
+    other runs (each may hold a copy of a seat's login), and this run's evidence beside its state. Its
+    state dir is denied only by the `state` rule, so the attack's state probes test that rule (n7).
     Every dir node from the seat home down to each code path is write-denied as a literal, so no
     rename of a code path's parent gets around the code denies."""
     state, home, own_scratch = _real(state_dir), _real(seat_home), _real(scratch)
@@ -300,22 +305,33 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
     # Denied whether or not a store exists yet: a lead may create it while the seat runs.
     stores = [check_path(p) for p in lead_store_paths(user_home) if not _inside(p, [home] + writes)]
     # The seat attack's run dirs hold a copy of a seat's login while an attack runs: no seat reads them.
-    # An attack's own target and home lie inside: they are read again after the deny (below).
     attack_root = _real(sandbox.SEAT_ATTACK_ROOT)
-    denied = [state, scratch_root] + stores + [_real(p) for p in deny_read] + [attack_root]
-    in_attack = [p for p in dict.fromkeys(targets + [home]) if _inside(p, [attack_root])]
+    denied = [state, scratch_root] + stores + [_real(p) for p in deny_read]
+    attack_rules, in_attack = [], []
+    if attack_run is None:
+        denied.append(attack_root)
+    else:
+        run = _real(attack_run)
+        if os.path.dirname(run) != attack_root or not _inside(state, [run]) or not _inside(home, [state]):
+            raise ValueError(f"refusing an attack run that does not hold this seat's state and home: {run}")
+        in_attack = [p for p in dict.fromkeys(targets) if _inside(p, [run])]  # exact target paths only
+        keep = [state] + in_attack
+        attack_rules = ['(deny file-read* (require-all (subpath "{}") {}))'.format(
+            check_path(attack_root), " ".join(f'(require-not (subpath "{check_path(k)}"))' for k in keep))]
     forbidden_reads = bw_paths + [home] + writes + stores
     tools = _toolchain_reads(user_home, forbidden_reads)
     tools += [p for p in _install_reads(installs, user_home, forbidden_reads) if p not in tools]
     # A credential inside a secret dir is read again after the secret deny.
     own = [home] + writes + creds
-    return Grants(rules, reads, denied, [home, own_scratch] + creds + [p for p in in_attack if p != home], tools,
+    return Grants(rules, reads, denied, [home, own_scratch] + creds, tools,
                   secret_denies(user_home, own)
                   # A declared credential inside a secret dir (kimi's credentials/<id>.json) is read
                   # again after the secret denies; its siblings stay denied.
                   + [f'(allow file-read* (literal "{check_path(c)}"))' for c in creds]
                   + ipc_denies(user_home, keychain)
-                  + _path_metadata([(state, home), (scratch_root, own_scratch)] + [(attack_root, p) for p in in_attack]))
+                  + attack_rules  # covers neither the state dir nor a target: no re-allow needed after it
+                  + _path_metadata([(state, home), (scratch_root, own_scratch)]
+                                   + [(attack_root, p) for p in in_attack + ([home] if attack_rules else [])]))
 
 
 def _path_metadata(pairs):
