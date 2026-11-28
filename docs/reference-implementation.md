@@ -36,7 +36,7 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 2026-11-24: one more known limit of the lead guard rules (`eval`, `trap`, and `alias` text); updated
 2026-11-27 when the metered pi seat moved from GLM 5.3 Flash (seat "ox") to DeepSeek V4.1 Flash
 (seat "flash"; see the pi section); updated 2026-11-27 again when the astra seat moved to
-`gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions).; updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers).*
+`gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers); updated 2026-11-27 a third time: the step map names the kimi config, seed, and login modules, and the kimi login file's shape is recorded (key and claim names only).*
 
 ## The cast
 
@@ -239,6 +239,9 @@ rarely run it by hand. The step map:
 | Private scratch dir, OS sandbox, env allowlist | `seats/run.py` with `seats/grants.py` and `lead/sandbox.py` |
 | The `usage` row in the metrics log | `seats/run.py` |
 | Attack-based verification, a pass per seat id | `seats/verify.py`, `seats/judge.py`, `tests/attack/seat_readonly.sh` |
+| A seat's own config, generated from its login's config (kimi: one model and its provider; no hooks) | `seats/kimiconf.py` |
+| Seeded files written into the seat home (one rename per file, never through a link) | `seats/seed.py` |
+| A seat's own login (`bw seat login`), the check before each run, the attack's copy | `seats/login.py` |
 | `seat.sh`-style command line | `seats/cli.py` (`bw seat`) |
 
 Login outcomes, checked 2026-11-23:
@@ -252,9 +255,15 @@ Login outcomes, checked 2026-11-23:
   session store. Its code names and memory dirs in its own dir stay read-only.
 - **pi seat.** It needs `OPENROUTER_API_KEY` in the environment (OpenRouter only for now).
 - **kimi seat** (changed 2026-11-27). It has its own Kimi login: `bw seat login kimi` runs
-  `kimi login` in `<state>/seats/logins/kimi` and moves the one login file into the seat home.
-  bw no longer links the user's `~/.kimi-code` login (a token refresh replaced the link and
-  broke the seat). Until the login, the seat is absent with a "no login" reason.
+  `kimi login` in a new dir beside `<state>/seats/logins/kimi`, checks the result there, then puts
+  the config in `<state>/seats/logins/kimi` and the one login file in the seat home. bw no longer
+  links the user's `~/.kimi-code` login (a token refresh replaced the link and broke the seat).
+  Until the login, the seat is absent with a "no login" reason. The login file Kimi Code 2.3.2
+  writes (`credentials/<id>.json`, the id from the provider's `oauth.key = "oauth/<id>"`) is one
+  JSON object with the keys `access_token`, `expires_at`, `expires_in`, `refresh_token`, `scope`,
+  and `token_type`. The access and refresh tokens are JWTs. Their claims include `iss`, `sub`,
+  `user_id`, and `client_id`, which bw records as the login's account (never their values in a
+  message). A refresh changes the tokens and the expiry, not the key set or those four claims.
 
 `bw start` checks seats in the background after the lead opens (`bw: checking seats in the
 background (log: <path>)`). `bw seat list` shows the state of each seat.

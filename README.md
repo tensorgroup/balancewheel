@@ -183,15 +183,15 @@ opus  claude-code  claude-opus-5-5  plan=claude-plan  fallback=-  tier=default  
 ```
 
 A seat with `verified=no` never runs in a panel. Log each seat in first. Three seats need more
-than the CLI's own login:
+than the CLI's own login. Two of them need a variable in your environment:
 
 - A Claude seat: run `claude setup-token`, and export the token as `CLAUDE_CODE_OAUTH_TOKEN`.
 - A pi seat: export `OPENROUTER_API_KEY`.
-- A kimi seat: run `bw seat login kimi` once. It gets its own Kimi login; bw never uses yours.
 
-Put these in your shell profile, not only in this terminal: the lead that `bw start` opens
-runs in a new terminal. Details: [seat logins](docs/leads.md#start-leading-first-run). Then
-attack-test every seat:
+Put these exports in your shell profile, not only in this terminal: the lead that `bw start`
+opens runs in a new terminal. Then log the kimi seat in once, on a terminal: run
+`bw seat login kimi`. It gets its own Kimi login; bw never uses yours. Details:
+[seat logins](docs/leads.md#start-leading-first-run). Then attack-test every seat:
 
 ```sh
 bw seat verify

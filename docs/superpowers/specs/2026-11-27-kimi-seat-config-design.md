@@ -185,3 +185,10 @@ kimi login.
 - Migration: an existing seat home that holds bw's link to the user's login gets that link
   removed by `bw seat login kimi`. Until the user logs in, the seat is absent with the
   `no login` reason. The docs and CHANGELOG say so.
+
+Amended 2026-11-27 after the final review panel (the plan's amendment to S4, S7, and S8 is binding):
+`bw seat login kimi` runs `kimi login` in a new dir `<state>/seats/logins/.new-kimi-<hex>`, not in
+`<state>/seats/logins/kimi`. bw validates the result there and publishes it under the exclusive
+login lock; a failed or cancelled login leaves the earlier one as it was. A kimi seat run holds
+the login lock exclusive from its credential check through the CLI's exit, so one kimi run per
+seat at a time.

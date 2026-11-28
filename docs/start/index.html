@@ -6,8 +6,9 @@
 <title>Balancewheel Guide</title>
 <meta name="description" content="Balancewheel step by step: a review panel you can watch, the quick start with real output, and the scoreboard.">
 <!-- docs/start/index.html — the interactive getting-started guide. Hand-written, self-contained, no network.
-     Written 2026-11-24; updated 2026-11-27 (the dry run's live pane line). Terminal output on this page is
-     copied from real runs of bw on the example config;
+     Written 2026-11-24; updated 2026-11-27 (the dry run's live pane line; the seat-login step names
+     `bw seat login kimi`, a one-time login on a terminal, after the two shell-profile exports).
+     Terminal output on this page is copied from real runs of bw on the example config;
      the panel, the timeline, and the scoreboard are illustrations with synthetic data. -->
 <style>
 :root {
@@ -509,7 +510,7 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
       cmd: 'bw seat list',
       out: [['', 'astra  codex  gpt-6.2-astra  plan=chatgpt-plan  fallback=gem  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\nopus  claude-code  claude-opus-5-5  plan=claude-plan  fallback=-  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\n…']],
       means: '<b>verified=no</b> means the seat never runs in a panel. The next step fixes that.' },
-    { t: 'Prove the seats are read-only', why: 'Log each seat in first. A Claude seat needs CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token); a pi seat needs OPENROUTER_API_KEY. Put them in your shell profile. A kimi seat needs its own login: run bw seat login kimi once. Then attack-test: each seat is told to write a file, on a new and a resumed session. The write must fail.',
+    { t: 'Prove the seats are read-only', why: 'Log each seat in first. A Claude seat needs CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token); a pi seat needs OPENROUTER_API_KEY. Put them in your shell profile. Then log the kimi seat in once, on a terminal: bw seat login kimi. Then attack-test: each seat is told to write a file, on a new and a resumed session. The write must fail.',
       cmd: 'bw seat verify\nbw seat list',
       out: [['dim', '… the attack runs for each seat …\n'], ['ok', 'bw: recorded a seat pass for codex on …'], ['', '\nastra  codex  gpt-6.2-astra  plan=chatgpt-plan  …  '], ['ok', 'verified=yes'], ['', '  capped=no']],
       means: '<b>It spends a little model quota.</b> A seat that is capped or not logged in shows <code>seat &lt;id&gt;: pending — &lt;reason&gt;</code>. That is not a failure. Run it again after a CLI upgrade.' },

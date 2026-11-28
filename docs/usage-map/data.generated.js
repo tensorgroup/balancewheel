@@ -2,7 +2,7 @@
 // Regenerate and open: python3 docs/usage-map/generate.py --open
 window.USAGE_MAP_DATA = {
  "generatedAt": "2026-11-28T07:41:00-08:00",
- "commit": "2273f80",
+ "commit": "f7c8d55",
  "stats": [
   {
    "n": 35,

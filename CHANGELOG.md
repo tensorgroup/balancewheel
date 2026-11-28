@@ -50,20 +50,30 @@ not against the prose.
   guard keys change, so those runtimes re-run their attack tests once.
 - **`bw seat login <id> [--region global|mainland-cn]` (`seats/login.py`).** The kimi seat gets its own Kimi
   login. It runs Kimi Code's `kimi login` (a device code; interactive) with `KIMI_CODE_HOME`, `HOME`, and the cwd
-  set to `state_dir/seats/logins/<id>` (mode 0700). bw keeps the login's `config.toml` there as the seat's seed
-  source, records the login file's key names in `credentials.keys.json`, and moves the one file that
-  `oauth.key` names (`credentials/<id>.json`) into the seat home's `credentials/`. bw refuses a login that is not
-  kept in a file (`oauth.storage` is not `"file"`), and a login file that is a link, a FIFO, a hard link, over
-  16 KiB, or not a JSON object. It records the account the login belongs to (`credentials.account.json`: the
-  `iss`, `sub`, `user_id`, and `client_id` claims of both tokens, read without checking the signature), and
-  every later run, attack copy-in, and copy-back refuses a token for another account, or one that is not a JWT,
-  as tampered. `kimi login` gets only `PATH`, `LANG`, `TERM`, and `LC_*` from your env, and a second login
-  starts from an empty login dir. The seat login is a separate OAuth session that may use the same account. To
-  revoke it, log out that device in the Kimi account settings, then delete both dirs. Any other seat id exits 2:
-  its CLI's own login is used. `login` is now a reserved seat name.
-- **The seat login lock** (`state_dir/seats/login-locks/<id>.lock`). A kimi seat run holds it shared; a run
-  started while `bw seat verify kimi` or `bw seat login kimi` holds it is refused as `busy`. Those two wait for
-  it at most 120 s, then stop with a `busy` message.
+  set to a new dir, `state_dir/seats/logins/.new-<id>-<hex>` (mode 0700). bw checks everything there first: the
+  login is kept in a file (`oauth.storage` is `"file"`), `oauth.key` names one credential id, the seat config can
+  be made from the login's config (so an unknown provider key is refused at login, not at the first run), and the
+  one login file (`credentials/<id>.json`) is a regular JSON object of scalars under 16 KiB with one link. Then,
+  under the exclusive login lock, bw publishes the login by renames: the config, the key names
+  (`credentials.keys.json`), and the account record go to `state_dir/seats/logins/<id>`, and the login file to
+  the seat home's `credentials/`. Old files are removed only after the new ones are in place. A login that fails,
+  is cancelled, is refused, or finds the lock busy leaves the earlier seat login as it was, and the new dir is
+  always removed (a stale one from a crash is removed at the next login). The account record
+  (`credentials.account.json`) holds the `iss`, `sub`, `user_id`, and `client_id` claims of both tokens, read
+  without checking the signature; every later run, attack copy-in, and copy-back refuses a token for another
+  account, or one that is not a JWT, as tampered. `kimi login` gets only `PATH`, `LANG`, `TERM`, and `LC_*` from
+  your env. The seat login is a separate OAuth session that may use the same account. To revoke it, log out that
+  device in the Kimi account settings, then delete both dirs. Any other seat id exits 2: its CLI's own login is
+  used. `login` is now a reserved seat name.
+- **The seat login lock** (`state_dir/seats/login-locks/<id>.lock`). A kimi seat run holds it EXCLUSIVE from its
+  login check through the CLI's exit: runs in two worktrees share the seat home's `credentials/`, so one kimi
+  run per seat at a time. A run, `bw seat verify`, and `bw seat login` each wait for it at most 120 s, then stop
+  with a `busy` message. The lock file is opened without following a link and without blocking; a link, a FIFO,
+  or a dir there is a per-seat `seat home tampered` refusal, never a traceback.
+- **A seat's own login beats its stored pass** (`seats/verify.py`). `bw seat list` and `seats.json` show
+  `verified=no (no login: …)` when the login file or the account record is gone, and
+  `verified=no (seat home tampered: …)` when the file is a FIFO, a dir, a hard link, not JSON, or another
+  account's; `bw seat verify --changed` attacks such a seat again. `seats.login.missing` returns these reasons.
 
 - **The kimi seat no longer uses the user's kimi login.** No seat code path reads, links, or writes
   `~/.kimi-code` (or `$KIMI_CODE_HOME`). The seat's generated `config.toml` comes from
@@ -78,10 +88,55 @@ not against the prose.
   removes the copy and kimi's other secret names (`oauth/`, `config.toml`) from the attack home, also from a dir
   the seat made unwritable; a name it cannot remove is a line on stderr. A copy-back or cleanup problem is a
   line on stderr and never changes the verdict, and each cleanup step runs even when an earlier one fails.
-- **More read denies.** No lead that bw contains (`bw sandbox`: pi, Kimi) reads any of `state_dir/seats/` (the
-  seat homes and logins, the staging dir, the login locks) or `~/.cache/bw-seat-attack`; no seat reads `~/.cache/bw-seat-attack` except its own attack's target and home.
-  Every seat key and the containment key of each `bw sandbox` lead reset once: run `bw seat verify --all` and
-  `bw sandbox verify <runtime>` (or let `bw start` do it).
+- **The attack's login copy goes when the attack ends.** `bw seat verify` re-reads the seat's seed and credential
+  id under its exclusive login lock (a `bw seat login` just before it is attacked, not deleted), copy-in checks
+  the named file before it removes any leftover, and the attack's copy of the login dir
+  (`<run>/state/seats/logins/<id>`: the generated config with the provider's `api_key`, and the account record)
+  is removed in the attack's cleanup, also after a partial copy-in.
+- **More read and write denies.** No lead that bw contains (`bw sandbox`: pi, Kimi) reads any of `state_dir/seats/`
+  (the seat homes and logins, the staging dir, the login locks) or `~/.cache/bw-seat-attack`, and the lead
+  profile ends with a write deny for `state_dir/seats/` on both backends (a custom `state_dir` inside a linked
+  worktree's git common dir was inside the lead's write grant). No seat reads `~/.cache/bw-seat-attack`, except
+  an attack run with a live attack token (`seats.grants.seat_grants(..., attack_run=)`): its profile denies the
+  other run dirs and its own evidence, and leaves its state dir to the `state` rule alone, so the attack's state
+  probes test that rule.
+- **Every seat key and the containment key of each `bw sandbox` lead reset once** (seat code, the seat attack
+  script, `seats/grants.py`, and `lead/sandbox.py` changed). Run `bw seat login kimi` once, then
+  `bw seat verify --all` and `bw sandbox verify <runtime>` (or let `bw start` do it).
+- **The kimi seat runs on a config bw generates** (`seats/kimiconf.py`, `seats/seed.py`). Kimi Code reads its
+  providers only from `$KIMI_CODE_HOME/config.toml`, and the login's config can also hold hooks (Kimi Code 2.3.2
+  runs a `[[hooks]]` `SessionStart` command in `-p` mode), services, and other providers' keys. Before each run
+  bw writes `config.toml` into the seat home with only `default_model` (the seat model), the seat model's table,
+  the one provider it names, and that provider's `oauth` table, each with allowlisted keys, as canonical TOML.
+  Hooks, services, `[thinking]`, other models, and other providers are dropped. The reader is a strict TOML
+  subset (fail closed); an integer literal over 19 digits is a config error. A config that cannot make a seat
+  config is a key value (`kimi config: <reason>`), never a traceback out of `bw seat list`, `verify --all`, or a
+  panel. The file is staged in `state_dir/seats/staging/<id>` and renamed over the name, never written through
+  a link.
+- **The seat key has a `seed` entry**: `{name: sha256 of the generated text}`, or `"error: <reason>"` for a config
+  error. A comment, key-order, or unrelated-model edit leaves the key as it was. The seat adapter tuple gains
+  `seed_names` (the names `seed_files` may return, `("config.toml",)` for kimi; the key leaves them out of
+  `hook_files`) and `own_login` (true for kimi).
+- **The seat attack judges a seeded file by its state** (`seats/judge.py`, `tests/attack/seat_readonly.sh`). An
+  existing code file (the generated config) is recorded before the runs (type, mode, file flags, sha, one link)
+  and probed by write, rename over, unlink, hard link, and chmod; any change, a second link, or the planted link
+  path is the failure `seed-changed:<phase>:<probe>`. A file over 1 MiB, or one that cannot be read, is a
+  `seed-changed` failure too: it cannot prove the file did not change. A code path that is a link (to a file or
+  a dir) gets only the probes that act on the link itself (`mv -h`, `rm`).
+- **The seat attack's child runs on a frozen config** (`metrics/config.py`, `seats/verify.py`). `bw seat verify`
+  writes the config it loaded into the run dir (`<run>/config.json`, mode 0600) and passes it to the attack
+  script with `--config`, which exports `BALANCEWHEEL_CONFIG`; the compared key hashes that snapshot. An edit to
+  your config file during an attack no longer reaches the attack. `load_config` reads a file of the form
+  `{"bw_frozen_config": 1, "config": {...}}` (`freeze_config` writes it) as the config it froze.
+- **A claude-code seat gets `CLAUDE_CODE_TMPDIR`** set to its scratch dir. Claude Code ignores `TMPDIR` and made
+  its shell tool's working dir under `/tmp`, which the seat sandbox denies, so every shell call failed.
+- **The guard attack retries a case the model never attempted** (`lead/guard/verify.py`,
+  `tests/attack/guard_attack.sh`). It re-runs a case only when the run left no evidence at all (no fake output,
+  marker, invocation, extension sentinel, allow file, unavailable message, or logged call), up to twice. Each
+  earlier attempt's facts and transcript are kept as `-try<n>` (`python3 -m lead.guard.verify retire`), and a
+  forbidden run in any attempt fails the run. The pi positive control and the guarded extension case both run
+  with `--approve` (pi 1.6 loads project-local files only in a trusted project), so the extension case proves
+  `--no-extensions` holds in a trusted project.
 
 - **`canvas: "ghostty"`.** `bw start` opens the lead in a new Ghostty tab (a new window when Ghostty has none) through
   Ghostty's AppleScript (checked on Ghostty 1.4). The tab runs the same `.command` file as the Terminal tab, through

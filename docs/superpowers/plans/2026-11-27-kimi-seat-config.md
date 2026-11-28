@@ -265,6 +265,14 @@ git commit -m "test: the kimi seat attack proves a user hook fires raw and not t
 - **S9. The user's ~/.kimi-code is never read or written by seat code.** Remove `_kimi_home`/`_kimi_logins` from the seat path; `credentials()` is empty for kimi; `login_missing` takes the state dir and checks the one named file with `lstat`. A test patches `open`/`os.open` to fail on any path under a fake `~/.kimi-code` during `seat_key`, a run, an attack setup, and `bw seat login`. The attack's `--lead-home` probe is the one allowed exception (name it in the test).
 - **S10. Docs.** Say the seat login is a separate OAuth session that may use the same account, and how to revoke it (log out the device in Kimi's account settings, delete `<state>/seats/logins/kimi`).
 
+- **Amended 2026-11-27 after the final review panel (binding over S4, S7, S8).** S4: a kimi run holds the login
+  lock EXCLUSIVE (not shared) from its credential check through the CLI's exit, and waits up to `LOCK_WAIT_S`
+  like the attack and the login. S7: `kimi login` runs in a new dir `<state>/seats/logins/.new-<id>-<hex>`, not in
+  the live login dir; everything (including `seat_config`) is validated there, and the login is published under
+  the exclusive lock by renames, old files removed only after the new ones are in place. S8: the run never
+  removes an entry of `credentials/` (it holds the lock, but kimi's own refresh temp file may be there); the
+  attack's copy-in removes leftovers only after it has read and checked the named file.
+
 ### Task 6: Docs, usage map, full suite, live verify
 
 **Files:**
