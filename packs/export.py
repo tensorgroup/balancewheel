@@ -500,7 +500,8 @@ def rewrite(text, entries):
     spans = scan(text)
     if spans.catalog is None or len(spans.items) != len(doc["catalog"]):
         raise PackError(_SCAN_DISAGREES)
-    newline = "\r\n" if "\r\n" in text[:spans.catalog[0]] else "\n"
+    # a file with any CRLF line ending gets a CRLF run, wherever the catalog sits in it
+    newline = "\r\n" if text.count("\r\n") else "\n"
     edits = [(spans.version[0], spans.version[1], json.dumps(new_version))]
     if run:
         start, end = spans.items[run[0]][0], spans.items[run[1] - 1][1]

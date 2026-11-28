@@ -249,9 +249,24 @@ class PackTextTests(unittest.TestCase):
                 self.assertEqual(text[s.version[1]:s.items[1][0]], new[n.version[1]:n.items[1][0]])
                 self.assertEqual(text[s.items[1][1]:], new[n.items[1][1]:])
                 self.assertEqual(json.loads(new[n.items[1][0]:n.items[1][1]]), export.entry_object(E1))
+                if label == "crlf":
+                    self.assertNotIn("\n", new.replace("\r\n", ""))
         self.assertIn('"timeout": 1.5', T)
         self.assertIn('"retries": 1e3', export.rewrite(T, [E1])[0])
         self.assertIn('"offset": -0', export.rewrite(T, [E1])[0])
+
+    def test_crlf_after_the_catalog_bracket_gives_a_crlf_run(self):   # review: count the whole file
+        doc = json.loads(T)
+        rest = json.dumps({k: v for k, v in doc.items() if k != "catalog"}, indent=2)[1:]
+        hand = [c for c in doc["catalog"] if "owner" not in c]
+        for label, catalog in {"empty": [], "hand entries": hand}.items():
+            with self.subTest(label):
+                body = json.dumps(catalog, indent=2)[1:-1] if catalog else ""
+                text = ('{"catalog": [' + body + '],' + rest).replace("\n", "\r\n")
+                self.assertNotIn("\r\n", text[:export.scan(text).catalog[0]])
+                new, *_ = export.rewrite(text, [E1])
+                self.assertNotIn("\n", new.replace("\r\n", ""))
+                self.assertEqual(json.loads(new)["catalog"][-1], export.entry_object(E1))
 
     def test_second_rewrite_is_byte_identical(self):
         once, *_ = export.rewrite(T, [E1])
@@ -315,8 +330,10 @@ class PackTextTests(unittest.TestCase):
                  "top unknown": T.replace('"schema": 2', '"schema": 2, "extra": 1'),
                  "version in an entry": T.replace('"owner": "bw"', '"owner": "bw", "version": "1.0.0"')}
         for label, bad in cases.items():
-            with self.subTest(label), self.assertRaises(export.PackError):
+            with self.subTest(label), self.assertRaises(export.PackError) as e:
                 export.rewrite(bad, [E1])
+            if label in ("Version", "Schema", "Owner"):
+                self.assertIn("a case variant of", str(e.exception))
         free = T.replace('"command": "true"', '"command": "true", "AnyKey": 1, "anykey": 2')
         self.assertEqual(export.rewrite(free, [E1])[2], "0.2.0")   # keys inside mcp.servers are free
 
@@ -329,6 +346,8 @@ class PackTextTests(unittest.TestCase):
             with self.subTest(label), self.assertRaises(export.PackError) as e:
                 export.rewrite(bad, [E1])
             self.assertNotIn("\n", str(e.exception))
+            if label == "long int":
+                self.assertIn("more than 4300 digits", str(e.exception))
         with self.assertRaises(export.PackError):
             export.rewrite(T, [dict(E1, notes="bad \ud800")])
 
