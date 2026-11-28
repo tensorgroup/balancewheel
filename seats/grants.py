@@ -13,13 +13,15 @@ import sys
 from lead.sandbox import SECRET_READS, Grants, _inside, _real, check_path, refuse_overlap
 
 # The secrets a seat never reads: every lead secret, plus the stores a lead may need and a reviewer
-# never does (registry tokens, git's credential store), agy's token file, and Kimi's oauth dir.
-SEAT_SECRET_READS = SECRET_READS + [".kimi-code/oauth", ".gemini/antigravity-cli/antigravity-oauth-token",
+# never does (registry tokens, git's credential store), agy's token file, and Kimi's oauth dir and
+# config (it holds every provider's api_key; a kimi seat reads only bw's generated copy in its own home).
+SEAT_SECRET_READS = SECRET_READS + [".kimi-code/oauth", ".kimi-code/config.toml",
+                                    ".gemini/antigravity-cli/antigravity-oauth-token",
                                     ".cargo/credentials", ".cargo/credentials.toml",  # crates.io tokens
                                     ".git-credentials", ".config/git/credentials",  # git's credential store
                                     ".npmrc", ".pypirc"]  # package registry tokens
 # Secrets under a runtime home that an env var moves: (env name, names under that dir).
-SECRET_ENV_HOMES = [("CODEX_HOME", ("auth.json",)), ("KIMI_CODE_HOME", ("credentials", "oauth"))]
+SECRET_ENV_HOMES = [("CODEX_HOME", ("auth.json",)), ("KIMI_CODE_HOME", ("credentials", "oauth", "config.toml"))]
 # A seat's read of the global git config: files only, so ~/.config/git/credentials stays unread.
 GIT_CONFIG_FILES = [".gitconfig", ".config/git/config", ".config/git/ignore", ".config/git/attributes"]
 

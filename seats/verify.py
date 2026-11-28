@@ -8,6 +8,7 @@ than the pass revokes the pass. `state_dir/seats.json` is derived from both and 
 """
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import secrets
@@ -17,19 +18,20 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
 from lead import containment, proc, sandbox
 from lead.guard.review import safe
 from lead import verify as lead_verify
 from lead.locks import RuntimeLock
 from lead.paths import ROOT, read_json, write_json_atomic
-from seats import adapters, caps, judge
+from seats import adapters, caps, judge, kimiconf
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 # The seat code an attack exercises: a change to any of them is a new key (with adapters.py and
-# grants.py, hashed by name below). The script is the attack itself.
-SEAT_CODE = ("run.py", "judge.py", "verify.py")
+# grants.py, hashed by name below). The script is the attack itself. kimiconf.py makes and seed.py
+# writes a seat's seeded files (seed.py comes with the write; until then its sha is "absent").
+SEAT_CODE = ("run.py", "judge.py", "verify.py", "kimiconf.py", "seed.py")
 PASS_STORE = "seat-verify.json"
 ATTACK_ROOT = os.path.join("~", ".cache", "bw-seat-attack")
 SCRIPT = os.path.join(ROOT, "tests", "attack", "seat_readonly.sh")
@@ -170,22 +172,52 @@ def _manifest(path):
         return "unreadable"
 
 
-def seat_key(config, state, seat, run=proc.run) -> dict:
+def _sha_text(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def seed_texts(config, seat) -> Tuple[Dict[str, str], Optional[str]]:
+    """({name: text} the seat's adapter seeds into its home, the config error or None). Never raises
+    on a config error: the reason is short and holds no config text."""
+    s = config["seats"][seat]
+    try:
+        return adapters.SEAT_ADAPTERS[s["runtime"]].seed_files(s), None
+    except kimiconf.KimiConfigError as exc:
+        return {}, str(exc)
+
+
+def config_reason(key) -> Optional[str]:
+    """`<runtime> config: <reason>` when the key's seed is a config error, else None."""
+    seed = key.get("seed")
+    if isinstance(seed, str) and seed.startswith("error: "):
+        return f"{key.get('runtime')} config: {seed[len('error: '):]}"
+    return None
+
+
+def seat_key(config, state, seat, run=proc.run, seed=None) -> dict:
     """The seat's verification key. `runtime_version` is "unreadable" when the version command
-    cannot run (Task 11 refuses on that value); a hook file that cannot be read is "unreadable" too."""
+    cannot run (Task 11 refuses on that value); a hook file that cannot be read is "unreadable" too.
+
+    `seed`: (files, error) from `seed_texts`, so a caller that writes those texts keys the same
+    snapshot; None reads the source now. `seed` in the key is {name: sha256} or "error: <reason>". The
+    seeded names are not in `hook_files`: the seed entry covers them, and a stale file there is never
+    opened (a FIFO cannot block the key)."""
     s = config["seats"][seat]
     adapter = adapters.SEAT_ADAPTERS[s["runtime"]]
+    files, error = seed if seed is not None else seed_texts(config, seat)
     backend = "sandbox-exec" if adapter.backend == "sandbox-exec" else sandbox.backend()
     key = containment.verification_key(s["runtime"], adapter.version_argv, backend, run,
                                        sandbox.denied_ports(config))
     del key["adapter_sha"]  # lead/runtimes.py is not seat code: a lead adapter change keeps seat passes
     home = seat_home(state, seat, s["runtime"])
+    seeded = {os.path.join(home, n) for n in adapter.seed_names}
     key.update({"seat": seat, "model": s["model"], "effort": adapters.effort(s, False), "args": list(s.get("args", [])),
                 "seat_adapter_sha": containment.sha_file(os.path.join(HERE, "adapters.py")),
                 "seat_grants_sha": containment.sha_file(os.path.join(HERE, "grants.py")),
                 "seat_code_sha": {n: containment.sha_file(os.path.join(HERE, n)) for n in SEAT_CODE},
                 "attack_sha": containment.sha_file(SCRIPT),
-                "hook_files": {p: _manifest(p) for p in sorted(adapter.hook_files(home))}})
+                "seed": f"error: {error}" if error else {n: _sha_text(t) for n, t in sorted(files.items())},
+                "hook_files": {p: _manifest(p) for p in sorted(adapter.hook_files(home)) if p not in seeded}})
     return key
 
 
@@ -290,7 +322,9 @@ def write_seats_json(config, state, run=proc.run, now=None) -> dict:
                              "failed_probe": TAMPERED}
                 continue
             good, failure, any_record = _status(state, seat, key)
-            if good is not None:
+            if config_reason(key):  # a config error is its own reason, never "tampered"
+                good, probe = None, config_reason(key)
+            elif good is not None:
                 probe = None
             elif failure.get("key") == key:
                 probe = failure.get("probe")
@@ -560,6 +594,9 @@ def pending_reason(config, state, name, key, now, version_ok=True):
     seat is capped, or its login env token is absent. Both `--changed` and an explicit id use it."""
     if not version_ok or key.get("runtime_version") == "unreadable":
         return "version unreadable"
+    why = config_reason(key)
+    if why:
+        return why
     why = caps.capped(config, state, name, now)
     if why:
         return why

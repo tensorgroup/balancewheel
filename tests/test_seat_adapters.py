@@ -8,9 +8,10 @@ from pathlib import Path
 from lead import sandbox
 from lead.codepaths import KIMI_CODE, PI_CODE
 from metrics import config
-from seats import adapters, grants
+from seats import adapters, grants, kimiconf
 
 FIXTURES = Path(__file__).parent / "fixtures" / "seats"
+KIMI_FIXTURE = Path(__file__).parent / "fixtures" / "kimi"
 # Task 2's recorded values (docs/reference-implementation.md, "Seat runtimes under `bw seat`").
 RECORDED_PERMISSION_FLAG = {"codex": ["--dangerously-bypass-approvals-and-sandbox"],
                             "claude-code": ["--permission-mode", "bypassPermissions"],
@@ -708,6 +709,37 @@ class Kimi(unittest.TestCase):
             os.symlink(os.path.join(d, "missing"), os.path.join(d, ".kimi-code", "mcp.json"))
             self.assertEqual(self.ad.project_code(d), [os.path.join(d, ".kimi-code", "mcp.json")])
 
+    def test_seed_files_are_the_seat_config_of_the_user_source(self):
+        src = (KIMI_FIXTURE / "config.toml").read_text()
+        seat = dict(self.SEAT, model="kimi-code/fixture-pro")
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "config.toml").write_text(src)
+            with mock.patch.dict(os.environ, {"KIMI_CODE_HOME": d}):
+                self.assertEqual(self.ad.seed_files(seat), {"config.toml": kimiconf.seat_config(src, seat["model"])})
+        with tempfile.TemporaryDirectory() as home:  # no KIMI_CODE_HOME: ~/.kimi-code/config.toml
+            os.makedirs(os.path.join(home, ".kimi-code"))
+            Path(home, ".kimi-code", "config.toml").write_text(src)
+            env = {k: v for k, v in os.environ.items() if k != "KIMI_CODE_HOME"}
+            with mock.patch.dict(os.environ, dict(env, HOME=home), clear=True):
+                self.assertEqual(list(self.ad.seed_files(seat)), ["config.toml"])
+
+    def test_seed_files_missing_source_raises(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"KIMI_CODE_HOME": d}):
+            with self.assertRaises(kimiconf.KimiConfigError):
+                self.ad.seed_files(dict(self.SEAT, model="kimi-code/fixture-pro"))
+
+    def test_seed_names_declared_and_write_denied(self):  # R3
+        self.assertEqual(self.ad.seed_names, ("config.toml",))
+        src = (KIMI_FIXTURE / "config.toml").read_text()
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "config.toml").write_text(src)
+            with mock.patch.dict(os.environ, {"KIMI_CODE_HOME": d}):
+                names = set(self.ad.seed_files(dict(self.SEAT, model="kimi-code/fixture-pro")))
+        self.assertEqual(names, set(self.ad.seed_names))
+        deny = self.ad.grants(self.SEAT, HOME).deny_write
+        for n in names:
+            self.assertIn(os.path.join(HOME, n), deny)
+
     def test_static_fields(self):
         self.assertEqual(self.ad.version_argv, ["kimi", "--version"])
         self.assertEqual(self.ad.ignore_flags, [])
@@ -879,6 +911,13 @@ class Registry(unittest.TestCase):
         for name, ad in adapters.SEAT_ADAPTERS.items():
             for field in adapters.SeatAdapter._fields:
                 self.assertIsNotNone(getattr(ad, field), f"{name}.{field}")
+
+    def test_only_kimi_seeds(self):
+        for name, ad in adapters.SEAT_ADAPTERS.items():
+            if name == "kimi":
+                continue
+            self.assertEqual(ad.seed_files({"runtime": name, "model": "m"}), {}, name)
+            self.assertEqual(ad.seed_names, (), name)
 
 
 if __name__ == "__main__":

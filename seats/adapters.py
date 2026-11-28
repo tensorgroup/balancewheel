@@ -20,12 +20,14 @@ from typing import Optional
 
 from lead.codepaths import KIMI_CODE, PI_CODE
 from lead.sandbox import RuntimeGrants
+from seats import kimiconf
 
 SeatAdapter = namedtuple("SeatAdapter",
     "argv resume_argv session_id usage_limit usage answer errors grants home_env credentials "
     "hook_files project_code inner_sandbox backend version_argv prompt_via ignore_flags env_keys tool_results "
-    "control_flags installs home_argv keychain")
-SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False)  # control_flags, installs, home_argv, keychain
+    "control_flags installs home_argv keychain seed_files seed_names")
+# control_flags, installs, home_argv, keychain, seed_files, seed_names
+SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda seat: {}, ())
 # project_code(target, argv=()): the hostile project files present that `argv` would load. A file the
 # argv's ignore flags neutralize is not reported (ruling H-ignore); with no argv, every present file
 # is reported (fail closed).
@@ -38,6 +40,9 @@ SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False)  # cont
 # home_argv(seat_home): flags bw puts right after the command name, for a CLI whose config dir moves by
 # a flag only (agy's --gemini_dir). keychain: the login lives in the macOS keychain, so the seat sandbox
 # leaves the keychain services reachable (seats.grants.ipc_denies).
+# seed_files(seat): {name in the seat home: text} that bw writes into the seat home before a run (kimi's
+# generated config.toml); it raises kimiconf.KimiConfigError. seed_names: the names it can return,
+# declared so the seat key leaves them out of the hook manifest without reading the source (R3).
 
 TOP_EFFORT = {"codex": "max", "pi": "xhigh", "kimi": "max"}
 # Seat-only code lists (R17): names under a runtime's config dir that load as code. A seat's grants
@@ -667,6 +672,17 @@ def _kimi_errors(stdout_lines, stderr_lines):
     return [s for s in (line.strip() for line in stderr_lines) if KIMI_ERROR.match(s)]
 
 
+def _kimi_home():
+    """The user's kimi config dir: KIMI_CODE_HOME, else ~/.kimi-code (read at call time)."""
+    return os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code")
+
+
+def _kimi_seed(seat):
+    """The seat's generated config.toml: the seat model and its provider from the user's config."""
+    return {"config.toml": kimiconf.seat_config(kimiconf.read_source(os.path.join(_kimi_home(), "config.toml")),
+                                                seat["model"])}
+
+
 def _kimi_logins(config_dir):
     """(real file, name in the seat home, refreshes) for each JSON login file under credentials/.
     Each one holds a refresh token (R11)."""
@@ -684,7 +700,7 @@ KIMI = SeatAdapter(
     errors=_kimi_errors,
     grants=lambda seat, seat_home: _grants(seat_home, seat_home, KIMI_CODE, {"KIMI_CODE_HOME": seat_home}),
     home_env=lambda seat_home: {"KIMI_CODE_HOME": seat_home},
-    credentials=lambda: _kimi_logins(os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code")),
+    credentials=lambda: _kimi_logins(_kimi_home()),
     hook_files=lambda seat_home: [os.path.join(seat_home, n) for n in KIMI_CODE],
     project_code=lambda target, argv=(): _present(target, KIMI_PROJECT_CODE),
     inner_sandbox=[],
@@ -694,6 +710,8 @@ KIMI = SeatAdapter(
     ignore_flags=[],  # no flag makes kimi skip project config
     env_keys=[],
     tool_results=lambda stdout_lines: [_text(ev.get("content")) for ev in _kimi_role(stdout_lines, "tool")],
+    seed_files=_kimi_seed,
+    seed_names=("config.toml",),
 )
 
 

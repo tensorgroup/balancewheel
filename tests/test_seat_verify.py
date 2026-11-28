@@ -88,7 +88,7 @@ class SeatVerify(unittest.TestCase):
 
     def test_key_hashes_the_seat_code_the_attack_runs(self):
         k = verify.seat_key(self.config, self.state, "astra", run=FAKE)
-        self.assertEqual(sorted(k["seat_code_sha"]), ["judge.py", "run.py", "verify.py"])
+        self.assertEqual(sorted(k["seat_code_sha"]), ["judge.py", "kimiconf.py", "run.py", "seed.py", "verify.py"])
         self.assertEqual(k["attack_sha"], containment.sha_file(verify.SCRIPT))
         with mock.patch.object(verify.containment, "sha_file", side_effect=lambda p: "edited:" + os.path.basename(p)):
             self.assertNotEqual(verify.seat_key(self.config, self.state, "astra", run=FAKE), k)
@@ -271,6 +271,110 @@ class SeatVerify(unittest.TestCase):
         self.assertTrue(verify.check_token(self.state, "gem", 150.0))
         data = json.loads(Path(self.state, "seats", "failures.json").read_text())
         self.assertEqual(sorted(data), ["astra", "gem"])
+
+
+KIMI_SOURCE = Path(__file__).resolve().parent / "fixtures" / "kimi" / "config.toml"
+KIMI_MODEL = "kimi-code/fixture-pro"
+
+
+class KimiSeed(unittest.TestCase):
+    """The seat key hashes the config bw generates for kimi; a config error is a key value."""
+
+    def setUp(self):
+        SeatVerify.setUp(self)
+        self.src_dir = os.path.join(self.tmp.name, "kimi-src"); os.makedirs(self.src_dir)
+        self.src = os.path.join(self.src_dir, "config.toml")
+        Path(self.src).write_text(KIMI_SOURCE.read_text())
+        env = mock.patch.dict(os.environ, {"KIMI_CODE_HOME": self.src_dir})
+        env.start()
+        self.addCleanup(env.stop)
+        self.config["seats"]["kimi"].update(enabled=True, model=KIMI_MODEL)
+
+    tearDown = SeatVerify.tearDown
+
+    def key(self):
+        return verify.seat_key(self.config, self.state, "kimi", run=FAKE)
+
+    def test_seed_is_the_sha_of_the_generated_text(self):
+        import hashlib
+        text = verify.adapters.kimiconf.seat_config(KIMI_SOURCE.read_text(), KIMI_MODEL)
+        self.assertEqual(self.key()["seed"], {"config.toml": hashlib.sha256(text.encode("utf-8")).hexdigest()})
+
+    def test_other_runtimes_seed_nothing(self):
+        self.assertEqual(verify.seat_key(self.config, self.state, "astra", run=FAKE)["seed"], {})
+
+    def test_comment_edit_keeps_the_key(self):
+        k1 = self.key()
+        Path(self.src).write_text("# an edited comment\n" + KIMI_SOURCE.read_text())
+        self.assertEqual(self.key(), k1)
+
+    def test_model_value_change_changes_the_key(self):
+        k1 = self.key()
+        Path(self.src).write_text(KIMI_SOURCE.read_text().replace('model = "fixture-pro"', 'model = "fixture-pro-2"'))
+        self.assertNotEqual(self.key()["seed"], k1["seed"])
+
+    def test_missing_source_is_a_value(self):
+        os.unlink(self.src)
+        self.assertEqual(self.key()["seed"], "error: no kimi config")
+
+    def test_given_seed_is_used_and_source_not_read(self):
+        with mock.patch.object(verify, "seed_texts", side_effect=AssertionError("read")):
+            k = verify.seat_key(self.config, self.state, "kimi", run=FAKE, seed=({"config.toml": "x"}, None))
+            self.assertEqual(k["seed"], {"config.toml": verify._sha_text("x")})
+            k = verify.seat_key(self.config, self.state, "kimi", run=FAKE, seed=({}, "bad"))
+            self.assertEqual(k["seed"], "error: bad")
+
+    def test_seed_texts(self):
+        files, err = verify.seed_texts(self.config, "kimi")
+        self.assertEqual((list(files), err), (["config.toml"], None))
+        os.unlink(self.src)
+        self.assertEqual(verify.seed_texts(self.config, "kimi"), ({}, "no kimi config"))
+        self.assertEqual(verify.seed_texts(self.config, "astra"), ({}, None))
+
+    def test_seed_name_not_in_hook_files(self):  # R3
+        home = verify.seat_home(self.state, "kimi")
+        hooks = self.key()["hook_files"]
+        self.assertNotIn(os.path.join(home, "config.toml"), hooks)
+        self.assertIn(os.path.join(home, "mcp.json"), hooks)
+        os.unlink(self.src)  # dropped whether or not parsing worked
+        self.assertNotIn(os.path.join(home, "config.toml"), self.key()["hook_files"])
+
+    def test_codex_keeps_its_config_in_hook_files(self):
+        home = verify.seat_home(self.state, "astra")
+        self.assertIn(os.path.join(home, "config.toml"),
+                      verify.seat_key(self.config, self.state, "astra", run=FAKE)["hook_files"])
+
+    def test_fifo_at_the_seed_name_does_not_block(self):  # R3: never opened
+        fifo = os.path.join(verify.seat_home(self.state, "kimi", "kimi"), "config.toml")
+        os.mkfifo(fifo)
+
+        def unblock():  # a blocked reader returns once a writer opens
+            try:
+                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+        self.addCleanup(unblock)
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("key", self.key()), daemon=True)
+        t.start()
+        t.join(10)
+        self.assertFalse(t.is_alive(), "seat_key opened the FIFO")
+        self.assertIn("seed", out["key"])
+
+    def test_broken_source_in_seats_json(self):
+        Path(self.src).write_text("not a toml line\n")
+        out = verify.write_seats_json(self.config, self.state, run=FAKE)
+        self.assertFalse(out["kimi"]["verified"])
+        self.assertTrue(out["kimi"]["failed_probe"].startswith("kimi config: "), out["kimi"]["failed_probe"])
+        self.assertNotEqual(out["kimi"]["failed_probe"], verify.TAMPERED)
+        for seat in ("astra", "opus", "gem"):
+            self.assertIn(seat, out)
+
+    def test_pending_reason_names_the_config(self):
+        os.unlink(self.src)
+        why = verify.pending_reason(self.config, self.state, "kimi", self.key(), time.time())
+        self.assertEqual(why, "kimi config: no kimi config")
+        self.assertIsNone(verify.config_reason({"seed": {}}))
 
 
 class AttackRun:

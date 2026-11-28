@@ -262,11 +262,22 @@ class SeatGrants(unittest.TestCase):
             g = self.grants()
         self.assertIn(str(moved / "auth.json"), secrets)
         self.assertIn(str(kimi / "credentials"), secrets)
+        self.assertIn(str(kimi / "config.toml"), secrets)  # R6: the seat reads only bw's copy
         for p in (moved / "sessions", moved / "history.jsonl", kimi / "sessions", kimi / "user-history"):
             self.assertIn(str(p), g.deny_read)
         for name in (".git-credentials", ".config/git/credentials", ".npmrc", ".pypirc",
-                     ".gemini/antigravity-cli/antigravity-oauth-token", ".kimi-code/oauth"):
+                     ".gemini/antigravity-cli/antigravity-oauth-token", ".kimi-code/oauth", ".kimi-code/config.toml"):
             self.assertIn(name, grants.SEAT_SECRET_READS)
+        self.assertIn(("KIMI_CODE_HOME", ("credentials", "oauth", "config.toml")), grants.SECRET_ENV_HOMES)
+
+    def test_kimi_source_config_denied_own_seat_copy_readable(self):  # R6
+        fake_home = self.root / "user"; fake_home.mkdir()
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "KIMI_CODE_HOME": self.home}):
+            g = self.grants()
+        extra = "".join(g.extra)
+        self.assertIn(f'(deny file-read* (subpath "{fake_home / ".kimi-code" / "config.toml"}"))', extra)
+        # The seat's own copy stays readable: grants leave secrets inside the seat home out of the read denies.
+        self.assertNotIn(f'(deny file-read* (subpath "{os.path.join(self.home, "config.toml")}"))', extra)
 
     def test_seat_only_secrets_denied_in_both_profiles(self):
         fake_home = self.root / "user"; fake_home.mkdir()
@@ -275,7 +286,7 @@ class SeatGrants(unittest.TestCase):
             belt = sandbox.seatbelt_profile(g, self.scratch)
             nono = "".join(sandbox.nono_profile(g, self.scratch)["unsafe_macos_seatbelt_rules"])
         for name in (".npmrc", ".pypirc", ".git-credentials", ".config/git/credentials", ".cargo/credentials",
-                     ".kimi-code/oauth", ".gemini/antigravity-cli/antigravity-oauth-token"):
+                     ".kimi-code/oauth", ".kimi-code/config.toml", ".gemini/antigravity-cli/antigravity-oauth-token"):
             deny = f'(deny file-read* (subpath "{fake_home / name}"))'
             self.assertIn(deny, belt, name)
             self.assertIn(deny, nono, name)
