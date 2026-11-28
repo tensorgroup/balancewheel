@@ -99,7 +99,7 @@ def _link_path(path, src, check, records, say, not_link_msg):
             else:
                 say(f"ok {path} (not recorded: not an absolute link to {src})")
             return False
-        say(f"refusing {path}: links to {os.readlink(path)}")
+        say(f"refusing {path}: links to {os.readlink(path)}; move it aside to link {os.path.basename(path)}")
         return True
     if os.path.lexists(path):
         say(f"refusing {path}: {not_link_msg}")
@@ -263,7 +263,7 @@ def link_commands(root=ROOT, home=None, state=None, check=False):
         open_dir = os.path.join(home, BIN_DIR)
         for name in usable:
             failed |= _link_path(os.path.join(open_dir, name), os.path.realpath(os.path.join(bin_dir, name)),
-                                 check, records, say, "not a link; another program may own it")
+                                 check, records, say, "not a link; another program may own it; move it aside or link it by hand")
 
     failed |= _cleanup(records, {open_dir} if open_dir else set(), os.path.realpath(bin_dir),
                        os.path.exists, check, say)

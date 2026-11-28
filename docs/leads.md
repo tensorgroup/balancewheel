@@ -328,8 +328,8 @@ once for each bw-contained lead runtime.
    link it did not make (another program may own a `bw`), a symlinked `~/.local` or `~/.local/bin`,
    and a command that leaves the clone. `bw setup commands --check` writes nothing and exits 1
    while a link is missing. It records its links in `links.json` with the skill links and removes
-   only a recorded link whose command is gone from the clone. Update with `git -C ~/.local/share/balancewheel pull`. A clone you develop
-   balancewheel in stays separate. `bw` needs Python 3.9+; a guarded pi lead also needs
+   only a recorded link whose command is gone from the clone. Update it with
+   `git -C ~/.local/share/balancewheel pull`. A clone you develop balancewheel in stays separate. `bw` needs Python 3.9+; a guarded pi lead also needs
    Node 22.6+.
 2. **Link the user skills.** Run `bw setup skills`. It links each directory under the clone's
    `skills/` that holds a `SKILL.md` into `~/.claude/skills` and `~/.agents/skills` (Codex CLI

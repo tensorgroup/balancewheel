@@ -351,7 +351,7 @@ class CommandsTest(Base):
         spit(os.path.join(self.bin, "bw"), "#!/bin/sh\necho other\n")
         code, lines = self.run_cmds()
         self.assertEqual(code, 1)
-        self.assertIn(f"bw setup commands: refusing {self.bin}/bw: not a link; another program may own it", lines)
+        self.assertIn(f"bw setup commands: refusing {self.bin}/bw: not a link; another program may own it; move it aside or link it by hand", lines)
         self.assertEqual(slurp(os.path.join(self.bin, "bw")), "#!/bin/sh\necho other\n")
         self.assertFalse(os.path.islink(os.path.join(self.bin, "bw")))
         self.assertEqual(os.readlink(os.path.join(self.bin, "bw-statusline")), self.csrc("bw-statusline"))
@@ -364,7 +364,7 @@ class CommandsTest(Base):
         os.symlink(other, os.path.join(self.bin, "bw"))
         code, lines = self.run_cmds()
         self.assertEqual(code, 1)
-        self.assertIn(f"bw setup commands: refusing {self.bin}/bw: links to {other}", lines)
+        self.assertIn(f"bw setup commands: refusing {self.bin}/bw: links to {other}; move it aside to link bw", lines)
         self.assertEqual(os.readlink(os.path.join(self.bin, "bw")), other)
 
     def test_refuses_symlinked_bin_dir(self):
@@ -400,6 +400,46 @@ class CommandsTest(Base):
         self.assertFalse(os.path.lexists(os.path.join(self.bin, "bw-statusline")))
         self.assertTrue(os.path.exists(os.path.join(self.bin, "mine")))
         self.assertTrue(os.path.islink(os.path.join(self.bin, "bw")))
+
+    def test_keeps_recorded_dangling_link_outside_clone_bin(self):
+        gone = os.path.join(self.t, "elsewhere", "bw")
+        os.makedirs(self.bin)
+        os.symlink(gone, os.path.join(self.bin, "bw"))
+        os.makedirs(self.state)
+        spit(os.path.join(self.state, "links.json"),
+             json.dumps({"v": 1, "links": {os.path.join(self.bin, "bw"): gone}}))
+        code, lines = self.run_cmds()
+        self.assertEqual(os.readlink(os.path.join(self.bin, "bw")), gone)
+        self.assertFalse(any("removed stale" in l for l in lines), lines)
+        self.assertEqual(self.records()["links"].get(os.path.join(self.bin, "bw")), gone)
+
+    def test_symlinked_clone_bin_is_refused(self):
+        real = os.path.join(self.t, "realbin")
+        os.rename(os.path.join(self.root, "bin"), real)
+        os.symlink(real, os.path.join(self.root, "bin"))
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[0], f"bw setup commands: refusing {self.root}/bin: a symlink")
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".local")))
+
+    def test_source_outside_clone_is_refused(self):
+        out = os.path.join(self.t, "outside", "bw")
+        spit(out, "x\n")
+        os.unlink(os.path.join(self.root, "bin", "bw"))
+        os.symlink(out, os.path.join(self.root, "bin", "bw"))
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 1)
+        self.assertIn("bw setup commands: refusing command bw: resolves outside the clone", lines)
+        self.assertFalse(os.path.lexists(os.path.join(self.bin, "bw")))
+        self.assertTrue(os.path.islink(os.path.join(self.bin, "bw-statusline")))
+
+    def test_dangling_link_at_bw_is_refused_and_unchanged(self):
+        os.makedirs(self.bin)
+        os.symlink(os.path.join(self.t, "nowhere"), os.path.join(self.bin, "bw"))
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 1)
+        self.assertTrue(any(f"refusing {self.bin}/bw: links to " in l and "move it aside to link bw" in l for l in lines), lines)
+        self.assertEqual(os.readlink(os.path.join(self.bin, "bw")), os.path.join(self.t, "nowhere"))
 
     def test_skills_and_commands_share_one_record(self):
         self.run_links()
