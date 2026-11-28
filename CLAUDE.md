@@ -37,7 +37,8 @@ attack-tests a lead runtime (spends model quota; not part of `unittest discover`
 the evidence record, review, and verification; `tests/attack/guard_attack.sh` attacks it
 (also spends model quota). `seats/` holds `bw seat`: the adapters (`adapters.py`), the brief
 (`brief.py`), sessions and caps (`sessions.py`, `caps.py`), one run (`run.py`), verification
-state and the attack judge (`verify.py`, `judge.py`), and the command line (`cli.py`);
+state and the attack judge (`verify.py`, `judge.py`), a kimi seat's generated config (`kimiconf.py`),
+seeded files in a seat home (`seed.py`), a seat's own login (`login.py`), and the command line (`cli.py`);
 `tests/attack/seat_readonly.sh` attacks it (also spends model quota). `panel/` holds `bw panel`:
 the seat briefs (`templates/`, `render.py`), the worker that runs round 1 (`run.py`), merging
 and counts (`merge.py`), the record (`record.py`), state and the lead's view (`state.py`), request
