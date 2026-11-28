@@ -97,9 +97,9 @@ system-wide. Everything is under your home directory. Other systems need their o
 setup, and every seat must still pass `bw seat verify`.
 
 **Ask your agent:** "Set up balancewheel from github.com/tensorgroup/balancewheel."
-Your agent follows the `bw-setup` skill. It backs up your files first, shows you a merge plan,
-and waits for your yes before it writes. It reports done only when each seat passed an attack
-test.
+Your agent follows the `bw-setup` skill. It clones balancewheel, then backs up your files
+before it changes them. It shows you a merge plan and waits for your yes before it writes. It
+reports done only when each seat passed an attack test.
 
 <details>
 <summary>Do it by hand</summary>
@@ -204,7 +204,8 @@ than the CLI's own login:
 
 Keep each token in the OS keychain, or in a file with mode 600 that your shell profile reads.
 Do not write a token into the shell profile itself, because many programs read that file.
-The lead that `bw start` opens runs in a new terminal, so it reads the token from there.
+The lead that `bw start` opens runs in a new terminal. That terminal gets the token only
+through your shell profile.
 Details: [seat logins](docs/leads.md#start-leading-first-run). Then
 attack-test every seat:
 
