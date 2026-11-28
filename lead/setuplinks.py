@@ -201,19 +201,30 @@ def link_skills(root=ROOT, home=None, state=None, check=False):
     for name in dangling_skills(root):
         say(f"refusing skill {name}: a symlink that is not a skill")
         failed = True
-    with _records_lock(state, check):
+    lock = _records_lock(state, check, say)
+    if lock is None:
+        say(f"source {skills_dir}")
+        return 1, out
+    with lock:
         failed |= _link_skills(root, home, state, check, names, skills_dir, say)
     say(f"source {skills_dir}")
     return (1 if failed else 0), out
 
 
-def _records_lock(state, check):
-    """The state dir's lock around a read-modify-write of links.json. --check writes nothing, so it takes none
-    (taking it would make the state dir)."""
+def _records_lock(state, check, say):
+    """The state dir's lock around a read-modify-write of links.json, already taken, or None after one
+    "cannot write" line when the state dir cannot hold it (unwritable, or a file at its path): the same line
+    and exit code as `_save_records`. --check writes nothing, so it takes none (taking it would make the state dir)."""
+    held = contextlib.ExitStack()
     if check:
-        return contextlib.nullcontext()
-    os.makedirs(state, mode=0o700, exist_ok=True)
-    return locked_dir(os.path.join(state, "links.lock.d"))  # both setup commands update the same file
+        return held
+    try:
+        os.makedirs(state, mode=0o700, exist_ok=True)
+        held.enter_context(locked_dir(os.path.join(state, "links.lock.d")))  # both setup commands update the same file
+    except OSError as e:
+        say(f"cannot write {os.path.join(state, LINKS_FILE)}: {e.strerror or e}")
+        return None
+    return held
 
 
 def _link_skills(root, home, state, check, names, skills_dir, say):
@@ -269,7 +280,6 @@ def link_commands(root=ROOT, home=None, state=None, check=False):
         out.append(CMD_PREFIX + msg)
 
     bin_dir = os.path.join(root, "bin")
-    real_root = os.path.realpath(root)
     if os.path.islink(bin_dir):
         say(f"refusing {bin_dir}: a symlink")
         say(f"source {bin_dir}")
@@ -277,8 +287,8 @@ def link_commands(root=ROOT, home=None, state=None, check=False):
     usable = []
     for name in COMMANDS:
         f = os.path.join(bin_dir, name)
-        if os.path.islink(f) and not _inside(f, real_root):
-            say(f"refusing command {name}: resolves outside the clone")
+        if os.path.islink(f):  # the rule for a skill: a link, even into the clone, is never a source
+            say(f"refusing command {name}: a symlink")
             failed = True
         elif not os.path.isfile(f):
             say(f"refusing command {name}: {f} is missing")
@@ -288,7 +298,11 @@ def link_commands(root=ROOT, home=None, state=None, check=False):
     if not usable:
         say(f"source {bin_dir}")
         return 1, out
-    with _records_lock(state, check):
+    lock = _records_lock(state, check, say)
+    if lock is None:
+        say(f"source {bin_dir}")
+        return 1, out
+    with lock:
         failed |= _link_commands(home, state, check, usable, bin_dir, say)
     say(f"source {bin_dir}")
     return (1 if failed else 0), out

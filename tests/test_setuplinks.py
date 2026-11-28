@@ -145,6 +145,24 @@ class LinkTest(Base):
         self.assertEqual(code, 1)
         self.assertEqual(len([l for l in lines if "cannot write" in l]), 1, lines)
 
+    def test_an_unwritable_state_dir_is_one_line(self):   # B5: the lock used to raise a traceback
+        spit(self.state, "a file where the state dir goes\n")
+        for label, run in (("skills", self.run_links),
+                           ("commands", lambda: setuplinks.link_commands(root=self.root, home=self.home, state=self.state))):
+            if label == "commands":
+                for n in setuplinks.COMMANDS:
+                    spit(os.path.join(self.root, "bin", n), "#!/bin/sh\n")
+            with self.subTest(label):
+                code, lines = run()
+                self.assertEqual(code, 1)
+                bad = [l for l in lines if "cannot write" in l]
+                self.assertEqual(bad, [l for l in lines if os.path.join(self.state, "links.json") in l], lines)
+                self.assertEqual(len(bad), 1, lines)
+                self.assertTrue(lines[-1].endswith("source " + os.path.join(self.root, "skills" if label == "skills" else "bin")))
+                for d in (".claude", ".agents", ".local"):
+                    self.assertFalse(os.path.lexists(os.path.join(self.home, d)), "nothing linked without the lock")
+                self.assertEqual(slurp(self.state), "a file where the state dir goes\n")
+
     def test_keeps_other_skills(self):
         mine = os.path.join(self.home, ".claude", "skills", "mine", "SKILL.md")
         spit(mine, "mine\n")
@@ -481,8 +499,19 @@ class CommandsTest(Base):
         os.symlink(out, os.path.join(self.root, "bin", "bw"))
         code, lines = self.run_cmds()
         self.assertEqual(code, 1)
-        self.assertIn("bw setup commands: refusing command bw: resolves outside the clone", lines)
+        self.assertIn("bw setup commands: refusing command bw: a symlink", lines)
         self.assertFalse(os.path.lexists(os.path.join(self.bin, "bw")))
+        self.assertTrue(os.path.islink(os.path.join(self.bin, "bw-statusline")))
+
+    def test_a_symlink_source_inside_the_clone_is_refused(self):   # B6: the same rule as a skill
+        os.unlink(os.path.join(self.root, "bin", "bw"))
+        spit(os.path.join(self.root, "lead", "bw-real"), "#!/bin/sh\n")
+        os.symlink(os.path.join(self.root, "lead", "bw-real"), os.path.join(self.root, "bin", "bw"))
+        code, lines = self.run_cmds()
+        self.assertEqual(code, 1)
+        self.assertIn("bw setup commands: refusing command bw: a symlink", lines)
+        self.assertFalse(os.path.lexists(os.path.join(self.bin, "bw")))
+        self.assertNotIn(os.path.join(self.bin, "bw"), self.records()["links"])
         self.assertTrue(os.path.islink(os.path.join(self.bin, "bw-statusline")))
 
     def test_dangling_link_at_bw_is_refused_and_unchanged(self):
