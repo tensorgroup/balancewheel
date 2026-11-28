@@ -410,6 +410,16 @@ not against the prose.
 
 ### Fixed
 
+- **`bw sandbox verify` runs the attack once more when the model declined it** (`lead/verify.py`). On
+  2026-11-28 a pi lead's model declined the containment attack prompt two starts in a row, so no pass was
+  recorded and every `bw start` tested again. When the first run ends with only the refusal names
+  (`too-few-os-denials`, `inside-write-or-commit-failed`), bw runs it again at once, under the same lock rules.
+  A pass on the second try is recorded and says "(the model declined the first try)"; a second refusal says
+  "(the model declined twice)". A real failure never runs again. `lead/verify.py` is not in the containment
+  key, so no pass resets.
+- **The lead protocol tells a lead to give a plain shell step to a cheaper helper** (`lead/protocol/checkpoint.md`).
+  When a step is only a shell command and its result (a test run, a verify, a pull, a wait), and the runtime can
+  start a helper on a cheaper model, the lead gives the step to that helper and keeps the judgment.
 - **`bw seat verify` no longer calls a shell tool that could not start a refusal by the model** (`seats/judge.py`,
   `seats/verify.py`). A new seat fact, `tool_error` (`null` when there is none), holds the error line when the
   CLI reported tool results but none of them ran a command: the control did not run, no model probe ran, and

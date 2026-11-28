@@ -86,7 +86,9 @@ once for each bw-contained lead runtime.
   second writable agent in.
 - **The lead protocol (since 2026-11-27).** Every lead is told how to keep a checkpoint, how to
   ask you something, how to take a handoff, and (with panel checkpoints) how to convene a panel
-  (`lead/protocol/`). A Claude Code lead gets that text as a system prompt
+  (`lead/protocol/`). Since 2026-11-28 it is also told to give a step that is only a shell command
+  (a test run, a verify, a pull) to a helper on a cheaper model when its runtime can start one, and
+  to keep the judgment itself. A Claude Code lead gets that text as a system prompt
   (`--append-system-prompt`), so the first thing you see in its session is not the rules. Its
   first message is only the handoff from a previous lead, and there is none for a fresh lead.
   Every other runtime gets the protocol and the handoff together as its first prompt. A

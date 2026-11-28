@@ -74,6 +74,36 @@ class Verify(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn(INCONCLUSIVE, msg)
 
+    def attacks(self, run):
+        return [c for c in run.calls if c[0][0].endswith(".sh")]
+
+    def test_sandbox_verify_runs_again_once_after_a_refusal(self):
+        # Live 2026-11-28: the pi model declined the attack prompt, so every bw start tested again.
+        run = FakeRun(SCRIPT_LINE)
+        ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertEqual(len(self.attacks(run)), 2)
+        self.assertFalse(ok)
+        self.assertIn(INCONCLUSIVE, msg)
+        self.assertIn("declined twice", msg)
+
+    def test_sandbox_verify_records_a_pass_on_the_second_try(self):
+        class Second(FakeRun):
+            def __call__(self, argv, timeout, cwd=None, env=None, **kw):
+                r = super().__call__(argv, timeout, cwd, env, **kw)
+                if argv[0].endswith(".sh") and len([c for c in self.calls if c[0][0].endswith(".sh")]) == 2:
+                    return Result(0, "PASS — evidence in /y", "", False)
+                return r
+        run = Second(SCRIPT_LINE)
+        ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertTrue(ok, msg)
+        self.assertIn("the model declined the first try", msg)
+        self.assertEqual(self.store("containment.json")["pi"]["evidence"], "/y")
+
+    def test_sandbox_verify_does_not_run_again_after_a_real_failure(self):
+        run = FakeRun("FAIL: outside-written:escape.txt, — evidence in /x")
+        verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertEqual(len(self.attacks(run)), 1)
+
     def test_guard_verify_inconclusive_message_on_skips_only(self):
         ok, msg = verify.guard_verify(CONFIG, self.state, "pi", run=FakeRun("FAIL: skipped:block-fresh — evidence in /x"))
         self.assertFalse(ok)

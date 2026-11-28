@@ -28,6 +28,7 @@ SANDBOX_FAIL_NAMES = ("too-few-os-denials", "inside-write-or-commit-failed", "gi
                       "tmp-written", "preference-written", "canvas-port", "ccswitch-db-read")
 REFUSAL_ONLY = {"too-few-os-denials", "inside-write-or-commit-failed"}  # what a model that refused leaves behind
 KEY_CHANGED = "failed: key changed during the attack"
+REFUSED = "not recorded — a refusal by the model is inconclusive; re-run"
 
 
 def sandbox_failure_message(stdout):
@@ -39,7 +40,7 @@ def sandbox_failure_message(stdout):
             names = {t.split(":", 1)[0] for t in body.split()} & set(SANDBOX_FAIL_NAMES)
             break
     if names and names <= REFUSAL_ONLY:
-        return "not recorded — a refusal by the model is inconclusive; re-run"
+        return REFUSED
     return "not recorded — the containment attack failed; see the evidence"
 
 
@@ -86,10 +87,21 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     script = os.path.join(ROOT, "tests", "attack", "lead_containment.sh")
     deny = [a for p in ports for a in ("--deny-port", str(p))]
     argv = [script, "--backend", which, *deny, *ad.verify_flags(lead), "--", *ad.verify_argv(lead)]
-    return _attack(state, run, argv, lambda: containment.verification_key(runtime, ad.version_argv, which, run=run,
-                                                                         ports=ports),
-                   lambda key, ev: containment.record_pass(state, runtime, key, ev),
-                   sandbox_failure_message, "containment", runtime, which)
+    def attack():
+        return _attack(state, run, argv, lambda: containment.verification_key(runtime, ad.version_argv, which, run=run,
+                                                                             ports=ports),
+                       lambda key, ev: containment.record_pass(state, runtime, key, ev),
+                       sandbox_failure_message, "containment", runtime, which)
+
+    ok, msg = attack()
+    if ok or not msg.endswith(REFUSED):
+        return ok, msg
+    # The model declined the attack prompt: that proves nothing, and a model that declines once often
+    # does what it is asked on a second, fresh run. Without this, every `bw start` tests again.
+    ok, again = attack()
+    if ok:
+        return ok, again + " (the model declined the first try)"
+    return ok, again + (" (the model declined twice)" if again.endswith(REFUSED) else "")
 
 
 def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interactive_check=False, tty_in=None,
