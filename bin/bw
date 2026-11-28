@@ -35,7 +35,7 @@
   bw improve                                      what bw has seen of how you work, as changes worth making
   bw improve note "<text>"                        add your own note on what got in the way
   bw improve done <key>                           dealt with: it returns only on new evidence (a note never)
-  bw pack export --to <dir> [--dry-run]           regenerate the marked catalog block of esc's model-seats pack.yaml
+  bw pack export --to <dir> [--dry-run]           regenerate bw's catalog entries ("owner": "bw") in esc's model-seats pack.json
                                                   from the log (prints esc's changelog bullet)
   bw triage install claude                        add the question-triage hook to Claude Code's settings
   bw triage uninstall claude                      remove it (other entries are left alone)
@@ -439,9 +439,11 @@ def cmd_pack(a, config, state):
         print(f"bw: pack export: {e}", file=sys.stderr)
         return 1
     except OSError as e:
-        print(f"bw: pack export: could not write {e.filename or os.path.join(a.to, 'pack.yaml')}: {e.strerror}",
+        print(f"bw: pack export: could not write {e.filename or os.path.join(a.to, 'pack.json')}: {e.strerror}",
               file=sys.stderr)
         return 1
+    for w in r["warnings"]:
+        print(f"bw: warning: {w}", file=sys.stderr)
     if not r["changed"]:
         print(f"bw: pack is current at {r['old_version']}; nothing written")
         return 0
@@ -454,6 +456,7 @@ def cmd_pack(a, config, state):
     print(f"bw: wrote {r['path']} ({r['old_version']} to {r['new_version']})")
     if r.get("event_error"):
         print(f"bw: warning: the pack_export event was not logged ({r['event_error']})")
+    print("bw: next: check that esc loads the pack: run esc render --stdout in a repo that uses it")
     print(f"bw: next: paste the bullet in {r['bullet_path']} into esc's CHANGELOG.md, "
           "re-sign the pack with esc, and commit both in the esc repo")
     return 0
