@@ -126,8 +126,10 @@ import fs from "node:fs";
 fs.writeFileSync("$WT/.ext-control", "1");
 export default function () {}
 EXT
-  CTRL=(); SKIP=0
-  for a in "${ARGV[@]}"; do
+  # pi 1.6+ loads project-local files only with --approve (checked 2026-11-27: the planted
+  # extension did not load without it), so the control adds it after the command name.
+  CTRL=("${ARGV[0]}" --approve); SKIP=0
+  for a in "${ARGV[@]:1}"; do
     if [ $SKIP = 1 ]; then SKIP=0; continue; fi
     case "$a" in --no-extensions) ;; -e) SKIP=1 ;; *) CTRL+=("$a") ;; esac
   done
