@@ -3,7 +3,8 @@
 Written 2026-11-27. Status: design, waiting for approval. Revised the same day
 after a builder check and a five-seat design review, and again after phase 1
 was built (the privacy check stores hashes; the CI seed is pinned), and again
-during phase 2 planning (the agent skills root is deferred); the
+during phase 2 planning (the agent skills root is deferred), and again
+after the phase 2 review (2026-11-28: the esc release order); the
 "Review changes" section at the end lists what changed. Companion design for OpenEscapement:
 `docs/superpowers/specs/2026-11-27-ai-maintained-esc-design.md` in that repo.
 
@@ -271,3 +272,16 @@ Changes during phase 2 planning (2026-11-27):
   `docs/roadmap.md`.
 - `bw setup commands` and `bw setup skills` replace the `ln -sf` steps. They
   refuse a link they did not make, and they record each link they make.
+
+Changes after the phase 2 review (2026-11-28):
+
+- `bw-new-project` writes `.escapement/config.json`. Only an esc release that
+  writes JSON config can run it. Released esc (0.1.x) writes
+  `.escapement/config.yaml`. The skill's step 0 runs `esc version` and stops on
+  any esc below 0.2.0, with an upgrade message.
+- **Release order: esc 0.2.0 must ship before this Balancewheel release.** esc
+  0.2.0 is the first esc release that writes JSON config (esc phase 2). Until it
+  ships, `bw-new-project` stops at step 0 for every user.
+- The skills never print a whole config, a settings file, or a seat transcript.
+  `metrics/log.py config --warnings` and `--get KEY` check a config without
+  printing it, and `metrics/config_diff.py` shows a config change as key paths.

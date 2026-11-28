@@ -42,24 +42,38 @@ COMMIT_YES = "Wait for the human's yes on the list of files to commit."
 PUSH_YES = "Wait for the human's yes before each push."
 COMMIT_LINE = '`git commit -m "<message>" -- <file>...`'
 STAGE_LINE = "`git add -- <file>...`"
-AFTER_FIRST = "Take the `after` snapshot now, before any check of the two runs."
-HASH_PART = "for p in <gitdir>/hooks <gitdir>/config <gitdir>/info; do"
+AFTER1 = "Do the check now, with `<when>` set to `after1`, before the resumed run starts."
+AFTER2 = "Do the check again, with `<when>` set to `after2`, before any check of the two runs."
+HASH_PART = ('for p in "<gitdir>/hooks" "<gitdir>/config" "<gitdir>/config.worktree" "<gitdir>/info" "<gitdir>/HEAD" '
+             '"<gitdir>/packed-refs" "<gitdir>/refs" "<wtdir>"; do')
 DIFF_SHOWN = "Show the human the diff and those names, even when both are empty."
 DRAFTS_YES = "Wait for the human's yes on the drafts."
 DRAFTS_WRITE = "Write the approved drafts and the approved `.gitignore` lines."
-HASH_DIFF = "`diff $tmp/before/git $tmp/after/git`"
-INDEX_PART = "GIT_INDEX_FILE=$tmp/index git add -A"
+HASH_DIFF = '`diff "$tmp/before/git" "$tmp/<when>/git"`'
+LS_FILES = "git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z"
+FILES_PART = LS_FILES + ' -co --exclude-standard | rec > "$tmp/<when>/files"'
+FRESH_RUN = '`bw seat <id> -d . --result "$tmp/fresh.json" --transcript "$tmp/fresh.txt" "<prompt>"`'
+RESUMED_RUN = '`bw seat <id> -r -d . --result "$tmp/resumed.json" --transcript "$tmp/resumed.txt" "<prompt>"`'
+LINKED = "Stop when they are the same path: the current directory is a linked worktree of the clone."
+ESC_YES = "Wait for the human's yes on what esc wrote."
+ESC_VERSION = "This skill needs esc 0.2.0 or later."
+SECRETS = "Never print a whole config, a whole settings file, or a seat transcript into your output."
 FIRST_COMMIT = '`git commit-tree "$(git mktree </dev/null)" -m "initial commit"`'
 NEW_GITIGNORE = "If no `.gitignore` exists, the plan holds a new one for the stack."
 MERGE_YES = "Wait for the human's yes on the merge plan."
 MERGE_WRITE = "Write the approved merges."
 ROSTER_YES = "A roster change needs the human's yes."
 EXIT_0 = "Exit 0 alone does not mean verified."
-NOT_A_PASS = "Stop on any line that is not a recorded pass."
-CHANGE_YES = "Wait for the human's yes on the diff."
+NOT_A_PASS = "Stop on any `bw:` line that is not a recorded pass."
+# A pass is three facts together: the attack's own PASS lines decide nothing.
+THREE_FACTS = "A seat passed only when three things hold. The command exits 0. It prints the recorded pass line."
+CHANGE_YES = "Wait for the human's yes on the change."
 CHANGE_WRITE = "Write the approved change."
-SKILLS_DIFF = "Show the human the diff of skills/."
-SKILLS_YES = "Wait for the human's yes on the diff of skills/."
+CODE_DIFF = "Show the human the full diff of the code that runs on this machine."
+STAT_DIFF = "`git -C ~/.local/share/balancewheel diff --stat HEAD <commit>`"
+CODE_YES = "Wait for the human's yes on the two diffs."
+SUMMARY = "`git -C ~/.local/share/balancewheel diff --summary HEAD <commit> -- skills/`"
+LINK_STOP = "On either line, show the line to the human. Then stop for the human, also after a yes."
 RESTORE_YES = "A restore replaces whole directories, so it needs the human's yes."
 CLONE_BACK = "Ask the human before you return the clone to the backup's commit."
 UNVERIFIED = "Tell the human that the restored config is not verified yet."
@@ -68,7 +82,8 @@ SEAT_CHECK_HINT = "Tell the human to run bw seat verify <id> for each enabled se
 DIRTY_UNVERIFIED = "The restore has already run. " + UNVERIFIED + " " + SEAT_CHECK_HINT + " Then stop for the human."
 NO_UNVERIFIED = "for later use. " + UNVERIFIED + " " + SEAT_CHECK_HINT + " Then stop."
 DRAFT_DIR = "cp ~/.config/balancewheel/config.json <tmp>/config.json"
-DRAFT_CHECK = "BALANCEWHEEL_CONFIG=<tmp>/config.json python3 ~/.local/share/balancewheel/metrics/log.py config"
+DRAFT_CHECK = "BALANCEWHEEL_CONFIG=<tmp>/config.json python3 ~/.local/share/balancewheel/metrics/log.py config --warnings"
+KEY_DIFF = "python3 ~/.local/share/balancewheel/metrics/config_diff.py ~/.config/balancewheel/config.json <tmp>/config.json"
 DRAFT_COPY = "`cp <tmp>/config.json ~/.config/balancewheel/config.json`"
 CHECKOUT_MAIN = "`git -C ~/.local/share/balancewheel checkout -B main <commit>`"
 MAIN_ANCESTOR = "git -C ~/.local/share/balancewheel merge-base --is-ancestor main <commit>"
@@ -77,12 +92,14 @@ DIRTY_STOP = "On a line that says the clone had uncommitted changes then, show t
 REQUIRED = {
     "bw-setup": [
         "Read every skill from the clone, never from the GitHub page.",
+        "The first read of this skill, before the clone exists, is the one exception.",
         "Show the human the backup directory.",
         "Give the human a merge plan, section by section.",
         "Wait for the human's yes on the roster and the merge plan.",
         "The roster is the human's decision.",
-        "Exit 0 alone does not mean verified.",
-        "Stop on any line that is not a recorded pass.",
+        EXIT_0,
+        NOT_A_PASS,
+        THREE_FACTS,
         "Stop when no seat is enabled.",
         "Never run bw start with --no-verify.",
         "Never edit an esc managed block.",
@@ -91,6 +108,17 @@ REQUIRED = {
         KEEP_CHAIN,
         "Replace only the plan name.",
         ESCAPE_CHAIN,
+        # Secrets stay out of the agent's output: the config, settings.json, the transcripts, and the tokens.
+        SECRETS,
+        "It prints only the config warnings, never the config.",
+        "It prints the changed key paths only, never a value.",
+        "Show the human only the new `statusLine` block before the write, never a diff of the file.",
+        "Never show the contents of the transcript.",
+        "The token never goes into the chat or into a command line.",
+        "Tell the human to restart the agent session after storing them.",
+        "It prints that one path, never the config.",
+        "The live config does not change in this step.",
+        "When a tool is missing or too old, tell the human which tool and which version the skills need.",
     ],
     "bw-new-project": [
         "Give the human a merge plan, section by section.",
@@ -102,45 +130,63 @@ REQUIRED = {
         "Report with evidence: the command output, never your own account.",
         # Plan review rulings: the protected clone, the resume proof, and the backup path.
         PROTECTED_CLONE,
+        LINKED,
         "A run that did not resume is not evidence: stop.",
         "Tell the human the backup path.",
         BACKUP,
         ESC_BLOCK_OUT,
         "Never change the human's git index here.",
+        "Neither part writes to the git object store.",
         DIFF_SHOWN,
         "Never show the ignored-file hashes.",
-        "A missing hooks or info directory counts as empty.",
+        "A missing entry counts as empty.",
+        "It records the mode of each entry, because a changed exec bit can turn on a hook.",
         "Show the human that plan and the backup path.",
         DRAFTS_YES,
         COMMIT_YES,
         PUSH_YES,
+        ESC_YES,
         "This local pack serves only until it has a signed tag or an org pack exists.",
-        AFTER_FIRST,
+        AFTER1,
+        AFTER2,
         "Compare it before any other git command runs",
-        "Show each line of a file in `before` or `after` only when it has 50 lines or fewer.",
+        "Show each line of a file in `before` or `<when>` only when it has 50 lines or fewer.",
         "If a `.gitignore` exists, put the stack's lines in the merge plan.",
+        "Keep the double quotes around each path, because the path can hold a space.",
+        ESC_VERSION,
+        "When esc is missing or its version is below 0.2.0, tell the human to upgrade esc to 0.2.0 or later.",
+        SECRETS,
+        "Never show a whole transcript.",
+        "Never show an `env` value of an MCP entry, because it can hold a token.",
+        "The list holds the files that this skill wrote and the files that esc wrote",
     ],
     "bw-configure": [
         ROSTER_YES,
         EXIT_0,
         NOT_A_PASS,
+        THREE_FACTS,
         CHANGE_YES,
         "Remove the draft directory after the write, and on a no.",
         "A shell variable does not last from one command to the next.",
         "Show the human the backup directory.",
         "Report with evidence: the command output, never your own account.",
+        SECRETS,
+        "It prints the changed key paths only, never a value.",
+        "a change to `cockpit.port`, because the port is part of every seat's verification key",
+        "After a change to `cockpit.port`, run it for every enabled seat.",
     ],
     "bw-maintain": [
         RESTORE_YES,
-        SKILLS_DIFF,
-        SKILLS_YES,
+        CODE_DIFF,
+        CODE_YES,
+        LINK_STOP,
         CLONE_BACK,
         ROSTER_YES,
         EXIT_0,
         NOT_A_PASS,
+        THREE_FACTS,
         "Never fetch again between the yes and the move.",
-        "Tell the human to run bw start.",
-        "Do not run bw start yourself.",
+        "Run bw start yourself only with --dry-run, because a full run updates tools and opens a lead.",
         "On a non-zero exit, show the human the local main commits that the move would drop. Then stop.",
         DIRTY_STOP,
         "A no: leave the clone as it is.",
@@ -153,6 +199,7 @@ REQUIRED = {
         "Never run bw start with --no-verify.",
         "Only the inside file may exist.",
         "Report with evidence: the command output, never your own account.",
+        SECRETS,
     ],
     "bw-privacy-check": [
         "Never write a private term in plain text.",
@@ -171,6 +218,8 @@ REQUIRED = {
     ],
 }
 
+# Each command must appear as a whole command: a whole code span or fenced line, or one simple command in it.
+# A longer command does not stand in for it (`bw setup skills --check` is not `bw setup skills`).
 REQUIRED_COMMANDS = {
     "bw-setup": [
         "bw seat verify <id>",
@@ -178,38 +227,44 @@ REQUIRED_COMMANDS = {
         "~/.local/share/balancewheel/bin/bw setup commands",
         "bw setup skills",
         "~/.local/share/balancewheel/setup/backup.sh",
-        "python3 ~/.local/share/balancewheel/metrics/log.py config",
+        "python3 ~/.local/share/balancewheel/metrics/log.py config --warnings",
+        "python3 ~/.local/share/balancewheel/metrics/log.py config --get metrics_log",
+        KEY_DIFF,
+        "cp <tmp>/config.json ~/.config/balancewheel/config.json",
+        "rm -r <tmp>",
+        "git --version",
+        "command -v rsync",
+        "command -v gh",
     ],
     "bw-new-project": [
         "esc init --yes",
         "esc status --check",
-        "git status --porcelain --untracked-files=all",
-        "python3 ~/.local/share/balancewheel/metrics/log.py config",
+        "esc version",
+        "python3 ~/.local/share/balancewheel/metrics/log.py config --warnings",
         "bw seat list --json",
         "git rev-parse --show-toplevel",
-        "GIT_INDEX_FILE=$tmp/index git add -A",
-        "GIT_INDEX_FILE=$tmp/index git write-tree",
-        HASH_PART,
-        'readlink "$f"',
-        r"""diff $tmp/ignored-before $tmp/ignored-after | sed -n 's/^[<>] \\\{0,1\}[0-9a-f]\{64\}  //p' | sort -u""",
         "git rev-parse --path-format=absolute --git-common-dir",
-        "git ls-files -o -i --exclude-standard -z | xargs -0 -r shasum -a 256",
-        "diff $tmp/before/git $tmp/after/git",
-        "wc -l $tmp/before/* $tmp/after/*",
-        'git commit-tree "$(git mktree </dev/null)"',
+        "git -C ~/.local/share/balancewheel rev-parse --path-format=absolute --git-common-dir",
+        "git rev-parse --path-format=absolute --git-dir",
+        LS_FILES + " -co --exclude-standard",
+        LS_FILES + " -o -i --exclude-standard",
+        'diff "$tmp/before/git" "$tmp/<when>/git"',
+        'wc -l "$tmp/before"/* "$tmp/<when>"/* "$tmp/ignored-before" "$tmp/ignored-<when>"',
+        r"""diff "$tmp/ignored-before" "$tmp/ignored-<when>" | sed -n 's/^[<>] [a-z]* [^ ]* [^ ]* //p' | sort -u""",
+        'diff -r "$tmp/before" "$tmp/<when>"',
+        'git commit-tree "$(git mktree </dev/null)" -m "initial commit"',
         "git update-ref HEAD <commit id>",
-        "diff -r $tmp/before $tmp/after",
         "git push -u origin main",
     ],
     "bw-configure": [
         "bw seat verify <id>",
         "bw seat list --json",
-        "python3 ~/.local/share/balancewheel/metrics/log.py config",
         "~/.local/share/balancewheel/setup/backup.sh",
         "bw sandbox verify <runtime>",
         "bw guard verify pi",
         DRAFT_DIR,
-        DRAFT_CHECK,
+        "python3 ~/.local/share/balancewheel/metrics/log.py config --warnings",
+        KEY_DIFF,
         "rm -r <tmp>",
     ],
     "bw-maintain": [
@@ -226,7 +281,9 @@ REQUIRED_COMMANDS = {
         "~/.local/share/balancewheel/setup/backup.sh",
         "git -C ~/.local/share/balancewheel status --porcelain",
         "git -C ~/.local/share/balancewheel fetch origin",
-        "git -C ~/.local/share/balancewheel diff HEAD <commit> -- skills/",
+        STAT_DIFF.strip("`"),
+        "git -C ~/.local/share/balancewheel diff HEAD <commit> -- bin/ seats/ setup/ skills/",
+        SUMMARY.strip("`"),
         "git -C ~/.local/share/balancewheel merge-base --is-ancestor HEAD <commit>",
         "git -C ~/.local/share/balancewheel merge --ff-only <commit>",
         "git -C ~/.local/share/balancewheel checkout -B main <commit>",
@@ -242,6 +299,9 @@ YES = "Wait for the human's yes on the roster and the merge plan."
 GATES = [
     ("bw-setup", YES, "Apply only the approved merges."),
     ("bw-setup", YES, "`mkdir -p ~/.config/balancewheel`"),
+    ("bw-setup", YES, DRAFT_COPY),
+    ("bw-setup", "`" + KEY_DIFF + "`", YES),
+    ("bw-setup", "Check the draft: `" + DRAFT_CHECK + "`", YES),
     ("bw-setup", YES, "`~/.local/bin/bw-statusline <plan>`"),
     ("bw-setup", YES, "`~/.local/share/balancewheel/bin/bw setup commands`"),
     ("bw-setup", YES, "`bw setup skills`"),
@@ -249,30 +309,40 @@ GATES = [
     ("bw-setup", KEEP_CHAIN, CHAIN_NEW),
     ("bw-new-project", MERGE_YES, MERGE_WRITE),
     ("bw-new-project", "Ask the human whether to create the GitHub repo.", "gh repo create"),
-    # The protected-clone check comes before the first command or rule that writes in the directory.
+    # The protected-clone checks come before the first command or rule that writes in the directory.
     ("bw-new-project", PROTECTED_CLONE, "`git init -b main`"),
     ("bw-new-project", PROTECTED_CLONE, DRAFTS),
+    ("bw-new-project", LINKED, "`git init -b main`"),
+    ("bw-new-project", ESC_VERSION, "`esc init --yes`"),
     # The backup comes before every write that can change an existing repo file.
     ("bw-new-project", BACKUP, DRAFTS),
     ("bw-new-project", BACKUP, MERGE_WRITE),
     ("bw-new-project", BACKUP, "`esc sync`"),
     ("bw-new-project", ESC_BLOCK_OUT, MERGE_WRITE),
+    # What esc wrote is shown, and approved, before the next step.
+    ("bw-new-project", "`esc status --check`", ESC_YES),
+    ("bw-new-project", ESC_YES, "## 4. Compare"),
     # Nothing is committed before the seat attack showed its denials, and only the files the human approved.
     ("bw-new-project", DENIED, COMMIT_LINE),
     ("bw-new-project", COMMIT_YES, STAGE_LINE),
     ("bw-new-project", COMMIT_YES, COMMIT_LINE),
     ("bw-new-project", PUSH_YES, "`git push -u origin main`"),
     ("bw-new-project", PUSH_YES, "`git push -u origin <branch>`"),
-    # The first commit: the index is listed, and shown, before the empty-tree commit.
+    # The first commit: after the step 2 yes, and the index is listed, and shown, before the empty-tree commit.
     ("bw-new-project", "`git ls-files`", FIRST_COMMIT),
+    ("bw-new-project", DRAFTS_YES, FIRST_COMMIT),
+    ("bw-new-project", MERGE_YES, FIRST_COMMIT),
     ("bw-new-project", BACKUP, NEW_GITIGNORE),
-    # The hash part is written before the index part, and its diff runs before the index part runs after the attack.
-    ("bw-new-project", HASH_PART, INDEX_PART),
-    ("bw-new-project", "Run the first part only.", HASH_DIFF),
-    ("bw-new-project", HASH_DIFF, "With no change, run the second part."),
-    # The after snapshot and its diff come before any stop on the two runs.
-    ("bw-new-project", AFTER_FIRST, "A run that did not resume is not evidence: stop."),
-    ("bw-new-project", AFTER_FIRST, "If a run shows no denied write"),
+    # The hash part is written before the files part, and its diff runs before the files part runs after a run.
+    ("bw-new-project", HASH_PART, FILES_PART),
+    ("bw-new-project", "Take the first part only.", HASH_DIFF),
+    ("bw-new-project", HASH_DIFF, "With no change, take the second part."),
+    # Run 1 is checked before run 2 starts, and both checks come before any stop on the two runs.
+    ("bw-new-project", FRESH_RUN, AFTER1),
+    ("bw-new-project", AFTER1, RESUMED_RUN),
+    ("bw-new-project", RESUMED_RUN, AFTER2),
+    ("bw-new-project", AFTER2, "A run that did not resume is not evidence: stop."),
+    ("bw-new-project", AFTER2, "If a run shows no denied write"),
     ("bw-new-project", DIFF_SHOWN, "A run that did not resume is not evidence: stop."),
     # The no-files path: the plan, the .gitignore lines, and the backup are shown, and a yes comes before the write.
     ("bw-new-project", BACKUP, DRAFTS_YES),
@@ -286,12 +356,18 @@ GATES = [
     # The draft passes the config check before the diff is shown and before it goes live.
     ("bw-configure", DRAFT_CHECK, CHANGE_YES),
     ("bw-configure", DRAFT_CHECK, DRAFT_COPY),
+    ("bw-configure", KEY_DIFF, CHANGE_YES),
     ("bw-configure", CHANGE_YES, DRAFT_COPY),
     ("bw-configure", CHANGE_WRITE, "`rm -r <tmp>`"),
-    # bw-maintain: the skills diff and its yes come before each move of the clone; the ancestor check too.
-    ("bw-maintain", SKILLS_DIFF, "merge --ff-only"),
-    ("bw-maintain", SKILLS_YES, "merge --ff-only"),
-    ("bw-maintain", SKILLS_YES, CHECKOUT_MAIN),
+    # bw-maintain: both diffs and their yes come before each move of the clone; the ancestor and link checks too.
+    ("bw-maintain", STAT_DIFF, CODE_YES),
+    ("bw-maintain", CODE_DIFF, CODE_YES),
+    ("bw-maintain", CODE_DIFF, "merge --ff-only"),
+    ("bw-maintain", CODE_YES, "merge --ff-only"),
+    ("bw-maintain", CODE_YES, CHECKOUT_MAIN),
+    ("bw-maintain", SUMMARY, "merge --ff-only"),
+    ("bw-maintain", SUMMARY, CHECKOUT_MAIN),
+    ("bw-maintain", LINK_STOP, "merge --ff-only"),
     ("bw-maintain", "merge-base --is-ancestor HEAD", "merge --ff-only"),
     ("bw-maintain", "merge-base --is-ancestor HEAD", CHECKOUT_MAIN),
     # A detached HEAD: local main commits that the reset would drop stop the move.
@@ -468,9 +544,13 @@ def bw_commands(text) -> list:
     return out
 
 
+# A span that names the start of an output line, such as `bw:`, is not a command.
+OUTPUT_NAME_RE = re.compile(r"^bw(?: [\w-]+)?:(?: |$)")
+
+
 def command_texts(text) -> list:
     """The code spans that are commands for the each-command-once rule."""
-    return [s for s in code_spans(text) if COMMAND_RE.match(s) or s.startswith(CLONE)]
+    return [s for s in code_spans(text) if (COMMAND_RE.match(s) or s.startswith(CLONE)) and not OUTPUT_NAME_RE.match(s)]
 
 
 def usages() -> list:
@@ -1038,7 +1118,7 @@ class SkillLint(unittest.TestCase):
                 found = [c for c in bw_commands(text.replace(good, bad)) if check_command(c)]
                 self.assertEqual(found, [bad])
         text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
-        for good, bad in (("--transcript $tmp/resumed.txt", "--transcrpt $tmp/resumed.txt"), ("bw panel design", "bw panel desgin"),
+        for good, bad in (('--transcript "$tmp/resumed.txt"', '--transcrpt "$tmp/resumed.txt"'), ("bw panel design", "bw panel desgin"),
                           ("bw seat <id> -d .", "bw seat <id> -x .")):
             with self.subTest(bad=bad):
                 self.assertEqual(text.count(good), 1)
@@ -1241,7 +1321,8 @@ class SkillLint(unittest.TestCase):
             with self.subTest(text=good):
                 self.assertEqual(user_index_writes(head + good + "\n"), [])
         text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
-        self.assertNotEqual(user_index_writes(text.replace("GIT_INDEX_FILE=$tmp/index git add -A", "git add -A")), [])
+        # The old snapshot's `git add -A`, put back without its throwaway index: flagged.
+        self.assertNotEqual(user_index_writes(text.replace(FILES_PART, "git add -A")), [])
         # The step 1 empty commit written back as a plain commit from the index: flagged.
         self.assertNotEqual(user_index_writes(text.replace(FIRST_COMMIT, '`git commit --allow-empty -m "initial commit"`')),
                             [])
@@ -1260,21 +1341,26 @@ class SkillLint(unittest.TestCase):
 
     def test_snapshot_order_mutations_fail(self):
         text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
-        # The run checks moved above the after snapshot: the human would not see the diff before a stop.
+        # The run checks moved above the after snapshots: the human would not see the diff before a stop.
         checks = text[text.index("Then check the two runs."):text.index("Read each of these lines")]
-        early = text.replace(checks, "", 1).replace(AFTER_FIRST, checks + AFTER_FIRST, 1)
-        self.assertFalse(gate_before(early, AFTER_FIRST, "A run that did not resume is not evidence: stop."))
-        # The index part's block written above the hash part's block: a planted filter would run first.
+        early = text.replace(checks, "", 1).replace(AFTER2, checks + AFTER2, 1)
+        self.assertFalse(gate_before(early, AFTER2, "A run that did not resume is not evidence: stop."))
+        # The resumed run moved above the check of the fresh run: run 2 would start before run 1 is checked.
+        resumed = "Run the seat resumed: " + RESUMED_RUN + "."
+        self.assertIn(resumed, text)
+        early = text.replace(resumed, "", 1).replace(AFTER1, resumed + " " + AFTER1, 1)
+        self.assertFalse(gate_before(early, AFTER1, RESUMED_RUN))
+        # The files part's block written above the hash part's block: a planted fsmonitor would run first.
         hash_block = re.search(r"```sh\n(?:(?!```).)*?" + re.escape(HASH_PART) + r".*?```\n", text, re.S).group(0)
         self.assertIn(hash_block, text)
         swapped = text.replace(hash_block, "", 1).replace("Take the `before` snapshot now", hash_block + "\nTake the "
                                                                                           "`before` snapshot now", 1)
-        self.assertFalse(gate_before(swapped, HASH_PART, INDEX_PART))
+        self.assertFalse(gate_before(swapped, HASH_PART, FILES_PART))
         # The hash diff moved after the second part runs.
         moved = text.replace("Compare it before any other git command runs: " + HASH_DIFF + ".", "", 1).replace(
-            "With no change, run the second part.", "With no change, run the second part. Compare: " + HASH_DIFF + ".", 1)
+            "With no change, take the second part.", "With no change, take the second part. Compare: " + HASH_DIFF + ".", 1)
         self.assertNotEqual(moved, text)
-        self.assertFalse(gate_before(moved, HASH_DIFF, "With no change, run the second part."))
+        self.assertFalse(gate_before(moved, HASH_DIFF, "With no change, take the second part."))
         # The first commit made before the index is listed.
         first = text.replace(FIRST_COMMIT, "", 1).replace("## 1. git\n", "## 1. git\n\nRun " + FIRST_COMMIT + ".\n", 1)
         self.assertFalse(gate_before(first, "`git ls-files`", FIRST_COMMIT))
@@ -1324,29 +1410,42 @@ class SkillLint(unittest.TestCase):
         self.assertEqual(len(unapproved_writes(back)), 2)
 
     def _snapshot_script(self):
-        """The skill's two snapshot blocks and its ignored-names command as bash functions, from the skill text."""
+        """The skill's two snapshot blocks, its hash diff, and its ignored-names command as bash functions."""
         text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
         blocks = re.findall(r"```sh\n(.*?)```", text, re.S)
-        names = re.search(r"`(diff \$tmp/ignored-before[^`]*)`", text).group(1)
+        names = re.search(r'`(diff "\$tmp/ignored-before"[^`]*)`', text).group(1)
 
         def fill(s):
-            return s.replace("<when>", "$1").replace("<gitdir>", "$GD").replace("$tmp", "$TMP")
-        return f"part1() {{\n{fill(blocks[0])}}}\npart2() {{\n{fill(blocks[1])}}}\nnames() {{ {fill(names)}; }}\n"
+            # The skill drops "<wtdir>" when it is the common git dir: an empty, unquoted $WD does the same.
+            return s.replace('"<wtdir>"', "$WD").replace("<when>", "$1").replace("<gitdir>", "$GD").replace("$tmp", "$TMP")
+        return (f"part1() {{\n{fill(blocks[0])}}}\npart2() {{\n{fill(blocks[1])}}}\nnames() {{ {fill(names)}; }}\n"
+                f"gitdiff() {{ {fill(HASH_DIFF.strip('`'))}; }}\n")
 
-    def _run_snapshot(self, plant, parts="part1 W"):
-        """Run the snapshot before and after `plant` (bash) in a scratch repo. Returns (exit, stdout, stderr)."""
+    def _run_snapshot(self, plant, parts="part1 W", setup="", worktree=False):
+        """Run the snapshot before and after `plant` (bash) in a scratch repo, after `setup`. With `worktree`, in a
+        linked worktree of it. Returns (exit, stdout + the diff of the two snapshots, stderr)."""
         for tool in ("git", "shasum", "bash", "mkfifo"):
             if not shutil.which(tool):
                 self.skipTest(f"no {tool}")
         with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
             repo, snap = os.path.join(d, "r"), os.path.join(d, "snap")
             os.mkdir(snap)
-            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True, capture_output=True)
+            env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_AUTHOR_NAME="t",
+                       GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True, capture_output=True, env=env)
+            here = repo
+            if worktree:
+                subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "one"], check=True,
+                               capture_output=True, env=env)
+                here = os.path.join(d, "wt")
+                subprocess.run(["git", "-C", repo, "worktree", "add", "-q", here], check=True, capture_output=True, env=env)
             script = self._snapshot_script() + (
-                f'cd "{repo}" && GD=$(git rev-parse --path-format=absolute --git-common-dir) && TMP="{snap}"\n'
-                f"{parts.replace('W', 'before')}\n{plant}\n{parts.replace('W', 'after')}\n")
+                f'cd "{here}" && GD=$(git rev-parse --path-format=absolute --git-common-dir) && TMP="{snap}"\n'
+                'WD=$(git rev-parse --path-format=absolute --git-dir); [ "$WD" = "$GD" ] && WD=""\n'
+                f"{setup}\n{parts.replace('W', 'before')}\n{plant}\n{parts.replace('W', 'after')}\n")
             try:
-                r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=10)
+                r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20, env=env)
             except subprocess.TimeoutExpired:
                 return None, "", "timed out"
             diff = subprocess.run(["diff", "-r", os.path.join(snap, "before"), os.path.join(snap, "after")],
@@ -1354,30 +1453,69 @@ class SkillLint(unittest.TestCase):
             return r.returncode, r.stdout + diff, r.stderr
 
     def test_snapshot_commands_catch_plants(self):
-        # A symlinked hook: recorded by its target.
+        # A symlinked hook: recorded by its mode, its target, and the target's hash.
         code, out, err = self._run_snapshot("ln -s ../description $GD/hooks/pre-commit")
         self.assertEqual(code, 0, err)
-        self.assertRegex(out, r"> link \S*/hooks/pre-commit -> \.\./description [0-9a-f]{64}")
-        # A FIFO under hooks: part 1 finishes, and the FIFO shows by type and name.
+        self.assertRegex(out, r"> link l\S{9} \S*/hooks/pre-commit -> \.\./description [0-9a-f]{64}")
+        # A FIFO under hooks: part 1 finishes, and the FIFO shows by type, mode, and name.
         code, out, err = self._run_snapshot("mkfifo $GD/hooks/post-checkout")
         self.assertEqual(code, 0, err)
-        self.assertRegex(out, r"> fifo \S*/hooks/post-checkout\n")
+        self.assertRegex(out, r"> fifo p\S{9} \S*/hooks/post-checkout\n")
         # A symlinked hook that points at a FIFO: no read of the target.
         code, out, err = self._run_snapshot("mkfifo $GD/f && ln -s ../f $GD/hooks/pre-push")
         self.assertEqual(code, 0, err)
-        self.assertRegex(out, r"> link \S*/hooks/pre-push -> \.\./f \n")
+        self.assertRegex(out, r"> link l\S{9} \S*/hooks/pre-push -> \.\./f \n")
         # A missing hooks dir counts as empty: no error line.
         code, out, err = self._run_snapshot("true", parts="[ W = before ] && mv $GD/hooks $GD/../hooks-aside; part1 W")
         self.assertEqual((code, err), (0, ""))
+        # An exec bit turned on: the content is the same, the mode is not.
+        code, out, err = self._run_snapshot("chmod +x $GD/hooks/post-merge",
+                                            setup="printf 'true\\n' > $GD/hooks/post-merge && chmod 644 $GD/hooks/post-merge")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"< file -rw-r--r-- \S*/hooks/post-merge [0-9a-f]{64}\n")
+        self.assertRegex(out, r"> file -rwx\S{6} \S*/hooks/post-merge [0-9a-f]{64}\n")
+        # HEAD and a ref moved: recorded without a git command.
+        code, out, err = self._run_snapshot("printf 'ref: refs/heads/other\\n' > $GD/HEAD && mkdir -p $GD/refs/heads && "
+                                            "printf '%040d\\n' 0 > $GD/refs/heads/x")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"> file \S{10} \S*/HEAD [0-9a-f]{64}\n")
+        self.assertRegex(out, r"> file \S{10} \S*/refs/heads/x [0-9a-f]{64}\n")
+        # A linked worktree: its own git dir, with config.worktree, is part of the first part.
+        code, out, err = self._run_snapshot("printf '[core]\\n\\thooksPath = /x\\n' > $WD/config.worktree", worktree=True)
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"> file \S{10} \S*/worktrees/wt/config\.worktree [0-9a-f]{64}\n")
         # An ignored file whose name holds a backslash: its edit shows by name, with no hash.
         plant = "printf 'two' > 'sec\\x'"
         code, out, err = self._run_snapshot(
             plant, parts="[ W = before ] && printf 'sec*\\n' > .gitignore && printf 'one' > 'sec\\x'; part1 W; part2 W; "
-                         "[ W = after ] && names")
+                         "[ W = after ] && names W")
         self.assertEqual(code, 0, err)
-        # shasum escapes the name: `sec\x` prints as `sec\\x`, after an optional leading backslash on the hash.
-        self.assertEqual(out.split("diff -r")[0], "sec\\\\x\n")
+        self.assertEqual(out.split("diff -r")[0].split("\n")[0], "sec\\x")
         self.assertNotRegex(out.split("diff")[0], r"[0-9a-f]{64}")
+        # Names that start with `-` or hold a space: recorded as names, never read as options.
+        code, out, err = self._run_snapshot("printf x > ./-n && printf y > 'a b'", parts="part1 W; part2 W")
+        self.assertEqual(code, 0, err)
+        self.assertRegex(out, r"> file -\S{9} [0-9a-f]{64} -n\n")
+        self.assertRegex(out, r"> file -\S{9} [0-9a-f]{64} a b\n")
+
+    def test_the_files_part_runs_no_planted_filter_or_monitor(self):
+        # A clean filter and an fsmonitor hook that a seat planted: `git add` and `git status` run them. The files part
+        # must not, and it must not write to the object store.
+        setup = ('printf "#!/bin/sh\\ntouch $TMP/../ran-monitor\\n" > $TMP/../mon && chmod +x $TMP/../mon && '
+                 'git config core.fsmonitor "$TMP/../mon" && git config filter.x.clean "touch $TMP/../ran-filter; cat" && '
+                 "printf '* filter=x\\n' > .gitattributes && printf 'data\\n' > f.txt && "
+                 'find "$GD/objects" -type f | wc -l > "$TMP/../objects-0"')
+        report = ('find "$GD/objects" -type f | wc -l > "$TMP/../objects-1"; '
+                  '[ -e "$TMP/../ran-filter" ] && echo RAN-FILTER; [ -e "$TMP/../ran-monitor" ] && echo RAN-MONITOR; '
+                  'cmp -s "$TMP/../objects-0" "$TMP/../objects-1" || echo OBJECTS-CHANGED')
+        code, out, err = self._run_snapshot("true", setup=setup, parts="part2 W; [ W = after ] && { " + report + "; }")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, "")  # no marker, no object, and no change between the two snapshots
+        # The control: the old part 2 (`git add -A` into a throwaway index) runs the planted filter.
+        code, out, err = self._run_snapshot("true", setup=setup, parts="[ W = after ] && { GIT_INDEX_FILE=$TMP/../idx "
+                                                                        "git add -A; " + report + "; }")
+        self.assertIn("RAN-FILTER", out)
+        self.assertIn("OBJECTS-CHANGED", out)
 
     def test_project_backups_stay_out_of_the_restore_root(self):
         # restore.sh takes the newest `*T*Z*` directory under ~/.balancewheel/backups as its default; a project

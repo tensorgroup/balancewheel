@@ -28,6 +28,13 @@ that path, so a repo that has it is not refused. The fix adds `.agents/skills` t
 key. It needs a fresh `bw seat verify` and an attack proof on a fresh session and on a resumed
 session. Maintainer skills in this repo stay in `.claude/skills/` until this is done.
 
+User-level skills reach blind seats too (2026-11-28). Codex and pi seats run with the real HOME.
+`bw setup skills` fills `~/.agents/skills` with the user skills, so those skills can load into a
+blind Codex seat. A pi seat passes `--no-skills`. The attack proof must still show that a pi seat
+loads neither `~/.agents/skills` nor a repo's `.agents/skills`, because `PI_PROJECT_CODE` in
+`seats/adapters.py` does not list `.agents/skills` either. The fix for both runtimes changes their
+seat keys, so it needs the same fresh verification as the Codex fix above.
+
 ## Extraction criteria (all must hold before code lands here)
 
 1. Design unchanged for ~a month of real use.
