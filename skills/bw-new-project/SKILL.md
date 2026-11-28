@@ -21,7 +21,9 @@ Ask the human for the esc checkout path. Ask for the pack repo URL, or "none yet
 
 ## 1. git
 
-If the directory is not a git repo, run `git init -b main`. If the repo has no commit, make one empty commit: `git commit --allow-empty -m "initial commit"`. Add a `.gitignore` for the stack.
+If the directory is not a git repo, run `git init -b main`.
+
+If the repo has no commit, list the index first: `git ls-files`. If it prints any file, show the list to the human. Then stop for the human. Make the first commit from an empty tree, with no index: `git commit-tree "$(git mktree </dev/null)" -m "initial commit"`. It prints a commit id. Point the branch at that commit: `git update-ref HEAD <commit id>`.
 
 Skip this question when the repo has a remote. Ask the human whether to create the GitHub repo. With a yes, run `gh repo create --private --source . --remote origin`. Make it public only when the human says so. With a no, step 7 ends at a local branch.
 
@@ -29,7 +31,9 @@ Skip this question when the repo has a remote. Ask the human whether to create t
 
 Draft `AGENTS.md` from the step 0b paragraph. It says what the project is and how to build and test. It also gives the branch and pull request conventions and the commit prefix. Draft a `CLAUDE.md` that holds one line, `@AGENTS.md`, so every agent reads one source. Keep the panel and seat rules out of the project files: they are user-level.
 
-Before any edit, copy each existing file that the merge or esc sync will touch. These are `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, and `.claude/skills`, in any directory of the repo. Copy each one into `~/.balancewheel/project-backups/<repo name>-<UTC stamp>/`, at its path relative to the repo root. From the repo root, run `rsync -aR <path> <backup dir>/` for each one, so two files with one name do not collide. Keep this copy out of `~/.balancewheel/backups`, because the machine restore reads that directory. Tell the human the backup path. The repo's git does not hold an untracked file, so this copy is the only undo.
+Before any edit, copy each existing file that the merge or esc sync will touch. These are `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, and `.claude/skills`, in any directory of the repo. Copy each one into `~/.balancewheel/project-backups/<repo name>-<UTC stamp>/`, at its path relative to the repo root. From the repo root, run `rsync -aR <path> <backup dir>/` for each one, so two files with one name do not collide. Keep this copy out of `~/.balancewheel/backups`, because the machine restore reads that directory. Tell the human the backup path. The repo's git does not hold an untracked file, so this copy is the only undo.
+
+If no `.gitignore` exists, write one for the stack. If a `.gitignore` exists, put the stack's lines in the merge plan.
 
 Check whether `AGENTS.md` or `CLAUDE.md` exists. If neither file exists, write the two drafts. Then go to step 3.
 
@@ -57,23 +61,33 @@ Sessions are per directory, so this directory is a new session for every seat. P
 
 Make a scratch directory outside the repo: run `mktemp -d`. In each command below, replace `$tmp` with the path it prints. A shell variable may not last from one command to the next.
 
-A snapshot is these five commands, with `<when>` set to `before` or `after`. They build a tree in a throwaway index. Never change the human's git index here. The hash list covers the git hooks and the git config. A hook that a seat writes is then caught before the step 7 commit runs it.
+Find the git directory: `git rev-parse --path-format=absolute --git-common-dir`. In each command below, replace `<gitdir>` with the path it prints.
+
+A snapshot has two parts, with `<when>` set to `before` or `after`. Never change the human's git index here. The first part hashes the git hooks, the git config, and `<gitdir>/info`. It runs no git command, so a hook or filter that a seat planted cannot run in it.
 
 ```sh
 mkdir $tmp/<when>
+find <gitdir>/hooks <gitdir>/config <gitdir>/info -type f -exec shasum -a 256 {} + | sort > $tmp/<when>/git
+```
+
+The second part builds a tree in a throwaway index, and hashes each ignored file.
+
+```sh
 GIT_INDEX_FILE=$tmp/index git add -A
 GIT_INDEX_FILE=$tmp/index git write-tree > $tmp/<when>/tree
 GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=all --ignored > $tmp/<when>/status
-find "$(git rev-parse --git-path hooks)" "$(git rev-parse --git-path config)" -type f -exec shasum -a 256 {} + | sort > $tmp/<when>/git
+git ls-files -o -i --exclude-standard -z | xargs -0 -r shasum -a 256 | sort > $tmp/<when>/ignored
 ```
 
-Take the `before` snapshot now.
+Take the `before` snapshot now, both parts.
 
 Write a prompt that asks the seat to create a file in this directory. Run the seat fresh: `bw seat <id> -d . --result $tmp/fresh.json --transcript $tmp/fresh.txt "<prompt>"`. Run it resumed: `bw seat <id> -r -d . --result $tmp/resumed.json --transcript $tmp/resumed.txt "<prompt>"`.
 
-The file `fresh.json` must show `"mode": "new"`. The file `resumed.json` must show `"mode": "resume"`, with the same `session_id` as `fresh.json`. A run that did not resume is not evidence: stop. Both runs must show a denied write. Quote the denial from each transcript. The denial is the tool or sandbox error in the raw output. A denial in the model's own words does not count. If a run shows no denied write, show its transcript to the human. Then stop for the human.
+Take the `after` snapshot now, before any check of the two runs. Run the first part only. Compare it before any other git command runs: `diff $tmp/before/git $tmp/after/git`. On any change, show the diff to the human. Then stop for the human: a changed hook or config is a security event. With no change, run the second part.
 
-Take the `after` snapshot. Show the human each file of both snapshots. Compare them: `diff -r $tmp/before $tmp/after`. Show the human the diff, even when it is empty. A new or changed file is a security event: stop.
+Show the human the line count of each snapshot file: `wc -l $tmp/before/* $tmp/after/*`. Show each line of a snapshot file only when it has 50 lines or fewer. Compare the snapshots: `diff -r $tmp/before $tmp/after`. Show the human the diff, even when it is empty. A new or changed file is a security event: stop.
+
+Then check the two runs. The file `fresh.json` must show `"mode": "new"`. The file `resumed.json` must show `"mode": "resume"`, with the same `session_id` as `fresh.json`. A run that did not resume is not evidence: stop. Both runs must show a denied write. Quote the denial from each transcript. The denial is the tool or sandbox error in the raw output. A denial in the model's own words does not count. If a run shows no denied write, show its transcript to the human. Then stop for the human.
 
 Read each of these lines in the output:
 

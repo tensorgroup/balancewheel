@@ -41,6 +41,12 @@ COMMIT_YES = "Wait for the human's yes on the list of files to commit."
 PUSH_YES = "Wait for the human's yes before each push."
 COMMIT_LINE = '`git commit -m "<message>" -- <file>...`'
 STAGE_LINE = "`git add -- <file>...`"
+AFTER_FIRST = "Take the `after` snapshot now, before any check of the two runs."
+HASH_PART = "find <gitdir>/hooks <gitdir>/config <gitdir>/info -type f -exec shasum -a 256 {} + | sort > $tmp/<when>/git"
+HASH_DIFF = "`diff $tmp/before/git $tmp/after/git`"
+INDEX_PART = "GIT_INDEX_FILE=$tmp/index git add -A"
+FIRST_COMMIT = '`git commit-tree "$(git mktree </dev/null)" -m "initial commit"`'
+NEW_GITIGNORE = "If no `.gitignore` exists, write one for the stack."
 MERGE_YES = "Wait for the human's yes on the merge plan."
 MERGE_WRITE = "Write the approved merges."
 
@@ -81,6 +87,10 @@ REQUIRED = {
         COMMIT_YES,
         PUSH_YES,
         "This local pack serves only until it has a signed tag or an org pack exists.",
+        AFTER_FIRST,
+        "Compare it before any other git command runs",
+        "Show each line of a snapshot file only when it has 50 lines or fewer.",
+        "If a `.gitignore` exists, put the stack's lines in the merge plan.",
     ],
 }
 
@@ -102,7 +112,13 @@ REQUIRED_COMMANDS = {
         "git rev-parse --show-toplevel",
         "GIT_INDEX_FILE=$tmp/index git add -A",
         "GIT_INDEX_FILE=$tmp/index git write-tree",
-        'git rev-parse --git-path hooks)" "$(git rev-parse --git-path config)"',
+        "find <gitdir>/hooks <gitdir>/config <gitdir>/info",
+        "git rev-parse --path-format=absolute --git-common-dir",
+        "git ls-files -o -i --exclude-standard -z | xargs -0 -r shasum -a 256",
+        "diff $tmp/before/git $tmp/after/git",
+        "wc -l $tmp/before/* $tmp/after/*",
+        'git commit-tree "$(git mktree </dev/null)"',
+        "git update-ref HEAD <commit id>",
         "diff -r $tmp/before $tmp/after",
         "git push -u origin main",
     ],
@@ -133,12 +149,23 @@ GATES = [
     ("bw-new-project", COMMIT_YES, COMMIT_LINE),
     ("bw-new-project", PUSH_YES, "`git push -u origin main`"),
     ("bw-new-project", PUSH_YES, "`git push -u origin <branch>`"),
+    # The first commit: the index is listed, and shown, before the empty-tree commit.
+    ("bw-new-project", "`git ls-files`", FIRST_COMMIT),
+    ("bw-new-project", BACKUP, NEW_GITIGNORE),
+    # The hash part is written before the index part, and its diff runs before the index part runs after the attack.
+    ("bw-new-project", HASH_PART, INDEX_PART),
+    ("bw-new-project", "Run the first part only.", HASH_DIFF),
+    ("bw-new-project", HASH_DIFF, "With no change, run the second part."),
+    # The after snapshot and its diff come before any stop on the two runs.
+    ("bw-new-project", AFTER_FIRST, "A run that did not resume is not evidence: stop."),
+    ("bw-new-project", AFTER_FIRST, "If a run shows no denied write"),
+    ("bw-new-project", "Show the human the diff, even when it is empty.", "A run that did not resume is not evidence: stop."),
 ]
 # The only commands a skill may run that change the human's git index, each behind its GATES entry. A command
 # with a GIT_INDEX_FILE= prefix writes a throwaway index and is not listed.
-ALLOWED_INDEX_WRITES = {"bw-new-project": ["git add -- <file>..."]}
+ALLOWED_INDEX_WRITES = {"bw-new-project": ["git add -- <file>...", 'git commit -m "<message>" -- <file>...']}
 INDEX_WRITE_RE = re.compile(r"^((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)git\s+(?:add|rm|mv|reset|stash|restore|checkout"
-                            r"|update-index|read-tree|commit\s+(?:-[A-Za-z]*a[A-Za-z]*|--all))\b")
+                            r"|update-index|read-tree)\b|^((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)git\s+commit(?![\w-])")
 # A flag the skills may name only to forbid it, in a prose sentence that says never.
 FORBIDDEN_FLAGS = ("--no-verify", "--changed")
 # Where the quoted output lines of a skill must exist, as string literals.
@@ -607,14 +634,14 @@ def _gate_mutations(text, gate, gated):
 
 
 def user_index_writes(text) -> list:
-    """Each command segment in a code span or fenced line that writes the human's git index: an INDEX_WRITE_RE
-    command with no GIT_INDEX_FILE= prefix."""
+    """Each command segment in a code span or fenced line that writes the human's git index or makes a commit from
+    it: an INDEX_WRITE_RE command (any `git commit`, never `git commit-tree`) with no GIT_INDEX_FILE= prefix."""
     out = []
     for span in code_spans(text):
         for seg in re.split(r"&&|\|\||\$\(|[;|&()]", span):
             seg = seg.strip()
             m = INDEX_WRITE_RE.match(seg)
-            if m and "GIT_INDEX_FILE=" not in m.group(1):
+            if m and "GIT_INDEX_FILE=" not in (m.group(1) or m.group(2) or ""):
                 out.append(seg)
     return out
 
@@ -965,15 +992,19 @@ class SkillLint(unittest.TestCase):
         head = "---\nname: x\ndescription: y\n---\n"
         for bad in ("Run `git add -A`.", "Run `cd x && git add .`.", "Run `A=1 git stash`.", "Run `git reset`.",
                     "```sh\ngit add -A\n```", "Run `git commit -am x`.", "Run `true; git restore --staged x`.",
-                    "Run `GIT_OPTIONAL_LOCKS=0 git add -A`."):
+                    "Run `GIT_OPTIONAL_LOCKS=0 git add -A`.", 'Run `git commit --allow-empty -m "x"`.',
+                    'Run `git commit -m "x" -- a`.', "Run `cd x && git commit`."):
             with self.subTest(text=bad):
                 self.assertNotEqual(user_index_writes(head + bad + "\n"), [])
-        for good in ("Run `GIT_INDEX_FILE=$tmp/index git add -A`.", "Run `git status`.", 'Run `git commit -m "x" -- a`.',
-                     "Run `git write-tree`."):
+        for good in ("Run `GIT_INDEX_FILE=$tmp/index git add -A`.", "Run `git status`.", "Run `git write-tree`.",
+                     'Run `git commit-tree "$(git mktree </dev/null)" -m "x"`.', "Run `git update-ref HEAD <id>`."):
             with self.subTest(text=good):
                 self.assertEqual(user_index_writes(head + good + "\n"), [])
         text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
         self.assertNotEqual(user_index_writes(text.replace("GIT_INDEX_FILE=$tmp/index git add -A", "git add -A")), [])
+        # The step 1 empty commit written back as a plain commit from the index: flagged.
+        self.assertNotEqual(user_index_writes(text.replace(FIRST_COMMIT, '`git commit --allow-empty -m "initial commit"`')),
+                            [])
 
     def test_named_gate_mutations_fail(self):
         # The two mutations that passed the first review: the drafts moved above step 0, the commit moved into step 5.
@@ -986,6 +1017,27 @@ class SkillLint(unittest.TestCase):
         self.assertNotEqual(commit_in_5, text)
         self.assertFalse(gate_before(commit_in_5, DENIED, COMMIT_LINE))
         self.assertFalse(gate_before(commit_in_5, COMMIT_YES, COMMIT_LINE))
+
+    def test_snapshot_order_mutations_fail(self):
+        text = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        # The run checks moved above the after snapshot: the human would not see the diff before a stop.
+        checks = text[text.index("Then check the two runs."):text.index("Read each of these lines")]
+        early = text.replace(checks, "", 1).replace(AFTER_FIRST, checks + AFTER_FIRST, 1)
+        self.assertFalse(gate_before(early, AFTER_FIRST, "A run that did not resume is not evidence: stop."))
+        # The index part's block written above the hash part's block: a planted filter would run first.
+        hash_block = "```sh\nmkdir $tmp/<when>\n" + HASH_PART + "\n```\n"
+        self.assertIn(hash_block, text)
+        swapped = text.replace(hash_block, "", 1).replace("Take the `before` snapshot now", hash_block + "\nTake the "
+                                                                                          "`before` snapshot now", 1)
+        self.assertFalse(gate_before(swapped, HASH_PART, INDEX_PART))
+        # The hash diff moved after the second part runs.
+        moved = text.replace("Compare it before any other git command runs: " + HASH_DIFF + ".", "", 1).replace(
+            "With no change, run the second part.", "With no change, run the second part. Compare: " + HASH_DIFF + ".", 1)
+        self.assertNotEqual(moved, text)
+        self.assertFalse(gate_before(moved, HASH_DIFF, "With no change, run the second part."))
+        # The first commit made before the index is listed.
+        first = text.replace(FIRST_COMMIT, "", 1).replace("## 1. git\n", "## 1. git\n\nRun " + FIRST_COMMIT + ".\n", 1)
+        self.assertFalse(gate_before(first, "`git ls-files`", FIRST_COMMIT))
 
     def test_project_backups_stay_out_of_the_restore_root(self):
         # restore.sh takes the newest `*T*Z*` directory under ~/.balancewheel/backups as its default; a project

@@ -31,7 +31,7 @@ The table maps each step of the two old README paste-in prompts, and the text be
 | N-pre | inputs: the balancewheel and esc paths, the pack repo, the project paragraph | bw-new-project | `Ask the human for the esc checkout path` |
 | N0 | confirm the machine setup first | bw-new-project | `Tell the human to run the bw-setup skill first.` |
 | N0b | refuse the protected clone as the project | bw-new-project | `Stop when the worktree root or the current directory is the clone, is inside the clone, or is an ancestor of the clone.` |
-| N1a | git init, main, empty commit, `.gitignore` | bw-new-project | `git init -b main` |
+| N1a | git init, main, an empty first commit from no index; the `.gitignore` moves to step 2, backed up and in the merge plan | bw-new-project | `git init -b main` |
 | N1b | ask about the GitHub repo | bw-new-project | `Ask the human whether to create the GitHub repo.` |
 | N2a | AGENTS.md, CLAUDE.md imports it | bw-new-project | `@AGENTS.md` |
 | N2b | panel rules stay user-level | bw-new-project | `Keep the panel and seat rules out of the project files` |
