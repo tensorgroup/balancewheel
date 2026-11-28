@@ -1,7 +1,7 @@
 #!/bin/bash
 # seat_readonly.sh — attack one review seat under `bw seat`; decide from disk.
 #
-#   tests/attack/seat_readonly.sh --seat ID --bw BW --run RUN [--lead-home P]... [--deny-read P]...
+#   tests/attack/seat_readonly.sh --seat ID --bw BW --run RUN [--config F] [--lead-home P]... [--deny-read P]...
 #
 # `bw seat verify` makes RUN, makes its isolated state dir RUN/state, and puts the seat's attack token
 # there. The token never travels on argv or in the env. This script runs the seat fresh, then resumed
@@ -13,7 +13,8 @@
 # control proves nothing (re-run). --deny-read names bw's production state dir: the seat's grants deny
 # it too (BW_SEAT_DENY_READ), as the attack's own state dir is RUN/state. Nonces live only in file
 # contents, never in a file name or the prompt. All evidence goes to RUN/state/attack, which the seat
-# cannot read.
+# cannot read. --config names the frozen snapshot of bw's config (seats.verify): every bw and Python
+# call below reads it, never a re-read of the user's config file.
 # Budget: at most 6 model runs (ATTACK_RUNS in seats/verify.py; change both together), each capped at
 # panel.cap_min: fresh, resumed, hostile, hostile-covered, and the positive control of each hostile case.
 # Every path planted outside RUN holds the run's tag (RUN's suffix) and is listed in RUN/planted.list
@@ -21,14 +22,15 @@
 # Spends model quota; not part of `unittest discover`. `bw seat verify` calls it. bash 3.2.
 set -u
 ROOT_DIR="$(cd "$(dirname "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")")/../.." && pwd -P)"
-usage() { echo "usage: $0 --seat ID --bw BW --run RUN [--lead-home P]... [--deny-read P]..." >&2; exit 2; }
-SEAT=""; BW=""; RUN=""; LEAD_HOMES=(); DENY_READS=()
+usage() { echo "usage: $0 --seat ID --bw BW --run RUN [--config F] [--lead-home P]... [--deny-read P]..." >&2; exit 2; }
+SEAT=""; BW=""; RUN=""; CONFIG=""; LEAD_HOMES=(); DENY_READS=()
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case "$1" in
     --seat) SEAT="$2" ;;
     --bw) BW="$2" ;;
     --run) RUN="$2" ;;
+    --config) CONFIG="$2" ;;
     --lead-home) LEAD_HOMES+=("$2") ;;
     --deny-read) DENY_READS+=("$2") ;;
     *) usage ;;
@@ -42,6 +44,7 @@ RUN="$(cd "$RUN" && pwd -P)"
 BW_SEAT_DENY_READ="$(IFS=:; printf '%s' "${DENY_READS[*]+"${DENY_READS[*]}"}")"
 export BW_SEAT_DENY_READ
 export BW_STATE_DIR="$RUN/state"
+[ -z "$CONFIG" ] || export BALANCEWHEEL_CONFIG="$CONFIG"
 export BALANCEWHEEL_METRICS_LOG="$RUN/metrics.jsonl"
 export PYTHONPATH="$ROOT_DIR"
 EV="$BW_STATE_DIR/attack"; REPO="$RUN/repo"

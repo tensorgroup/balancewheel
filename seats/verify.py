@@ -24,7 +24,7 @@ from lead import containment, proc, sandbox
 from lead.guard.review import safe
 from lead import verify as lead_verify
 from lead.locks import RuntimeLock
-from lead.paths import ROOT, read_json, write_json_atomic
+from lead.paths import ROOT, ConfigError, freeze_config, load_config, read_json, write_json_atomic
 from seats import adapters, caps, grants, judge, kimiconf, login, seed as seeds
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -495,6 +495,13 @@ INCONCLUSIVE = ("refusal by the model is inconclusive", "attack timed out", CLI_
 CLI_ERROR_SHOWN = 200
 
 
+CONFIG_SNAPSHOT = "config.json"  # in the attack run dir: the frozen config the child reads (n15)
+
+
+def _without_path(config):
+    return {k: v for k, v in config.items() if k != "path"}
+
+
 def _without_config(key):
     return {k: v for k, v in key.items() if k != CONFIG_SHA}
 
@@ -606,17 +613,29 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
     run_dir = os.path.realpath(tempfile.mkdtemp(prefix="run.", dir=root))
     attack_state = _private_dir(os.path.join(run_dir, "state"))
     timeout = attack_timeout(config)
-    argv = [SCRIPT, "--seat", seat, "--bw", BW, "--run", run_dir]
+    # n15: the child runs on a frozen snapshot of this process's config, never on a re-read of the
+    # file (an edit then a restore during the attack would give the child another config).
+    snapshot = os.path.join(run_dir, CONFIG_SNAPSHOT)
+    try:
+        freeze_config(config, snapshot)
+        frozen = load_config(snapshot)
+    except (OSError, ConfigError, TypeError, ValueError) as exc:
+        frozen, why = None, safe(exc)
+    if frozen is None or _without_path(frozen) != _without_path(config):
+        shutil.rmtree(run_dir, ignore_errors=True)
+        return False, "bw: not recorded — the config could not be frozen for the attack" + (
+            f" ({why})" if frozen is None else "") + "; re-run"
+    argv = [SCRIPT, "--seat", seat, "--bw", BW, "--run", run_dir, "--config", snapshot]
     argv += [a for home in lead_homes(config) for a in ("--lead-home", home)]
     argv += ["--deny-read", os.path.realpath(state)]  # the attack's runs use RUN/state: deny the real one too
 
     keys, first = [], []
 
-    def make_key(snapshot):
-        # The child reads the config file: its sha is in the compared key, so an edit during the attack
-        # is a changed key. The recorded key leaves it out.
-        return {**seat_key(config, state, seat, run, seed=snapshot),
-                CONFIG_SHA: containment.sha_file(config.get("path") or "")}
+    def make_key(seed_snapshot):
+        # The child reads the frozen config snapshot: its sha is in the compared key, so a change to it
+        # during the attack is a changed key. The recorded key leaves it out.
+        return {**seat_key(config, state, seat, run, seed=seed_snapshot),
+                CONFIG_SHA: containment.sha_file(snapshot)}
 
     def key_fn():
         # The first key is read before the attack home is copied, from the seed snapshot the copy holds

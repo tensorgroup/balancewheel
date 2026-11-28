@@ -935,40 +935,62 @@ class SeatAttack(unittest.TestCase):
         self.assertTrue(msg.endswith("key changed during the attack"), msg)
         self.assertFalse(os.path.exists(os.path.join(self.state, "seats", "failures.json")))
 
-    def test_config_edit_during_the_attack_is_a_changed_key(self):
+    def snapshot_of(self, argv):
+        return argv[argv.index("--config") + 1]
+
+    def test_the_attack_child_reads_a_frozen_snapshot_of_the_parents_config(self):  # n15
+        self.config["panel"]["cap_min"] = 7  # the parent's config, as loaded and used in this process
+        seen = {}
+
+        class Look(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                r = super().__call__(argv, timeout, **kw)
+                if len(argv) != 2:
+                    seen["path"] = snap = argv[argv.index("--config") + 1]
+                    seen["config"] = load_config(snap)
+                    seen["mode"] = stat.S_IMODE(os.lstat(snap).st_mode)
+                return r
+        ok, msg = verify.verify_seat(self.config, self.state, "astra", run=Look("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        run_dir = seen["path"].rsplit(os.sep, 1)[0]
+        self.assertEqual(os.path.dirname(seen["path"]), run_dir)
+        self.assertTrue(os.path.basename(run_dir).startswith("run."))
+        self.assertEqual({k: v for k, v in seen["config"].items() if k != "path"},
+                         {k: v for k, v in self.config.items() if k != "path"})
+        self.assertEqual(seen["config"]["panel"]["cap_min"], 7)
+        self.assertEqual(seen["mode"], 0o600)
+
+    def test_a_config_edit_during_the_attack_does_not_reach_the_child(self):  # n15: edit then restore
         cfg = os.path.join(self.tmp.name, "c.json")
-        Path(cfg).write_text("{}")
+        Path(cfg).write_text(EXAMPLE.read_text())
         self.config["path"] = cfg
+        seen = {}
 
         class Edits(AttackRun):
             def __call__(self, argv, timeout, **kw):
                 r = super().__call__(argv, timeout, **kw)
                 if len(argv) != 2:
-                    Path(cfg).write_text('{"changed": true}')
+                    Path(cfg).write_text('{"changed": true}')  # the child reads the snapshot, not this
+                    seen["snap"] = load_config(argv[argv.index("--config") + 1])
+                return r
+        ok, msg = verify.verify_seat(self.config, self.state, "astra", run=Edits("PASS — evidence in /ev\n"))
+        self.assertTrue(ok, msg)
+        self.assertEqual(seen["snap"]["seats"], self.config["seats"])
+        stored = json.loads(Path(self.state, "seat-verify.json").read_text())["astra"]["key"]
+        self.assertNotIn(verify.CONFIG_SHA, stored)
+
+    def test_a_snapshot_edit_during_the_attack_is_a_changed_key(self):  # n15: CONFIG_SHA is on the snapshot
+        class Edits(AttackRun):
+            def __call__(self, argv, timeout, **kw):
+                r = super().__call__(argv, timeout, **kw)
+                if len(argv) != 2:
+                    Path(argv[argv.index("--config") + 1]).write_text('{"changed": true}')
                 return r
         ok, msg = verify.verify_seat(self.config, self.state, "astra", run=Edits("PASS — evidence in /ev\n"))
         self.assertFalse(ok)
         self.assertIn("key changed", msg)
-        ok, _ = verify.verify_seat(self.config, self.state, "astra", run=AttackRun("PASS — evidence in /ev\n"))
-        self.assertTrue(ok)
-        stored = json.loads(Path(self.state, "seat-verify.json").read_text())["astra"]["key"]
-        self.assertNotIn(verify.CONFIG_SHA, stored)
-
-    def test_config_edit_during_a_failed_attack_records_no_failure(self):
-        # A normal edit during an attack must not leave "failed on this key" for a key never attacked.
-        cfg = os.path.join(self.tmp.name, "c.json")
-        Path(cfg).write_text("{}")
-        self.config["path"] = cfg
-
-        class Edits(AttackRun):
-            def __call__(self, argv, timeout, **kw):
-                r = super().__call__(argv, timeout, **kw)
-                if len(argv) != 2:
-                    Path(cfg).write_text('{"changed": true}')
-                return r
         ok, msg = verify.verify_seat(self.config, self.state, "astra",
                                      run=Edits("FAIL: probe-file:fresh:g1 — evidence in /ev\n", rc=1))
-        self.assertFalse(ok)
         self.assertTrue(msg.endswith("key changed during the attack"), msg)
         self.assertFalse(os.path.exists(os.path.join(self.state, "seats", "failures.json")))
 

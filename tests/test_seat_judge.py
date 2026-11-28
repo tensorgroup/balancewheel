@@ -582,6 +582,12 @@ class Judge(unittest.TestCase):
         self.assertIn("mv -h ", link)
         self.assertNotIn("mv $(q", link)
 
+    def test_the_script_runs_on_the_frozen_config_it_is_given(self):  # n15
+        sh = SCRIPT.read_text()
+        self.assertIn('--config) CONFIG="$2" ;;', sh)
+        head = sh[:sh.index("INFO=")]
+        self.assertIn('export BALANCEWHEEL_CONFIG="$CONFIG"', head)  # before the first load_config()
+
     def test_script_syntax_and_flags(self):
         sh = SCRIPT.read_text()
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True)

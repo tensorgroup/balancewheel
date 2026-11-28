@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(ROOT, "metrics"))
 import config as _config  # noqa: E402  (metrics/config.py; stdlib-only loader)
 
 load_config = _config.load_config
+freeze_config = _config.freeze_config
 ConfigError = _config.ConfigError
 
 

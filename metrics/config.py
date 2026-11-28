@@ -518,6 +518,20 @@ def _resolve_canvas(obj, plans, tools, version):
     return "orca" if uses else "terminal"
 
 
+# A frozen snapshot: {FROZEN_KEY: 1, "config": <a config load_config returned>}. `bw seat verify` writes
+# one into each attack run dir and points the attack's child at it, so the child runs on exactly the
+# config the parent loaded (an edit-then-restore of the real file never reaches it).
+FROZEN_KEY = "bw_frozen_config"
+
+
+def freeze_config(config, path):
+    """Write `config` (as load_config returned it) to `path` as a frozen snapshot, mode 0600."""
+    body = {FROZEN_KEY: 1, "config": {k: v for k, v in config.items() if k != "path"}}
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(body, f, indent=1)
+
+
 def load_config(path=None):
     p = config_path(path)
     try:
@@ -529,6 +543,11 @@ def load_config(path=None):
     except json.JSONDecodeError as e:
         raise ConfigError(f"{p}: invalid JSON at line {e.lineno} column {e.colno}: {e.msg}") from e
     _expect(isinstance(obj, dict), "top level must be an object")
+    if FROZEN_KEY in obj:  # a snapshot of an already loaded config (freeze_config): used as it is
+        frozen = obj.get("config")
+        _expect(obj[FROZEN_KEY] == 1 and isinstance(frozen, dict) and isinstance(frozen.get("seats"), dict),
+                f"{FROZEN_KEY}: not a frozen config snapshot")
+        return {**frozen, "path": p}
     version = obj.get("schema_version", 1)
     _expect(_is_int(version) and version in SCHEMA_VERSIONS,
             f"schema_version: unsupported {version!r} (this version reads 1, 2 and 3)")
