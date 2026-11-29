@@ -494,6 +494,13 @@ class LocalSection(unittest.TestCase):
         self.assertIn("local.families", str(e.exception))
         self.assertNotIn("SECRET", str(e.exception))
 
+    def test_an_unknown_local_key_stays_on_one_line(self):
+        for local in ({"bad\nline": 1}, {"seats": [{"name": "a", "match": "x", "bad\nline": 1}]}):
+            o = v3(); o["local"] = local
+            with self.assertRaises(cfg.ConfigError) as e:
+                load_obj(o)
+            self.assertNotIn("\n", str(e.exception))
+
     def test_needs_schema_3(self):
         o = v2(); o["local"] = {}
         self.rejects(o, "local: unknown key (needs schema_version 3)")

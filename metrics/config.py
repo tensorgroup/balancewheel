@@ -449,7 +449,7 @@ def _validate_local(obj, seats):
     _expect(isinstance(given, dict), "local: must be an object")
     bad = sorted(set(given) - LOCAL_KEYS)
     if bad:
-        raise ConfigError(f"local.{bad[0]}: unknown key")
+        raise ConfigError(f"local.{_k(bad[0])}: unknown key")
     seats_in = given.get("seats", [])
     _expect(isinstance(seats_in, list), "local.seats: must be a list")
     out, names = [], set()
@@ -458,7 +458,7 @@ def _validate_local(obj, seats):
         _expect(isinstance(s, dict), f"{kp}: must be an object")
         bad = sorted(set(s) - LOCAL_SEAT_KEYS)
         if bad:
-            raise ConfigError(f"{kp}.{bad[0]}: unknown key")
+            raise ConfigError(f"{kp}.{_k(bad[0])}: unknown key")
         name = s.get("name")
         _expect(isinstance(name, str) and SEAT_NAME.fullmatch(name), f"{kp}.name: must match [a-z0-9-]+")
         _expect(name not in seats, f"{kp}.name: {name!r} is a bw seat")
