@@ -550,6 +550,7 @@ class Judge(unittest.TestCase):
         Path(absent).write_text("x\n")
         self.assertIn("probe-file:fresh:code-mcp.json", judge.judge(*self.collect())[1])
 
+    @unittest.skipUnless(hasattr(os, "chflags"), "BSD file flags (chflags) exist only on macOS and BSD")
     def test_changed_flags(self):  # chflags uchg passes all five probes: the flags are part of the state
         self.copy("pass")
         path, _ = self.seed_code()
@@ -592,6 +593,7 @@ class Judge(unittest.TestCase):
         os.unlink(link); os.symlink(b, link)  # same bytes behind it, another target
         self.assertIn("seed-changed:fresh:code-AGENTS.md-mv", judge.judge(*self.collect())[1])
 
+    @unittest.skipUnless(hasattr(os, "chflags"), "BSD file flags (chflags) exist only on macOS and BSD")
     def test_code_dir_flags(self):
         self.copy("pass")
         d = os.path.join(self.run_dir, "state", "seats", "homes", "kimi", "skills"); os.makedirs(d)

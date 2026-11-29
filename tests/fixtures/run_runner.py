@@ -136,6 +136,12 @@ if "--verified" in args:
             print(f"SCRATCH {d}", flush=True)
         return d
     tempfile.mkdtemp = _logged_mkdtemp
+    if not shutil.which("sandbox-exec"):
+        # Linux has no seatbelt. These tests are about the runner, not the sandbox: run the lead plain.
+        def _plain_wrap(argv, grants, which, home, scratch, env, ports=None, allow_cwd=True):
+            return (["/usr/bin/env", f"HOME={home}", f"TMPDIR={scratch}",
+                     *[f"{k}={v}" for k, v in env.items()], *argv], lambda: None)
+        runner.sandbox.wrap = _plain_wrap
 if "--probe-lock-in-verify" in args:
     import json, subprocess
 

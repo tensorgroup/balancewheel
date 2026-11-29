@@ -43,6 +43,12 @@ class SeatLive(unittest.TestCase):
         self.home = os.path.join(self.tmp.name, "home")
         self.state = os.path.join(self.tmp.name, "state")
         os.makedirs(self.home)
+        # Linux has no st_birthtime, so a session file without a timestamp would never count there. The
+        # fixtures stand for files written once: their birth time is their mtime, on every platform.
+        # A test of the no-birth-time case patches `_birth` again.
+        patch = mock.patch.object(live, "_birth", lambda st: st.st_mtime)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
