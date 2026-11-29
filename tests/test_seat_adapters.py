@@ -8,9 +8,10 @@ from pathlib import Path
 from lead import sandbox
 from lead.codepaths import KIMI_CODE, PI_CODE
 from metrics import config
-from seats import adapters, grants
+from seats import adapters, grants, kimiconf
 
 FIXTURES = Path(__file__).parent / "fixtures" / "seats"
+KIMI_FIXTURE = Path(__file__).parent / "fixtures" / "kimi"
 # Task 2's recorded values (docs/reference-implementation.md, "Seat runtimes under `bw seat`").
 RECORDED_PERMISSION_FLAG = {"codex": ["--dangerously-bypass-approvals-and-sandbox"],
                             "claude-code": ["--permission-mode", "bypassPermissions"],
@@ -79,19 +80,34 @@ class Shared(unittest.TestCase):
     def test_file_instruction_is_short(self):
         self.assertIn("/s/input.md", adapters.FILE_INSTRUCTION.format(path="/s/input.md"))
 
+    @staticmethod
+    def missing(runtime, environ, state="/nonexistent/state"):
+        config = {"seats": {"s": {"runtime": runtime, "model": "m"}}}
+        return adapters.login_missing(config, state, "s", environ)
+
     def test_login_missing(self):
-        self.assertIsNone(adapters.login_missing("codex", {}))
-        self.assertIsNone(adapters.login_missing("claude-code", {"CLAUDE_CODE_OAUTH_TOKEN": "t"}))
-        self.assertEqual(adapters.login_missing("claude-code", {}),
+        self.assertIsNone(self.missing("codex", {}))
+        self.assertIsNone(self.missing("claude-code", {"CLAUDE_CODE_OAUTH_TOKEN": "t"}))
+        self.assertEqual(self.missing("claude-code", {}),
                          "no login: run `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN")
-        self.assertEqual(adapters.login_missing("claude-code", {"CLAUDE_CODE_OAUTH_TOKEN": ""}),
+        self.assertEqual(self.missing("claude-code", {"CLAUDE_CODE_OAUTH_TOKEN": ""}),
                          "no login: run `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN")
 
     def test_login_missing_pi(self):
-        self.assertEqual(adapters.login_missing("pi", {}), "no login: export OPENROUTER_API_KEY")
-        self.assertIsNone(adapters.login_missing("pi", {"OPENROUTER_API_KEY": "k"}))
-        for rt in ("kimi", "agy"):
-            self.assertIsNone(adapters.login_missing(rt, {}))
+        self.assertEqual(self.missing("pi", {}), "no login: export OPENROUTER_API_KEY")
+        self.assertIsNone(self.missing("pi", {"OPENROUTER_API_KEY": "k"}))
+        self.assertIsNone(self.missing("agy", {}))
+
+    def test_login_missing_kimi_is_the_seat_login(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import test_seat_login as tsl
+        with tempfile.TemporaryDirectory() as d:
+            state = os.path.join(os.path.realpath(d), "state")
+            config = {"seats": {"kimi": {"runtime": "kimi", "model": tsl.KIMI_MODEL}}}
+            self.assertEqual(adapters.login_missing(config, state, "kimi", {}), "no login: run `bw seat login kimi`")
+            tsl.make_login(state)
+            self.assertIsNone(adapters.login_missing(config, state, "kimi", {}))
 
 
 class Codex(unittest.TestCase):
@@ -257,6 +273,14 @@ class ClaudeCode(unittest.TestCase):
     def test_no_effort_flag_even_deep(self):
         self.assertEqual(self.ad.argv(self.SEAT, "/s/i", True), self.ad.argv(self.SEAT, "/s/i", False))
         self.assertNotIn("--effort", self.ad.argv(self.SEAT, "/s/i", True))
+
+    def test_example_fable_seat_effort_is_medium_in_both_tiers(self):  # effort is a seat arg; deep never raises it
+        c = config.load_config(str(Path(__file__).parent.parent / "balancewheel.example.json"))
+        seat = c["seats"]["fable"]
+        for deep in (False, True):
+            argv = self.ad.argv(seat, "/s/i", deep)
+            self.assertEqual(argv.count("--effort"), 1)
+            self.assertEqual(argv[argv.index("--effort") + 1], "medium")
 
     def test_resume_repeats_flags(self):
         seat = dict(self.SEAT, args=["--seat-arg"])
@@ -686,14 +710,11 @@ class Kimi(unittest.TestCase):
         self.assertNotIn(f"{HOME}/credentials", g.deny_write)
         self.assertEqual(sorted(self.ad.hook_files(HOME)), sorted(g.deny_write))
 
-    def test_credentials_refresh(self):  # R11: the file under credentials/ holds a refresh token
-        with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, "credentials"))
-            Path(d, "credentials", "login-x.json").write_text("{}")
-            Path(d, "credentials", "notes.txt").write_text("")
-            self.assertEqual(adapters._kimi_logins(d),
-                             [(os.path.join(d, "credentials", "login-x.json"), "credentials/login-x.json", True)])
-        self.assertEqual(adapters._kimi_logins("/nonexistent/kimi"), [])
+    def test_no_link_to_the_user_login(self):  # the seat has its own login (spec addendum)
+        self.assertEqual(self.ad.credentials(), [])
+        self.assertTrue(self.ad.own_login)
+        self.assertFalse(hasattr(adapters, "_kimi_logins"))
+        self.assertFalse(hasattr(adapters, "_kimi_home"))
 
     def test_no_flag_that_kimi_refuses_with_prompt(self):  # live run 2026-11-23: "Cannot combine --prompt with --auto"
         self.assertEqual(RECORDED_PERMISSION_FLAG["kimi"], [])
@@ -707,6 +728,57 @@ class Kimi(unittest.TestCase):
             os.makedirs(os.path.join(d, ".kimi-code"))
             os.symlink(os.path.join(d, "missing"), os.path.join(d, ".kimi-code", "mcp.json"))
             self.assertEqual(self.ad.project_code(d), [os.path.join(d, ".kimi-code", "mcp.json")])
+
+    def login_state(self, d, source=None):
+        state = os.path.join(os.path.realpath(d), "state")
+        login = os.path.join(state, "seats", "logins", "kimi")
+        os.makedirs(login)
+        if source is not False:
+            Path(login, "config.toml").write_text(source or (KIMI_FIXTURE / "config.toml").read_text())
+        return state
+
+    def test_seed_files_are_the_seat_config_of_the_login_source(self):
+        src = (KIMI_FIXTURE / "config.toml").read_text()
+        seat = dict(self.SEAT, model="kimi-code/fixture-pro")
+        with tempfile.TemporaryDirectory() as d:
+            state = self.login_state(d)
+            self.assertEqual(self.ad.seed_files(seat, state, "kimi"),
+                             {"config.toml": kimiconf.seat_config(src, seat["model"])})
+
+    def test_seed_files_ignore_the_user_kimi_home(self):
+        with tempfile.TemporaryDirectory() as d:
+            user = os.path.join(d, "user")
+            os.makedirs(user)
+            Path(user, "config.toml").write_text((KIMI_FIXTURE / "config.toml").read_text())
+            state = os.path.join(os.path.realpath(d), "state")
+            with mock.patch.dict(os.environ, {"KIMI_CODE_HOME": user, "HOME": d}):
+                with self.assertRaises(kimiconf.KimiConfigError) as c:
+                    self.ad.seed_files(dict(self.SEAT, model="kimi-code/fixture-pro"), state, "kimi")
+        self.assertEqual(str(c.exception), "no seat login")
+
+    def test_seed_files_missing_source_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = self.login_state(d, source=False)
+            with self.assertRaises(kimiconf.KimiConfigError) as c:
+                self.ad.seed_files(dict(self.SEAT, model="kimi-code/fixture-pro"), state, "kimi")
+        self.assertEqual(str(c.exception), "no seat login")
+
+    def test_seed_files_refuse_a_login_not_in_a_file(self):
+        src = (KIMI_FIXTURE / "config.toml").read_text().replace('storage = "file"', 'storage = "keyring"', 1)
+        with tempfile.TemporaryDirectory() as d:
+            state = self.login_state(d, source=src)
+            with self.assertRaises(kimiconf.KimiConfigError):
+                self.ad.seed_files(dict(self.SEAT, model="kimi-code/fixture-pro"), state, "kimi")
+
+    def test_seed_names_declared_and_write_denied(self):  # R3
+        self.assertEqual(self.ad.seed_names, ("config.toml",))
+        with tempfile.TemporaryDirectory() as d:
+            state = self.login_state(d)
+            names = set(self.ad.seed_files(dict(self.SEAT, model="kimi-code/fixture-pro"), state, "kimi"))
+        self.assertEqual(names, set(self.ad.seed_names))
+        deny = self.ad.grants(self.SEAT, HOME).deny_write
+        for n in names:
+            self.assertIn(os.path.join(HOME, n), deny)
 
     def test_static_fields(self):
         self.assertEqual(self.ad.version_argv, ["kimi", "--version"])
@@ -879,6 +951,14 @@ class Registry(unittest.TestCase):
         for name, ad in adapters.SEAT_ADAPTERS.items():
             for field in adapters.SeatAdapter._fields:
                 self.assertIsNotNone(getattr(ad, field), f"{name}.{field}")
+
+    def test_only_kimi_seeds(self):
+        for name, ad in adapters.SEAT_ADAPTERS.items():
+            if name == "kimi":
+                continue
+            self.assertEqual(ad.seed_files({"runtime": name, "model": "m"}, "/nonexistent", "s"), {}, name)
+            self.assertEqual(ad.seed_names, (), name)
+            self.assertFalse(ad.own_login, name)
 
 
 if __name__ == "__main__":

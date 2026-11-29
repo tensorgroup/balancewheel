@@ -3,9 +3,12 @@
 
   bw                                              in a worktree: lead it here (same as bw lead; lead flags
                                                   work too, e.g. bw --use <lead>); elsewhere: bw status
-  bw start [path] [--dry-run] [--no-update] [--no-verify]
-                                                  update tools, re-verify, pick the lead, open it in
-                                                  a Terminal tab (an Orca pane with canvas: orca)
+  bw start [path] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]
+                                                  update bw and the tools, re-verify, pick the lead, then start it:
+                                                  in this terminal when you run it there with no path (or a
+                                                  path in this worktree); otherwise in a Terminal tab (a
+                                                  Ghostty tab with canvas: ghostty, an Orca pane with
+                                                  canvas: orca). --tab: always use the canvas
   bw lead [--use <lead> | --auto] [--no-rating]   start the right lead for this worktree
   bw status                                       leads, quota, caps, pins, cc-switch checks, and Orca checks when Orca is in use
   bw probe [plan...]                              read quota now (OpenRouter key; Orca for mapped plans; agy
@@ -23,10 +26,22 @@
   bw setup cc-switch                              pre-write cc-switch's settings (before its first launch)
   bw setup skills [--check]                       link the user skills from this clone into ~/.claude/skills and ~/.agents/skills
   bw setup commands [--check]                     link bw and bw-statusline from this clone into ~/.local/bin
+  bw setup claude-pane [--remove]                 install the live pane plugin for Claude Code from this checkout
+                                                  (--remove: take out only what this setup added)
   bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"   run one read-only seat (the panel runs seats for you)
   bw seat list [--json]                           seats, verification, caps
   bw seat verify [<id>...] [--all]                attack-test each seat (no ids: every reachable seat),
                                                   record a pass per seat id (--changed: only those without one)
+  bw seat login <id> [--region R]                 log a kimi seat in with its own Kimi login (once; interactive; region global unless given)
+  bw run --seat <name> [--model M] [--label L] [--dir D] -- <command>...
+                                                  run a local command as a tracked run (start, beat, end rows),
+                                                  passing its exit status through
+  bw run start --seat <name> [--model M] [--label L] [--dir D]
+                                                  record a run start; prints only the run id
+  bw run end <run-id> (--ok | --fail [--reason R])
+                                                  record the end of a run that bw run start began
+  bw live --json [--dir D] [--since EPOCH] [--limit N]
+                                                  what runs now and what ran in this worktree, as JSON
   bw panel <checkpoint> [target] [--deep] [--background]   convene a review panel (leads do this for you)
   bw panel ask <panel-id> <seat> "<claim>" [--dispute ID]   relay one claim to one seat
   bw panel log <panel-id> < verdicts.json         log the panel with your verdicts
@@ -60,22 +75,23 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from cockpit import server as cockpit_server, views as cockpit_views  # noqa: E402
-from lead import ccswitch, inbox, probes, quota, registry, runner, sandbox, setuplinks, start, status, verify  # noqa: E402
+from lead import ccswitch, claude_pane, inbox, probes, quota, registry, runner, sandbox, setuplinks, start, status, verify  # noqa: E402
 from lead.guard import AGY_AWAITS, AGY_SPIKE_PASSED, evaluate as guard_eval, install as guard_install, review as guard_review  # noqa: E402
 from lead.guard.review import safe  # noqa: E402
-from lead import improve, triage_install  # noqa: E402
+from lead import improve, live, run_cli, triage_install  # noqa: E402
 from seats import cli as seat_cli  # noqa: E402
 from panel import cli as panel_cli  # noqa: E402
 from packs import export as pack_export  # noqa: E402
 from lead.paths import ConfigError, load_config, state_dir  # noqa: E402  (also puts metrics/ on sys.path)
 import store  # noqa: E402
+import config as metrics_config  # noqa: E402
 import summary as metrics_summary  # noqa: E402
 from lead.projects import resolve_project, worktree_key  # noqa: E402
 from lead import proc  # noqa: E402
 from lead.paths import read_json, write_json_atomic  # noqa: E402
 
 COMMANDS = ("lead", "status", "registry", "probe", "start", "inbox", "answer", "cockpit", "cap", "sandbox", "guard", "triage", "improve",
-            "setup", "seat", "panel", "pack")
+            "setup", "seat", "panel", "pack", "run", "live")
 DECIDED_SEEN = "triage-seen.json"  # when `bw inbox --all` last showed the decided items
 START_STALE_S = 86400  # tools not updated by bw start for this long get a one-line nudge
 
@@ -139,8 +155,19 @@ def cmd_lead(a, config, state):
 
 
 def cmd_start(a, config, state):
+    bw = os.path.realpath(__file__)
+
+    def restart(env):  # the same command again, on the code the pull just brought
+        sys.stdout.flush()
+        try:
+            os.execve(sys.executable, [sys.executable, bw, *sys.argv[1:]], env)
+        except OSError as e:
+            print(f"bw start: could not start again on the new version ({type(e).__name__}: {e}); "
+                  "run bw start again", file=sys.stderr)
+            sys.exit(1)
+
     return start.start(config, state, a.path, dry_run=a.dry_run, verify=not a.no_verify, update=not a.no_update,
-                       bw_path=os.path.realpath(__file__))
+                       bw_path=bw, tab=a.tab, self_update=not a.no_self_update, restart=restart)
 
 
 def cmd_status(a, config, state):
@@ -328,18 +355,24 @@ def _watch_last(w):
 
 
 def _panel_data(config):
-    """The main log plus every `improve.panel_logs` log: panels (first copy of an id wins, sorted by ts),
-    watches (one per id: the copy changed last wins, so its status is the latest), usage."""
-    data = store.load(store.log_path(config))
+    """The main log plus every extra log (`local.logs`, then `improve.panel_logs`): panels (first copy of an id
+    wins, sorted by ts), watches (one per id: the copy changed last wins, so its status is the latest), usage.
+    Panels and watches come only from the main log and `improve.panel_logs` (the opt-in): a `local.logs` file
+    gives its usage rows only, because a wrapper's log may be one a contained lead can write (spec §3)."""
+    main = store.log_path(config)
+    data = store.load(main)
     seen = {p["id"] for p in data["panels"]}
-    for log in config.get("improve", {}).get("panel_logs", []):  # logs a setup keeps somewhere other than metrics_log
+    opted = {os.path.realpath(p) for p in (config.get("improve") or {}).get("panel_logs", [])}
+    for log in metrics_config.extra_logs(config, exclude=main):  # logs a setup keeps somewhere other than metrics_log
         extra = store.load(log)
+        data["usage"] = data["usage"] + extra["usage"]
+        if os.path.realpath(log) not in opted:
+            continue
         for p in extra["panels"]:
             if p["id"] not in seen:
                 seen.add(p["id"])
                 data["panels"] = data["panels"] + [p]
         data["watches"] = data["watches"] + extra["watches"]
-        data["usage"] = data["usage"] + extra["usage"]
     watches = {}
     for w in data["watches"]:
         if w["id"] not in watches or _watch_last(w) >= _watch_last(watches[w["id"]]):
@@ -458,6 +491,9 @@ def cmd_pack(a, config, state):
 
 def cmd_setup(a):
     if a.what in ("skills", "commands"):
+        if a.remove:
+            print("bw: --remove applies to bw setup claude-pane only", file=sys.stderr)
+            return 2
         fn = setuplinks.link_skills if a.what == "skills" else setuplinks.link_commands
         try:
             code, lines = fn(check=a.check)
@@ -468,6 +504,18 @@ def cmd_setup(a):
         return code
     if a.check:
         print("bw setup: --check applies to skills and commands only", file=sys.stderr)
+        return 2
+    if a.what == "claude-pane":
+        # Loads the config itself, for the project check only: on a config error the install refuses (the
+        # check cannot run; claude_pane.setup says so), and --remove still works.
+        try:
+            config = load_config()
+        except ConfigError as e:
+            print(f"bw: config error: {e}")
+            config = None
+        return claude_pane.setup(config, remove=a.remove)
+    if a.remove:
+        print("bw: --remove applies to bw setup claude-pane only", file=sys.stderr)
         return 2
     code, msg = ccswitch.write_settings()
     print(msg)
@@ -482,6 +530,16 @@ def cmd_panel(a, config, state):
     return panel_cli.main(a.rest, config, state)
 
 
+def cmd_run(a):
+    """`bw run` handles a config error itself (it still runs the command), so it gets no config."""
+    return run_cli.main(a.rest, sys.stdout, sys.stderr)
+
+
+def cmd_live(a):
+    """`bw live` prints a v1 document also on a config error (PD-12), so it gets no config."""
+    return live.main(a.rest, sys.stdout, sys.stderr)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="bw", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -493,7 +551,7 @@ def main(argv=None):
     sub.add_parser("registry").add_argument("--print", action="store_true")
     sub.add_parser("probe").add_argument("plans", nargs="*")
     sa = sub.add_parser("start"); sa.add_argument("path", nargs="?", default=None)
-    for flag in ("--dry-run", "--no-update", "--no-verify"):
+    for flag in ("--dry-run", "--no-update", "--no-self-update", "--no-verify", "--tab"):
         sa.add_argument(flag, action="store_true")
     ib = sub.add_parser("inbox"); ib.add_argument("--project", action="store_true"); ib.add_argument("--all", action="store_true")
     an = sub.add_parser("answer"); an.add_argument("id"); an.add_argument("text")
@@ -520,12 +578,15 @@ def main(argv=None):
     pk = sub.add_parser("pack"); pks = pk.add_subparsers(dest="sub", required=True)
     pe = pks.add_parser("export"); pe.add_argument("--to", required=True, metavar="DIR")
     pe.add_argument("--dry-run", action="store_true")
-    st = sub.add_parser("setup"); st.add_argument("what", choices=["cc-switch", "skills", "commands"])
+    st = sub.add_parser("setup"); st.add_argument("what", choices=["cc-switch", "skills", "commands", "claude-pane"])
     st.add_argument("--check", action="store_true")
+    st.add_argument("--remove", action="store_true")
     sub.add_parser("seat", add_help=False)  # listed for --help; `bw seat` parses its own argv
     sub.add_parser("panel", add_help=False)  # likewise
+    sub.add_parser("run", add_help=False)  # likewise
+    sub.add_parser("live", add_help=False)  # likewise
     argv, outside = default_argv(sys.argv[1:] if argv is None else argv, os.getcwd())
-    if argv and argv[0] in ("seat", "panel"):
+    if argv and argv[0] in ("seat", "panel", "run", "live"):
         return _dispatch(argparse.Namespace(cmd=argv[0], rest=argv[1:]))
     a = ap.parse_args(argv)
     if outside:
@@ -537,7 +598,11 @@ def main(argv=None):
 
 
 def _dispatch(a):
-    if a.cmd == "setup":  # touches only the tool's own settings file, so it needs no config
+    if a.cmd == "run":  # handles a config error itself: the command still runs
+        return cmd_run(a)
+    if a.cmd == "live":  # read-only; handles a config error itself
+        return cmd_live(a)
+    if a.cmd == "setup":  # cc-switch: only the tool's own settings file; claude-pane loads the config itself
         return cmd_setup(a)
     if a.cmd == "triage":  # touches only Claude Code's settings file, so it needs no config
         return cmd_triage(a)

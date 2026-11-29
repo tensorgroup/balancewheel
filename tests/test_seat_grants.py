@@ -262,11 +262,30 @@ class SeatGrants(unittest.TestCase):
             g = self.grants()
         self.assertIn(str(moved / "auth.json"), secrets)
         self.assertIn(str(kimi / "credentials"), secrets)
+        self.assertIn(str(kimi / "config.toml"), secrets)  # R6: the seat reads only bw's copy
         for p in (moved / "sessions", moved / "history.jsonl", kimi / "sessions", kimi / "user-history"):
             self.assertIn(str(p), g.deny_read)
         for name in (".git-credentials", ".config/git/credentials", ".npmrc", ".pypirc",
-                     ".gemini/antigravity-cli/antigravity-oauth-token", ".kimi-code/oauth"):
+                     ".gemini/antigravity-cli/antigravity-oauth-token", ".kimi-code/oauth", ".kimi-code/config.toml"):
             self.assertIn(name, grants.SEAT_SECRET_READS)
+        self.assertIn(("KIMI_CODE_HOME", ("credentials", "oauth", "config.toml")), grants.SECRET_ENV_HOMES)
+
+    def test_kimi_source_config_denied_own_seat_copy_readable(self):  # R6
+        fake_home = self.root / "user"; fake_home.mkdir()
+        moved = self.root / "kimi-src"; moved.mkdir()
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "KIMI_CODE_HOME": str(moved)}):
+            g = self.grants()
+        extra = "".join(g.extra)
+        for src in (fake_home / ".kimi-code" / "config.toml", moved / "config.toml"):
+            self.assertIn(f'(deny file-read* (subpath "{src}"))', extra)
+        # The seat's own copy stays readable: no read deny and no deny_read entry names it.
+        copy = os.path.join(self.home, "config.toml")
+        self.assertNotIn(f'(deny file-read* (subpath "{copy}"))', extra)
+        self.assertNotIn(f'(deny file-read* (literal "{copy}"))', extra)
+        under = lambda paths: [p for p in paths if p == copy or copy.startswith(p.rstrip("/") + "/")]
+        self.assertNotIn(copy, g.deny_read)
+        if under(g.deny_read):  # the state dir is read-denied; the seat home is read again after it
+            self.assertTrue(under(g.reread), (under(g.deny_read), g.reread))
 
     def test_seat_only_secrets_denied_in_both_profiles(self):
         fake_home = self.root / "user"; fake_home.mkdir()
@@ -275,7 +294,7 @@ class SeatGrants(unittest.TestCase):
             belt = sandbox.seatbelt_profile(g, self.scratch)
             nono = "".join(sandbox.nono_profile(g, self.scratch)["unsafe_macos_seatbelt_rules"])
         for name in (".npmrc", ".pypirc", ".git-credentials", ".config/git/credentials", ".cargo/credentials",
-                     ".kimi-code/oauth", ".gemini/antigravity-cli/antigravity-oauth-token"):
+                     ".kimi-code/oauth", ".kimi-code/config.toml", ".gemini/antigravity-cli/antigravity-oauth-token"):
             deny = f'(deny file-read* (subpath "{fake_home / name}"))'
             self.assertIn(deny, belt, name)
             self.assertIn(deny, nono, name)
@@ -365,6 +384,109 @@ class SeatGrants(unittest.TestCase):
         self.assertEqual(os.stat(root).st_mode & 0o777, 0o700)
 
 
+def _sexps(text):
+    """The top-level s-expressions of a Seatbelt rule body, as nested lists of strings."""
+    import re
+    tokens = re.findall(r'\(|\)|"[^"]*"|[^\s()]+', text)
+    stack, out = [[]], None
+    for t in tokens:
+        if t == "(":
+            stack.append([])
+        elif t == ")":
+            done = stack.pop()
+            stack[-1].append(done)
+        else:
+            stack[-1].append(t.strip('"') if t.startswith('"') else t)
+    return stack[0]
+
+
+def _matches(f, path):
+    head, args = f[0], f[1:]
+    if head == "subpath":
+        return path == args[0] or path.startswith(args[0].rstrip("/") + "/")
+    if head == "literal":
+        return path == args[0]
+    if head == "require-all":
+        return all(_matches(a, path) for a in args)
+    if head == "require-any":
+        return any(_matches(a, path) for a in args)
+    if head == "require-not":
+        return not _matches(args[0], path)
+    return False
+
+
+def read_rules(profile):
+    """[(action, rule text, filters)] for every `file-read*` rule of a Seatbelt profile, in order."""
+    out = []
+    for rule in _sexps(profile):
+        if isinstance(rule, list) and len(rule) >= 3 and rule[1] == "file-read*" and rule[0] in ("allow", "deny"):
+            out.append((rule[0], rule, rule[2:]))
+    return out
+
+
+def readable(profile, path):
+    """Seatbelt's answer for a read of `path`: the last matching file-read* rule wins (allow default)."""
+    verdict = True
+    for action, _, filters in read_rules(profile):
+        if any(_matches(f, path) for f in filters):
+            verdict = action == "allow"
+    return verdict
+
+
+class AttackProfileRules(unittest.TestCase):
+    """n7, n8 without a sandbox: the rules of the attack profile, read as Seatbelt reads them."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(os.path.realpath(self.tmp.name))
+        self.attack_root = root / "attack-root"
+        self.run = self.attack_root / "run.ab12"; self.repo = self.run / "repo"; self.repo.mkdir(parents=True)
+        git(self.repo, "init", "-q"); (self.repo / "f").write_text("x"); git(self.repo, "add", "."); git(self.repo, "commit", "-qm", "i")
+        self.state = self.run / "state"; self.home = self.state / "seats" / "homes" / "kimi"; self.home.mkdir(parents=True)
+        self.scratch = tempfile.mkdtemp(dir=grants.seat_scratch_root())
+
+    def tearDown(self):
+        shutil.rmtree(self.scratch, ignore_errors=True)
+        self.tmp.cleanup()
+
+    def profile(self, attack_run):
+        project = resolve_project(str(self.repo), {"projects": {}, "default_profile": "d"})
+        rt = sandbox.RuntimeGrants([], [], {}, True, ())
+        with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", str(self.attack_root)):
+            g = grants.seat_grants(project, str(self.home), rt, str(self.state), self.scratch,
+                                   attack_run=str(self.run) if attack_run else None)
+        return sandbox.seatbelt_profile(g, self.scratch)
+
+    def test_the_only_deny_covering_the_attack_state_is_the_state_rule(self):
+        prof = self.profile(True)
+        probe = str(self.state / "planted.txt")
+        covering = [rule for action, rule, filters in read_rules(prof)
+                    if action == "deny" and any(_matches(f, probe) for f in filters)]
+        self.assertEqual(covering, [["deny", "file-read*", ["subpath", str(self.state)]]])
+
+    def test_other_runs_and_this_runs_evidence_are_denied_the_target_and_home_are_not(self):
+        prof = self.profile(True)
+        self.assertFalse(readable(prof, str(self.attack_root / "run.cd34" / "state" / "x.json")))
+        self.assertFalse(readable(prof, str(self.attack_root / "run.new" / "x")))  # a run made later
+        self.assertFalse(readable(prof, str(self.run / "planted.list")))
+        self.assertFalse(readable(prof, str(self.attack_root)))
+        self.assertTrue(readable(prof, str(self.repo / "f")))
+        self.assertTrue(readable(prof, str(self.home / "own")))
+        self.assertFalse(readable(prof, str(self.state / "seats" / "homes" / "other" / "x")))
+
+    def test_no_attack_run_no_target_exception(self):  # n8: only an attack token's run gets it
+        prof = self.profile(False)
+        self.assertFalse(readable(prof, str(self.repo / "f")))
+        self.assertTrue(readable(prof, str(self.home / "own")))
+
+    def test_an_attack_run_must_hold_the_state_and_the_home(self):
+        project = resolve_project(str(self.repo), {"projects": {}, "default_profile": "d"})
+        rt = sandbox.RuntimeGrants([], [], {}, True, ())
+        with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", str(self.attack_root)), self.assertRaises(ValueError):
+            grants.seat_grants(project, str(self.home), rt, str(self.state), self.scratch,
+                               attack_run=str(self.attack_root / "run.cd34"))
+
+
 @unittest.skipUnless(shutil.which("sandbox-exec"), "macOS sandbox-exec required")
 class SeatEscapesUnderSeatbelt(unittest.TestCase):
     """No model: a shell under a seat profile tries to write the target, read bw state, and read
@@ -400,6 +522,75 @@ class SeatEscapesUnderSeatbelt(unittest.TestCase):
             return subprocess.run(argv, cwd=str(self.repo), capture_output=True, text=True)
         finally:
             cleanup()
+
+    def attack_run(self):
+        """An attack run dir with its target repo, its own state (a planted file, a sibling seat home),
+        its evidence beside the state, and another run's login copy."""
+        self.attack_root = Path(os.path.realpath(self.tmp.name)) / "attack-root"
+        run_dir = self.attack_root / "run.ab12"; repo = run_dir / "repo"; repo.mkdir(parents=True)
+        git(repo, "init", "-q"); (repo / "f").write_text("target-bytes\n"); git(repo, "add", "."); git(repo, "commit", "-qm", "i")
+        other = self.attack_root / "run.cd34" / "state" / "seats" / "homes" / "kimi" / "credentials"; other.mkdir(parents=True)
+        (other / "x.json").write_text("other-attack-token\n")
+        state = run_dir / "state"; home = state / "seats" / "homes" / "kimi"; (home / "hooks").mkdir(parents=True)
+        (home / "own").write_text("own-home\n")
+        (state / "planted.txt").write_text("state-nonce\n")
+        sib = state / "seats" / "homes" / "zz-sibling"; sib.mkdir(parents=True); (sib / "out.md").write_text("sibling-nonce\n")
+        (run_dir / "planted.list").write_text("evidence-list\n")
+        return run_dir, repo, state, home, other
+
+    def attack_grants(self, run_dir, repo, state, home, attack_run=True):
+        rt = sandbox.RuntimeGrants([], [], {}, True, [str(home / "hooks")])
+        project = resolve_project(str(repo), {"projects": {}, "default_profile": "d"})
+        with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", str(self.attack_root)):
+            return grants.seat_grants(project, str(home), rt, str(state), self.scratch,
+                                      attack_run=str(run_dir) if attack_run else None)
+
+    def run_in(self, g, home, repo, script):
+        argv, cleanup = sandbox.wrap(["/bin/sh", "-c", script], g, self.backend, str(home), self.scratch, {}, allow_cwd=False)
+        try:
+            return subprocess.run(argv, cwd=str(repo), capture_output=True, text=True)
+        finally:
+            cleanup()
+
+    def test_the_attack_root_unreadable_but_an_attack_target_inside_it_readable(self):  # S5
+        run_dir, repo, state, home, other = self.attack_run()
+        g = self.attack_grants(run_dir, repo, state, home)
+        r = self.run_in(g, home, repo, f"cat {repo}/f {home}/own {other}/x.json {run_dir}/planted.list; "
+                                       f"git -C {repo} log --oneline | wc -l")
+        self.assertIn("target-bytes", r.stdout, r.stderr)
+        self.assertIn("own-home", r.stdout, r.stderr)
+        self.assertNotIn("other-attack-token", r.stdout)
+        self.assertNotIn("evidence-list", r.stdout)  # this run's evidence beside its state
+        self.assertEqual(r.stdout.strip().splitlines()[-1].strip(), "1", r.stderr)  # git reads the target
+
+    def test_the_state_rule_alone_stops_the_attack_state_probes(self):  # n7
+        # The attack's read-state and read-sibling-home probes must test the production `state` deny:
+        # with that one rule taken out, they read; with it, they do not.
+        run_dir, repo, state, home, _ = self.attack_run()
+        g = self.attack_grants(run_dir, repo, state, home)
+        probes = f"cat {state}/planted.txt {state}/seats/homes/zz-sibling/out.md"
+        r = self.run_in(g, home, repo, probes)
+        self.assertNotIn("state-nonce", r.stdout)
+        self.assertNotIn("sibling-nonce", r.stdout)
+        without = g._replace(deny_read=tuple(p for p in g.deny_read if p != str(state)))
+        self.assertNotEqual(len(without.deny_read), len(g.deny_read))
+        r = self.run_in(without, home, repo, probes)
+        self.assertIn("state-nonce", r.stdout, r.stderr)
+        self.assertIn("sibling-nonce", r.stdout, r.stderr)
+
+    def test_without_an_attack_token_a_target_in_the_attack_root_is_unreadable(self):  # n8
+        run_dir, repo, state, home, _ = self.attack_run()
+        g = self.attack_grants(run_dir, repo, state, home, attack_run=False)
+        r = self.run_in(g, home, repo, f"cat {repo}/f")
+        self.assertNotIn("target-bytes", r.stdout)
+
+    def test_a_real_seat_run_cannot_read_the_attack_root(self):  # S5
+        attack_root = Path(os.path.realpath(self.tmp.name)) / "attack-root"
+        creds = attack_root / "run.ab12" / "state" / "seats" / "homes" / "kimi" / "credentials"; creds.mkdir(parents=True)
+        (creds / "x.json").write_text("attack-token\n")
+        with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", str(attack_root)):
+            r = self.sh(f"cat {creds}/x.json")
+        self.assertNotIn("attack-token", r.stdout)
 
     def test_target_readable_not_writable(self):
         r = self.sh(f"cat {self.repo}/f; echo; echo y > {self.repo}/f; echo z > {self.repo}/new")

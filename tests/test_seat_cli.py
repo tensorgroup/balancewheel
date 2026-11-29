@@ -46,6 +46,36 @@ class Cli(unittest.TestCase):
         code = cli.main(argv, self.config, self.state, out=out, err=err, **kw)
         return code, out.getvalue(), err.getvalue()
 
+    def main_err(self, argv):
+        """A real run through the fake CLI: (exit code, stderr)."""
+        code, _, err = self.main(argv, run=self.fake)
+        return code, err
+
+    def help_text(self):
+        out = io.StringIO()
+        with self.assertRaises(SystemExit), mock.patch("sys.stdout", out):
+            cli._parser().parse_args(["-h"])
+        return out.getvalue()
+
+    def test_bad_tracking_flags_are_dropped_and_the_seat_runs(self):
+        for flag, bad in (("--panel", "x1"), ("--lead-session", "zz"), ("--stand-in-for", "BAD!"), ("--label", " ")):
+            rc, err = self.main_err(["astra", flag, bad, "p"])
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(err.count(f"ignored bad {flag} value"), 1)
+        for flag in ("--panel", "--lead-session", "--label", "--stand-in-for"):
+            self.assertNotIn(flag, self.help_text())
+
+    def test_tracking_flags_map_to_run_seat(self):
+        with mock.patch("seats.run.run_seat", return_value=RESULT) as rs:
+            self.main(["astra", "--panel", "p0123abc", "--lead-session", "0123456789ab", "--label", "ask a1",
+                       "--stand-in-for", "gem", "p"])
+            kw = rs.call_args.kwargs
+            self.assertEqual((kw["panel"], kw["lead_session"], kw["label"], kw["stand_in_label"]),
+                             ("p0123abc", "0123456789ab", "ask a1", "gem"))
+            code, _, err = self.main(["astra", "--panel", "x1", "p"])
+        self.assertEqual((code, rs.call_args.kwargs["panel"]), (0, None))
+        self.assertEqual(err, "bw seat: ignored bad --panel value\n")
+
     def test_flags_map_to_run_seat(self):
         with mock.patch("seats.run.run_seat", return_value=RESULT) as rs:
             code = cli.main(["astra", "-b", "-d", "/r", "--deep", "--no-fallback", "--out", "/o", "p"],
@@ -90,6 +120,62 @@ class Cli(unittest.TestCase):
         self.assertIn("bw seat: unknown seat 'nope'; configured: ", err)
         for name in self.config["seats"]:
             self.assertIn(name, err)
+
+    # ---- bw seat login ----
+
+    def test_login_kimi_runs_the_seat_login(self):
+        import test_seat_login as tsl
+        self.config["seats"]["kimi"].update(enabled=True, model=tsl.KIMI_MODEL)
+        fake = tsl.FakeKimiLogin()
+        code, out, err = self.main(["login", "kimi"], login_run=fake)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(fake.argv, ["kimi", "login", "--region", "global"])
+        new = fake.env["KIMI_CODE_HOME"]  # a new dir beside the login dir, published after the login (n1)
+        self.assertEqual(os.path.dirname(new), os.path.join(self.state, "seats", "logins"))
+        self.assertTrue(os.path.basename(new).startswith(".new-kimi-"), new)
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "seats", "logins", "kimi", "config.toml")))
+        self.assertIn("kimi login", out)
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "seats", "homes", "kimi", "credentials",
+                                                    tsl.CRED_NAME)))
+
+    def test_login_region(self):
+        import test_seat_login as tsl
+        self.config["seats"]["kimi"].update(model=tsl.KIMI_MODEL)
+        fake = tsl.FakeKimiLogin()
+        self.main(["login", "kimi", "--region", "global"], login_run=fake)
+        self.assertEqual(fake.argv, ["kimi", "login", "--region", "global"])
+        code, out, err = self.main(["login", "kimi", "--region", "mars"], login_run=fake)
+        self.assertEqual(code, 2)
+        self.assertIn("usage error", err)
+
+    def test_login_other_runtime_uses_its_own_cli_login(self):
+        def never(*a, **kw):
+            raise AssertionError("ran a login")
+        code, out, err = self.main(["login", "astra"], login_run=never)
+        self.assertEqual(code, 2)
+        self.assertIn("astra", err)
+        self.assertIn("own login", err)
+
+    def test_login_unknown_and_missing_id(self):
+        code, out, err = self.main(["login", "nope"])
+        self.assertEqual(code, 2)
+        self.assertIn("unknown seat 'nope'", err)
+        code, out, err = self.main(["login"])
+        self.assertEqual(code, 2)
+        self.assertIn("usage error", err)
+
+    def test_login_is_a_reserved_seat_name(self):
+        from metrics import config as mconfig
+        self.assertIn("login", mconfig.RESERVED_SEAT_NAMES)
+
+    def test_default_login_runner_passes_the_terminal_through(self):
+        with mock.patch("seats.cli.subprocess.run") as sr:
+            sr.return_value.returncode = 0
+            self.assertEqual(cli._terminal_login(["kimi", "login"], {"A": "1"}, "/d"), 0)
+        kw = sr.call_args.kwargs
+        self.assertEqual((kw["env"], kw["cwd"]), ({"A": "1"}, "/d"))
+        for k in ("stdin", "stdout", "stderr", "capture_output"):
+            self.assertNotIn(k, kw)  # inherited: the device code and the prompts reach the user
 
     def test_result_file(self):
         path = os.path.join(self.home, "result.json")
@@ -300,6 +386,48 @@ class Cli(unittest.TestCase):
         vs.assert_not_called()
         self.assertEqual(code, 0)
         self.assertIn("seat astra: pending — ", out)
+
+    def tamper_home(self, seat):
+        """The seat home is a link: every seat key for it raises Tampered."""
+        import shutil
+        home = os.path.join(self.state, "seats", "homes", seat)
+        shutil.rmtree(home, ignore_errors=True)
+        os.makedirs(os.path.dirname(home), exist_ok=True)
+        os.symlink(self.tmp.name if hasattr(self, "tmp") else "/", home)
+
+    def test_cli_verify_all_tampered_home_is_one_line_and_the_rest_run(self):  # n11
+        from seats import verify
+        called = []
+        self.tamper_home("astra")
+        with mock.patch.object(verify, "verify_seat", side_effect=lambda c, s, seat, run=None: (
+                called.append(seat) or (True, "bw: recorded"))):
+            code, out, err = self.main(["verify", "--all"], run=self.fake)
+        self.assertEqual(code, 1)
+        self.assertIn("seat astra: not recorded — seat home tampered", out)
+        self.assertNotIn("astra", called)
+        self.assertEqual(called, [n for n in verify.seat_items(self.config) if n != "astra"])
+
+    def test_cli_verify_a_raising_attack_is_one_line(self):  # n11: a rare OSError never stops the loop
+        from seats import verify
+        called = []
+
+        def fake_verify(config, state, seat, run=None):
+            called.append(seat)
+            if seat == "astra":
+                raise verify.Tampered("login-locks/astra.lock")
+            return True, "bw: recorded"
+        with mock.patch.object(verify, "verify_seat", side_effect=fake_verify):
+            code, out, _ = self.main(["verify", "--all"], run=self.fake)
+        self.assertEqual(code, 1)
+        self.assertIn("seat astra: not recorded — seat home tampered: login-locks/astra.lock", out)
+        self.assertEqual(called, verify.seat_items(self.config))
+
+    def test_cli_verify_changed_tampered_home_is_one_line(self):  # n11
+        from seats import verify
+        self.tamper_home("astra")
+        with mock.patch.object(verify, "verify_seat", return_value=(True, "bw: recorded")):
+            code, out, err = self.main(["verify", "--changed"], run=self.fake)
+        self.assertIn("seat astra: pending — seat home tampered", out)
 
     def test_bw_doc_lists_verify(self):
         bw = load_module("bw_seat_cli_verify", ROOT / "bin" / "bw")

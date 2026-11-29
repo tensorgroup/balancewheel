@@ -1,4 +1,4 @@
-import json, os, pty, signal, subprocess, sys, tempfile, threading, time, unittest
+import io, json, os, pty, signal, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -48,7 +48,10 @@ class RunnerCase(unittest.TestCase):
         self.cfg = root / "config.json"; self.cfg.write_text(json.dumps(cfg))
         self.env = {**os.environ, "FAKE_OUT": str(self.out), "BW_PROBE_SECONDS": "0.3", "BW_STOP_GRACE": "0.5",
                     "BALANCEWHEEL_CONFIG": str(self.cfg),
-                    "BW_ORCA_SUPPORT": str(root / "no-orca"), "BW_CCSWITCH_DIR": str(root / "no-cc-switch")}
+                    "BW_ORCA_SUPPORT": str(root / "no-orca"), "BW_CCSWITCH_DIR": str(root / "no-cc-switch"),
+                    # never the real claude: the live pane check at a claude-code launch calls the fake
+                    "BW_CLAUDE_CMD": json.dumps([sys.executable, str(HERE / "fixtures" / "fake_claude.py")]),
+                    "FAKE_CLAUDE_LOG": str(self.out / "claude-calls.jsonl")}
         self.procs = []
 
     def tearDown(self):
@@ -967,7 +970,8 @@ class TriageDrain(unittest.TestCase):
         self.inbox = inbox
         self.said, self.logged = [], []
         project = mock.Mock(worktree_key="k", worktree="/w", profile="p")
-        self.ctx = mock.Mock(state=self.state, project=project, say=self.said.append, log=self.logged.append,
+        self.ctx = mock.Mock(state=self.state, project=project, say=lambda m, alert=False: self.said.append(m),
+                             log=self.logged.append,
                              config={"triage": {"mode": {"p": "acting"}, "model": "m", "key_env": "K", "thresholds": {}}})
         self.ctx.notice.return_value = None
         self.s = runner.Session.__new__(runner.Session)
@@ -1240,6 +1244,119 @@ class PromptFile(RunnerCase):
         self.assertFalse(os.path.islink(d / "first-prompt.md"))
 
 
+class SystemProtocol(RunnerCase):
+    """A runtime that takes the protocol as a system prompt: the first prompt is only the handoff."""
+
+    def run_lead(self, **kw):
+        p = self.start("--system-protocol", "codex", env={"FAKE_MODE_a": "exit"})
+        self.assertEqual(p.wait(15), 0, p.stdout.read())
+        return self.fake("a")["argv"]
+
+    def test_the_protocol_is_the_system_prompt_and_a_fresh_lead_gets_no_first_prompt(self):
+        argv = self.run_lead()
+        self.assertEqual(argv[2], "--system")
+        self.assertEqual(len(argv), 4, argv)  # no first prompt: nothing between the model and --system
+        self.assertIn("You are the lead for this worktree", argv[3])
+        self.assertIn("If the first message starts with `@next handoff`", argv[3])
+        self.assertNotIn("follows this message", argv[3])
+
+    def test_a_fresh_bw_start_summary_is_the_first_message_once(self):
+        from lead import startview
+        from lead.projects import worktree_key
+        startview.write_summary(str(self.state), worktree_key(str(self.repo)), ["Lead: a (first in the order)", "Quota p: 63% left"])
+        argv = self.run_lead()
+        self.assertEqual(len(argv), 5, argv)
+        first = argv[2]  # the fake codex: model, then the first message, then --system
+        self.assertTrue(first.startswith("@bw start\n"), first)
+        self.assertIn("Show it to the user in your first reply", first)
+        self.assertIn("Take no action on it", first)
+        self.assertIn("Quota p: 63% left", first)
+        self.assertEqual(len(self.run_lead()), 4)  # read once: the next lead gets no summary
+
+    def test_another_runtime_still_gets_the_protocol_as_its_first_prompt(self):
+        p = self.start("--system-protocol", "pi", env={"FAKE_MODE_a": "exit"})
+        self.assertEqual(p.wait(15), 0, p.stdout.read())
+        argv = self.fake("a")["argv"]
+        self.assertNotIn("--system", argv)
+        self.assertIn("You are the lead for this worktree", argv[2])
+        self.assertIn("If a handoff follows this message", argv[2])
+
+    def test_a_handoff_is_the_only_first_prompt(self):
+        p = self.start("--system-protocol", "pi", env={"FAKE_MODE_a": "ignore_term", "FAKE_MODE_b": "exit"})
+        self.assertTrue(wait_for(lambda: self.fake("a")))
+        quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 3600)
+        self.assertEqual(p.wait(20), 0, p.stdout.read())
+        argv = self.fake("b")["argv"]  # lead b is pi: it takes the protocol as a system prompt
+        self.assertEqual(argv[2][:13], "@next handoff", argv)
+        self.assertEqual(argv[3], "--system")
+        self.assertIn("You are the lead for this worktree", argv[4])
+        self.assertNotIn("You are the lead", argv[2])
+
+
+    def test_the_start_summary_goes_to_the_first_lead_only_never_into_a_cap_handover(self):
+        from lead import startview
+        from lead.projects import worktree_key
+        startview.write_summary(str(self.state), worktree_key(str(self.repo)), ["Lead: a (first in the order)"])
+        p = self.start("--system-protocol", "pi", env={"FAKE_MODE_a": "ignore_term", "FAKE_MODE_b": "exit"})
+        self.assertTrue(wait_for(lambda: self.fake("a")))
+        self.assertTrue(any("\n\n@bw start\n" in str(a) for a in self.fake("a")["argv"]), self.fake("a")["argv"])
+        quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 3600)
+        self.assertEqual(p.wait(20), 0, p.stdout.read())
+        argv = self.fake("b")["argv"]
+        self.assertEqual(argv[2][:13], "@next handoff", argv)
+        self.assertNotIn("@bw start", argv[2])
+
+class RealClaudeAdapter(RunnerCase):
+    """The real claude-code adapter through Session._launch, with Popen stopped before it starts anything."""
+
+    def config(self, root):
+        c = super().config(root)
+        c["leads"]["la"] = {"runtime": "claude-code", "model": "opus", "plan": "pa",
+                            "args": ["--append-system-prompt", "my own rule"]}
+        return c
+
+    def launched_argv(self, handoff):
+        import io
+        from lead.paths import load_config
+        from lead.projects import resolve_project
+        config = load_config(str(self.cfg))
+        project = resolve_project(str(self.repo), config)
+        ctx = runner.Context(config, str(self.state), project, runner.Lock(str(self.state), project.worktree_key),
+                             {"claude-code": runner.ADAPTERS["claude-code"]}, "sandbox-exec", io.StringIO())
+        got = {}
+
+        class Stop(Exception):
+            pass
+
+        real = subprocess.Popen
+
+        def popen(argv, *a, **kw):
+            if argv[0] != "claude":  # git, and anything else bw runs, is real
+                return real(argv, *a, **kw)
+            got["argv"] = argv
+            raise Stop
+
+        with mock.patch.object(runner.subprocess, "Popen", popen), self.assertRaises(Stop):
+            runner.Session(ctx, "la", handoff)
+        os.close(ctx.lock.fd)
+        return got["argv"]
+
+    def test_the_protocol_rides_in_one_append_system_prompt_with_the_users_text_after_it(self):
+        argv = self.launched_argv("@next handoff\nbranch: x")
+        self.assertEqual(argv.count("--append-system-prompt"), 1, argv)
+        system = argv[argv.index("--append-system-prompt") + 1]
+        self.assertTrue(system.startswith("You are the lead for this worktree"), system[:80])
+        self.assertTrue(system.endswith("\n\nmy own rule"))
+        self.assertEqual(argv[-2:], ["--", "@next handoff\nbranch: x"])  # the handoff alone is the first prompt
+        self.assertIn("--add-dir", argv)
+
+    def test_a_fresh_lead_has_no_first_prompt_at_all(self):
+        argv = self.launched_argv(None)
+        self.assertNotIn("--", argv)
+        self.assertEqual(argv[argv.index("--append-system-prompt") + 2:], [])  # nothing after the flag's value
+        self.assertTrue(argv[-1].endswith("my own rule"))
+
+
 class PinnedPlanRefresh(RunnerCase):
     def config(self, root):
         cfg = super().config(root)
@@ -1488,7 +1605,7 @@ class PanelRunner(RunnerCase):
         os.close(ctx.lock.fd)
         wait_path, lead_env = seen["guard"]
         self.assertEqual(wait_path, expected)
-        self.assertEqual(sorted(lead_env), ["BW_ASKS", "BW_CHECKPOINT", "BW_INBOX", "BW_PANEL"])
+        self.assertEqual(sorted(lead_env), ["BW_ASKS", "BW_CHECKPOINT", "BW_INBOX", "BW_PANEL", "BW_START"])
         self.assertEqual(lead_env["BW_PANEL"], os.path.join(str(link), "handoffs", self.key, "panel"))
         # test_wait_command_matches_guard_path (Plan 8 G1): a guarded pi lead, the real rule_context
         # call and the real Broker; the broker's rule context names the same wait path and BW_* values.
@@ -1509,7 +1626,7 @@ class PanelRunner(RunnerCase):
         os.close(ctx.lock.fd)
         rules_ctx = seen["broker"].ctx
         self.assertEqual(rules_ctx.panel_wait, expected)
-        self.assertEqual(sorted(rules_ctx.lead_env), ["BW_ASKS", "BW_CHECKPOINT", "BW_INBOX", "BW_PANEL"])
+        self.assertEqual(sorted(rules_ctx.lead_env), ["BW_ASKS", "BW_CHECKPOINT", "BW_INBOX", "BW_PANEL", "BW_START"])
         self.assertEqual(rules_ctx.lead_env["BW_PANEL"], lead_env["BW_PANEL"])
         self.assertEqual(rules_ctx.checkpoint_dir, os.path.join(str(link), "handoffs", self.key))
 
@@ -1629,3 +1746,155 @@ class PanelRunner(RunnerCase):
         b = self.prompt("b")
         self.assertIn("@next handoff", b)
         self.assertIn(f"open panels (finish and log them):\n- {pid} design: ready", b)
+
+
+class LivePaneRunner(RunnerCase):
+    """The live pane check at a Claude Code launch (lead/claude_pane.ensure), against the fake claude."""
+
+    def config(self, root):
+        c = super().config(root)
+        c["leads"]["la"]["runtime"] = "claude-code"
+        return c
+
+    def claude_calls(self):
+        f = self.out / "claude-calls.jsonl"
+        return [json.loads(line) for line in f.read_text().splitlines()] if f.exists() else []
+
+    def fake_state(self, **state):
+        f = self.out / "claude-state.json"
+        f.write_text(json.dumps({"version": "2.1.332 (Claude Code)", "plugins": [], "markets": [], **state}))
+        return {"FAKE_CLAUDE_STATE": str(f)}
+
+    def test_claude_code_lead_ensures_the_live_pane(self):
+        p = self.start(env={"FAKE_MODE_a": "exit"})  # the fake's default: installed, current, enabled
+        out = p.stdout.read()
+        self.assertEqual(p.wait(15), 0, out)
+        calls = self.claude_calls()
+        self.assertIn(["plugin", "list", "--json"], [c[-3:] for c in calls])
+        self.assertFalse([c for c in calls if "install" in c or "update" in c], calls)
+        self.assertNotIn("live pane", out)  # nothing to do: no line
+        self.assertIsNotNone(self.fake("a"), "the lead never started")
+
+    def test_a_missing_plugin_is_installed_before_the_lead_starts(self):
+        p = self.start(env={"FAKE_MODE_a": "exit", **self.fake_state()})
+        out = p.stdout.read()
+        self.assertEqual(p.wait(15), 0, out)
+        calls = self.claude_calls()
+        from lead import claude_pane
+        self.assertIn(["plugin", "marketplace", "add", claude_pane.ROOT], calls)
+        self.assertIn(claude_pane.INSTALL, calls)
+        self.assertEqual(len([ln for ln in out.splitlines() if "live pane" in ln]), 1, out)
+
+    def test_the_pane_line_prints_before_the_lead_owns_the_terminal(self):
+        # On a terminal, a line said while the lead owns it is held until the lead ends ("while the lead
+        # ran:"); the pane check runs before the lead starts, so its line prints at once, before the lead.
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.environ.update(self.env, FAKE_MODE_a="exit", **self.fake_state())
+            os.execv(sys.executable, [sys.executable, DRIVER, str(self.cfg), str(self.repo)])
+        buf = b""
+        end = time.time() + 30
+        while time.time() < end:
+            try:
+                chunk = os.read(fd, 1024)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+        _, status = os.waitpid(pid, 0)
+        out = buf.decode(errors="replace").replace("\r\n", "\n")
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, out)
+        self.assertTrue(self.fake("a")["foreground"], "lead did not get the terminal")
+        lines = out.splitlines()
+        (pane,) = [i for i, ln in enumerate(lines) if "live pane" in ln]
+        self.assertTrue(lines[pane].startswith("bw: "), out)  # not indented: not a held line
+        self.assertLess(pane, lines.index("FAKE a started"), out)
+        held = [i for i, ln in enumerate(lines) if ln == "bw: while the lead ran:"]
+        self.assertTrue(all(pane < i for i in held), out)
+
+    def test_claude_pane_false_calls_nothing(self):
+        cfg = json.loads(self.cfg.read_text())
+        cfg["schema_version"] = 3
+        cfg["claude_pane"] = False
+        self.cfg.write_text(json.dumps(cfg))
+        p = self.start(env={"FAKE_MODE_a": "exit", **self.fake_state()})
+        self.assertEqual(p.wait(15), 0, p.stdout.read())
+        self.assertEqual(self.claude_calls(), [])
+
+    def test_an_unsafe_checkout_loses_the_pane_before_any_lead(self):
+        # Claude Code reads the pane in place from bw's checkout: when the config makes the checkout a lead
+        # target, a codex lead launch uninstalls the pane too, with one line, and the lead still starts
+        from lead import claude_pane
+        cfg = json.loads(self.cfg.read_text())
+        cfg["leads"]["la"]["runtime"] = "codex"
+        cfg["projects"] = {claude_pane.ROOT: "p"}
+        self.cfg.write_text(json.dumps(cfg))
+        p = self.start(env={"FAKE_MODE_a": "exit"})  # the fake's default: installed from this checkout
+        out = p.stdout.read()
+        self.assertEqual(p.wait(15), 0, out)
+        self.assertIsNotNone(self.fake("a"))
+        self.assertIn(["plugin", "uninstall", claude_pane.PLUGIN_ID], self.claude_calls())
+        self.assertFalse([c for c in self.claude_calls() if "install" in c or "update" in c])
+        lines = [ln for ln in out.splitlines() if "live pane" in ln]
+        self.assertEqual(len(lines), 1, out)
+        self.assertIn(f"uninstalling {claude_pane.PLUGIN_ID} (refusing: bw's checkout", lines[0])
+
+    def test_other_runtimes_never_call_claude(self):
+        cfg = json.loads(self.cfg.read_text())
+        cfg["leads"]["la"]["runtime"] = "codex"
+        self.cfg.write_text(json.dumps(cfg))
+        p = self.start(env={"FAKE_MODE_a": "exit", **self.fake_state()})
+        self.assertEqual(p.wait(15), 0, p.stdout.read())
+        self.assertIsNotNone(self.fake("a"))
+        self.assertEqual(self.claude_calls(), [])
+
+
+class HeldOutput(unittest.TestCase):
+    """bw lead prints nothing into a terminal a lead owns: a full-screen lead draws over the line and
+    the user's typing lands on top of it. Lines wait, and print when bw has the terminal back."""
+
+    def setUp(self):
+        from lead import runner
+        self.out = io.StringIO()
+        self.ctx = runner.Context({"leads": {}}, "/nonexistent", None, None, {}, "sandbox-exec", self.out)
+        self.ctx.tty = 99  # a terminal; tcsetpgrp is patched
+        self.sent = []
+        self.ctx.notify = lambda title, text: self.sent.append((title, text))  # returns None: nothing to reap
+        p = mock.patch("lead.runner.os.tcsetpgrp")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_lines_wait_while_the_lead_owns_the_terminal_and_print_after(self):
+        self.ctx.say("bw: before")
+        self.ctx.give_terminal(1234)
+        self.ctx.say("bw: during")
+        self.assertEqual(self.out.getvalue(), "bw: before\n")
+        self.ctx.take_terminal()
+        self.assertEqual(self.out.getvalue(), "bw: before\nbw: while the lead ran:\n  bw: during\n")
+        self.ctx.say("bw: after")
+        self.assertTrue(self.out.getvalue().endswith("bw: after\n"))
+
+    def test_a_question_sends_a_desktop_notification_while_held(self):
+        self.ctx.give_terminal(1234)
+        self.ctx.say('bw: lead asks [a1]: When? — answer with bw answer a1 "…"', alert=True)
+        self.assertEqual(self.sent, [("bw", 'lead asks [a1]: When? — answer with bw answer a1 "…"')])
+        self.ctx.take_terminal()
+        self.ctx.say("bw: lead asks again", alert=True)  # bw owns the terminal: printed, no notification
+        self.assertEqual(len(self.sent), 1)
+
+    def test_no_terminal_prints_at_once(self):
+        self.ctx.tty = None
+        self.ctx.give_terminal(1234)
+        self.ctx.say("bw: piped")
+        self.assertEqual(self.out.getvalue(), "bw: piped\n")
+
+    def test_held_lines_are_bounded(self):
+        from lead import runner
+        self.ctx.give_terminal(1234)
+        for i in range(runner.HELD_MAX + 50):
+            self.ctx.say(f"bw: {i}")
+        self.ctx.take_terminal()
+        lines = self.out.getvalue().splitlines()
+        self.assertEqual(len(lines), 1 + runner.HELD_MAX + 1)
+        self.assertIn("more lines were dropped", lines[-1])

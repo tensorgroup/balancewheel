@@ -1,6 +1,8 @@
 // docs/usage-map/infra.js — the hand-written layer of the Balancewheel usage map.
 // Written 2026-11-22 against the README, docs/architecture.md, docs/roadmap.md and the code.
 // Updated 2026-11-24: seats/ shipped as the bw seat runner, so the Planned box became Seat runner.
+// Updated 2026-11-27: the live pane (shipped): bw run, bw live, and the Claude Code plugin; a journey for a wrapped local seat.
+// Updated 2026-11-27: the setup journey logs the seats in (bw seat login kimi) before it attack-tests them.
 // Updated 2026-11-28: the install journey starts with the agent sentence; the pack journey ends with a signed tag.
 // It holds what the code cannot show: who takes part, where things live, and the journeys.
 // Generated parts (bw commands, modules, the example roster, config keys, home paths) come
@@ -70,7 +72,7 @@ window.USAGE_MAP_INFRA = {
           files: ['lead/guard/broker.py', 'lead/guard/pi_guard.ts', 'lead/guard/hook.py'] },
         { id: 'orca', kind: 'persona', tone: 'ext', title: 'Orca', sub: 'Optional canvas (off by default)',
           wants: 'Settings bw can live with; it is never a control channel for a contained lead.',
-          desc: 'An optional canvas. bw start opens a Terminal tab unless canvas is orca. Then it opens the lead in an Orca pane, and bw reads Orca\'s cached quota for plans that map it. Every sandbox still denies Orca\'s control channel.',
+          desc: 'An optional canvas. bw start for another path opens a Terminal tab, or a Ghostty tab with canvas: ghostty. With canvas: orca it opens the lead in an Orca pane, and bw reads Orca\'s cached quota for plans that map it. Every sandbox still denies Orca\'s control channel.',
           files: ['lead/orca.py', 'docs/orca.md'] },
         { id: 'ccswitch', kind: 'persona', tone: 'ext', title: 'cc-switch', sub: 'Usage and cost source for the cockpit',
           wants: 'Its proxy, failover and startup behaviours off (bw setup cc-switch).',
@@ -127,6 +129,9 @@ window.USAGE_MAP_INFRA = {
         { id: 'rotation', title: 'Rotation', sub: 'Pure choice from quota, caps and time', files: ['lead/rotation.py'] },
         { id: 'quota', title: 'Quota sources', sub: 'statusline · probe · cli · Orca', usage: 'bw probe [plan...]\nbw cap <plan> [--resets-at <epoch>]',
           desc: 'Each plan names where its numbers come from. Claude Code reports through bin/bw-statusline; OpenRouter through its key endpoint; others through bw cap (or Orca\'s cache, when a plan maps it).', files: ['lead/quota.py', 'lead/probes.py', 'bin/bw-statusline'] },
+        { id: 'livepane', title: 'Live pane (shipped)', sub: 'A Claude Code pane: runs now and runs that ended', usage: 'bw setup claude-pane [--remove]\nbw live --json [--dir D] [--since EPOCH]',
+          desc: 'A plugin that bw installs from its own checkout. One lane for each agent or seat that runs now; the bead moves slower as the context fills. It polls bw live --json and writes nothing.', files: ['claude/live-pane/README.md', 'lead/live.py', 'lead/claude_pane.py'] },
+        { id: 'bwrun', title: 'bw run', sub: 'Track a local wrapper as a run', usage: 'bw run --seat <name> -- <command>...\nbw run start --seat <name>\nbw run end <run-id> --ok', desc: 'Writes a start row, a beat row while the command runs, and an end row. Inside a contained lead the rows go through a request file that the panel service appends.', files: ['lead/run_cli.py', 'lead/runs.py'] },
         { id: 'handoff', title: 'Handoff', sub: 'Git facts + the last checkpoint', desc: 'The lead keeps a checkpoint (goal, done, next, open) at every task boundary; the handoff carries it to the next lead.', files: ['lead/handoff.py', 'lead/protocol/checkpoint.md'] },
       ],
     },
@@ -222,7 +227,7 @@ window.USAGE_MAP_INFRA = {
       desc: 'One read-only seat run: the brief, the session, the OS sandbox, the wall-clock cap, one stand-in hop, and a usage row. The panel calls it in-process; you run bw seat only to test a seat.',
       files: ['seats/run.py', 'seats/cli.py'],
       nodes: [
-        { id: 'seatcmd', title: 'bw seat', sub: 'Run one seat; the answer goes to stdout', usage: 'bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"\nbw seat list [--json]', files: ['seats/cli.py', 'seats/run.py'] },
+        { id: 'seatcmd', title: 'bw seat', sub: 'Run one seat; the answer goes to stdout', usage: 'bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"\nbw seat list [--json]\nbw seat login <id> [--region R]', files: ['seats/cli.py', 'seats/run.py', 'seats/login.py'] },
         { id: 'seatadapters', title: 'Adapters', sub: 'Headless argv per runtime', desc: 'Separate from the lead adapters, so a seat change never resets a lead key.', files: ['seats/adapters.py'] },
         { id: 'seatbrief', title: 'Sessions', sub: 'The shared brief; one session per directory', files: ['seats/brief.py', 'seats/sessions.py'] },
         { id: 'seatcaps', title: 'Stand-ins', sub: 'Cap flags; a capped seat hands one hop to its stand-in', files: ['seats/caps.py'] },
@@ -316,6 +321,7 @@ window.USAGE_MAP_INFRA = {
         { node: 'config', text: 'Copy the example config, replace the rows with your own plans, leads and seats, then validate it.', command: 'cp balancewheel.example.json ~/.config/balancewheel/config.json\npython3 metrics/log.py config' },
         { node: 'quota', text: 'Install bin/bw-statusline as Claude Code\'s statusLine, so caps are seen automatically.', command: 'bw-statusline <plan>' },
         { node: 'attack', text: 'Attack-test the sandbox and the guard on each runtime that needs them. A lead runs only after a recorded pass.', command: 'bw sandbox verify pi\nbw guard verify pi' },
+        { node: 'seatcmd', text: 'Log the seats in. Export CLAUDE_CODE_OAUTH_TOKEN (a Claude seat) and OPENROUTER_API_KEY (a pi seat) in your shell profile. A kimi seat gets its own Kimi login, once, on a terminal.', command: 'bw seat login kimi' },
         { node: 'seatverify', text: 'Attack-test every reachable seat. A seat runs in a panel only after a recorded pass.', command: 'bw seat verify\nbw seat list' },
         { node: 'triagehook', text: 'Optionally let the decision model settle questions with a strong recommendation.', command: 'bw triage install claude' },
         { node: 'registry', text: 'Check what the config wires together.', command: 'bw registry --print' },
@@ -327,10 +333,20 @@ window.USAGE_MAP_INFRA = {
       steps: [
         { node: 'bwstart', text: 'bw start updates the tools in parallel, re-verifies containment, and reads quota.', command: 'bw start ~/code/<project>' },
         { node: 'rotation', text: 'Rotation picks the lead from the profile\'s lead_order, quota and caps.' },
-        { node: 'orca', text: 'The lead opens in a Terminal tab (or an Orca pane with canvas: orca).' },
+        { node: 'orca', text: 'With no path (or a path in this worktree) on a terminal, the lead starts in this terminal. Otherwise it opens in a Terminal tab (a Ghostty tab with canvas: ghostty, an Orca pane with canvas: orca).' },
         { node: 'runner', text: 'bw lead holds the worktree lock and the runtime lock for the session. Plain bw in a worktree does the same.', command: 'bw' },
         { node: 'lead', text: 'You work in the lead. It keeps a checkpoint current at every task boundary.' },
         { node: 'inbox', text: 'bw prints a line when the worktree has open asks.', command: 'bw inbox --project' },
+      ],
+    },
+    {
+      id: 'localpane', title: 'See a local seat in the pane', persona: 'you',
+      desc: 'A wrapper bw does not run still shows beside the seats bw runs.',
+      steps: [
+        { node: 'config', text: 'Name the seat in config under local.seats, with a match string from its Bash command.', command: 'python3 metrics/log.py config' },
+        { node: 'livepane', text: 'Install the pane once. bw also checks it when a Claude Code lead starts.', command: 'bw setup claude-pane' },
+        { node: 'bwrun', text: 'Run the wrapper under bw run. bw writes a start row, beats, and an end row.', command: 'bw run --seat my-seat -- ./my-seat.sh' },
+        { node: 'livepane', text: 'The pane shows one lane while it runs, with a local mark. After it ends, the run is in the history with its tokens.', command: 'bw live --json' },
       ],
     },
     {

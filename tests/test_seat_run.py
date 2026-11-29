@@ -1,18 +1,22 @@
-import io, json, os, stat, subprocess, sys, tempfile, time, unittest
+import errno, hashlib, io, json, os, socket, stat, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from lead import containment, proc, sandbox  # noqa: E402
+from lead import containment, proc, runs, sandbox  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lead.locks import RuntimeLock  # noqa: E402
 from lead.paths import load_config  # noqa: E402
 from lead.proc import Result  # noqa: E402
-from seats import adapters, brief, caps, grants, run, sessions, verify  # noqa: E402
+from seats import adapters, brief, caps, grants, kimiconf, run, seed, sessions, verify  # noqa: E402
+from metrics import store  # noqa: E402
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "balancewheel.example.json"
 FIX = Path(__file__).resolve().parent / "fixtures" / "seats"
 CLI_RUNTIME = {"codex": "codex", "claude": "claude-code", "agy": "agy", "pi": "pi", "kimi": "kimi"}
 OK_FIXTURES = ("ok", "resume")
+KIMI_SOURCE = Path(__file__).resolve().parent / "fixtures" / "kimi" / "config.toml"
+KIMI_MODEL = "kimi-code/fixture-pro"
 
 
 class FakeRun:
@@ -141,7 +145,13 @@ class SeatRun(unittest.TestCase):
     def usage(self):
         if not os.path.exists(self.log):
             return []
-        return [json.loads(line) for line in Path(self.log).read_text().splitlines() if line.strip()]
+        rows = [json.loads(line) for line in Path(self.log).read_text().splitlines() if line.strip()]
+        return [r for r in rows if r.get("type") == "usage"]
+
+    def runs(self):
+        if not os.path.exists(self.log):
+            return []
+        return store.load(self.log)["runs"]
 
     def seat(self, seat="astra", prompt="review x", **kw):
         kw.setdefault("target", self.wt)
@@ -167,10 +177,10 @@ class SeatRun(unittest.TestCase):
         row = self.usage()[-1]
         self.assertEqual({k: row[k] for k in ("type", "seat", "model", "mode", "dir", "ok", "reason", "session_id",
                                               "tokens_in", "tokens_out")},
-                         {"type": "usage", "seat": "astra", "model": "gpt-6-astra", "mode": "new", "dir": self.wt,
+                         {"type": "usage", "seat": "astra", "model": "gpt-6.2-astra", "mode": "new", "dir": self.wt,
                           "ok": True, "reason": "ok", "session_id": "sess-0001", "tokens_in": 1200, "tokens_out": 300})
         self.assertNotIn("stand_in_for", row); self.assertNotIn("cost_usd", row)
-        self.assertEqual(sessions.get(self.state, "astra", self.wt, "gpt-6-astra"), "sess-0001")
+        self.assertEqual(sessions.get(self.state, "astra", self.wt, "gpt-6.2-astra"), "sess-0001")
         self.assertEqual(len(self.usage()), 1)
 
     def test_lock_before_verification(self):  # R2
@@ -264,7 +274,7 @@ class SeatRun(unittest.TestCase):
         r = self.seat(resume=True)
         self.assertEqual(r.mode, "new")
         self.assertEqual(self.said, [f"bw seat: no session for astra in {self.wt}; starting a new one"])
-        sessions.put(self.state, "astra", self.wt, "s1", "gpt-6-astra", time.time())
+        sessions.put(self.state, "astra", self.wt, "s1", "gpt-6.2-astra", time.time())
         self.fake.queue("codex", "resume")
         r = self.seat(resume=True, brief=True, prompt="again")
         self.assertEqual(r.mode, "resume")
@@ -273,7 +283,7 @@ class SeatRun(unittest.TestCase):
         self.assertEqual(self.fake.stdin, "again")  # a resume gets the prompt only
 
     def test_explicit_session(self):
-        sessions.put(self.state, "astra", self.wt, "s1", "gpt-6-astra", time.time())
+        sessions.put(self.state, "astra", self.wt, "s1", "gpt-6.2-astra", time.time())
         r = self.seat(session_id="p1", resume=True)
         self.assertEqual(r.mode, "resume")
         self.assertIn("p1", self.fake.argv); self.assertNotIn("s1", self.fake.argv)
@@ -379,6 +389,7 @@ class SeatRun(unittest.TestCase):
         self.assertTrue(self.seat(attack=True).ok)
 
     def test_exec_sandboxed_needs_token(self):
+        before = self.scratch_dirs()  # a real astra seat may run on this machine: count only ours
         self.fake.queue("/bin/echo", Result(0, "hi\n", "", False))
         r = run.exec_sandboxed(self.config, self.state, "astra", self.wt, ["/bin/echo", "hi"], run=self.fake)
         self.assertEqual((r.rc, r.out, r.err), (75, "", "no attack token"))
@@ -392,8 +403,250 @@ class SeatRun(unittest.TestCase):
         self.assertEqual(self.fake.env["CODEX_HOME"], os.path.join(self.state, "seats", "homes", "astra"))
         self.assertEqual(self.fake.out_dir, self.fake.env["TMPDIR"])
         self.assertEqual(self.fake.stdin, "")
-        self.assertEqual(self.scratch_dirs(), set())  # the scratch dir is removed
+        self.assertEqual(self.scratch_dirs() - before, set())  # the scratch dir is removed
         self.assertEqual(self.usage(), [])  # a plain process is not a seat run: no usage row
+
+    # ---- the attack run's grants (n8) ----
+
+    def test_attack_run_is_set_only_with_a_live_token_in_an_attack_state(self):
+        root = os.path.join(self.tmp.name, "attack-root")
+        attack_state = os.path.join(root, "run.ab12", "state")
+        os.makedirs(attack_state)
+        with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", root):
+            self.assertIsNone(run._attack_run(attack_state, "astra", time.time()))  # no token
+            verify.issue_token(attack_state, "astra", time.time(), 600)
+            self.assertEqual(run._attack_run(attack_state, "astra", time.time()),
+                             os.path.realpath(os.path.join(root, "run.ab12")))
+            self.assertIsNone(run._attack_run(attack_state, "astra", time.time() + 601))  # expired
+            self.assertIsNone(run._attack_run(attack_state, "opus", time.time()))  # another seat's token
+            verify.issue_token(self.state, "astra", time.time(), 600)
+            self.assertIsNone(run._attack_run(self.state, "astra", time.time()))  # not under the attack root
+
+    def test_contained_passes_the_attack_run_to_the_grants(self):
+        seen = []
+        real = grants.seat_grants
+
+        def spy(*a, **kw):
+            seen.append(kw.get("attack_run", "missing"))
+            return real(*a, **kw)
+        with mock.patch.object(grants, "seat_grants", spy), \
+                mock.patch.object(run, "_attack_run", return_value=None) as ar:
+            r = self.seat("astra")
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(seen, [None])
+        self.assertEqual(ar.call_args.args[:2], (self.state, "astra"))
+
+    # ---- the kimi seed ----
+
+    def kimi(self):
+        """An enabled kimi seat on the fixture source, with a pass on its current key."""
+        import test_seat_login as tsl
+        self.kimi_cred = tsl.make_login(self.state)
+        self.config["seats"]["kimi"].update(enabled=True, model=KIMI_MODEL)
+        self.kimi_src = os.path.join(self.state, "seats", "logins", "kimi", "config.toml")
+        self.kimi_seed = os.path.join(self.state, "seats", "homes", "kimi", "config.toml")
+        return self._pass("kimi")
+
+    def test_kimi_run_writes_the_keyed_text_after_a_source_change(self):
+        self.kimi()
+        keyed = kimiconf.seat_config(KIMI_SOURCE.read_text(), KIMI_MODEL)
+        real_key, real_read = verify.seat_key, kimiconf.read_source
+        keys, reads = [], []
+
+        def key_then_edit(*a, **kw):
+            k = real_key(*a, **kw)
+            keys.append(k)
+            Path(self.kimi_src).write_text(KIMI_SOURCE.read_text().replace('model = "fixture-pro"',
+                                                                            'model = "fixture-pro-2"'))
+            return k
+
+        def counted(path, dir_fd=None):
+            if checked:  # the login check reads it once too; the seed read is the one that counts
+                reads.append(path)
+            return real_read(path, dir_fd=dir_fd)
+        checked, real_missing = [], adapters.login_missing
+
+        def check(*a, **kw):
+            why = real_missing(*a, **kw)
+            checked.append(True)
+            return why
+
+        with mock.patch("seats.verify.seat_key", key_then_edit), mock.patch("seats.kimiconf.read_source", counted), \
+                mock.patch("seats.adapters.login_missing", check):
+            r = self.seat("kimi")
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(Path(self.kimi_seed).read_text(), keyed)
+        self.assertEqual(keys[0]["seed"]["config.toml"],
+                         hashlib.sha256(Path(self.kimi_seed).read_bytes()).hexdigest())
+        self.assertEqual(len(reads), 1)  # one read of the login config per run
+        st = os.lstat(self.kimi_seed)
+        self.assertEqual((stat.S_IMODE(st.st_mode), st.st_nlink), (0o600, 1))
+
+    def test_kimi_config_error_refuses_and_runs_nothing(self):
+        self.kimi()
+        Path(self.kimi_src).write_text("not a toml line\n")
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason, r.ran), (75, "sandbox: kimi config: line 1: not a key line", False))
+        self.assertIsNone(self.fake.argv)
+        self.assertEqual(self.usage()[-1]["ran"], False)
+        verify.issue_token(self.state, "kimi", time.time(), 600)  # an attack run refuses too
+        r = self.seat("kimi", attack=True)
+        self.assertEqual((r.exit_code, r.reason), (75, "sandbox: kimi config: line 1: not a key line"))
+        self.assertIsNone(self.fake.argv)
+
+    # ---- the kimi seat login (spec addendum, S8) ----
+
+    def test_kimi_without_a_login_refuses_no_login(self):
+        self.kimi()
+        import shutil
+        shutil.rmtree(os.path.join(self.state, "seats", "logins"))
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason, r.ran), (75, "no login: run `bw seat login kimi`", False))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_old_link_to_the_user_login_refuses_no_login(self):  # migration
+        self.kimi()
+        user = os.path.join(self.home, ".kimi-code", "credentials")
+        os.makedirs(user)
+        Path(user, "fixture-login.json").write_text('{"access_token": "USER"}')
+        os.unlink(self.kimi_cred)
+        os.symlink(os.path.join(user, "fixture-login.json"), self.kimi_cred)
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason), (75, "no login: run `bw seat login kimi`"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_run_holds_the_login_lock_exclusive(self):
+        # n3: one kimi run at a time per seat, from check_run through the CLI's exit: two runs in two
+        # worktrees share credentials/, so one could swap the file after the other's check.
+        self.kimi()
+        from seats import login
+        seen = {}
+        real = self.fake.__call__
+
+        def look(argv, timeout, **kw):
+            if argv[0] not in ("git",) and not (len(argv) == 2 and argv[1] == "--version"):
+                with login.lock(self.state, "kimi", exclusive=True, wait=False) as held:
+                    seen["attack could start"] = held
+                with login.lock(self.state, "kimi", exclusive=False, wait=False) as held:
+                    seen["second run could start"] = held
+            return real(argv, timeout, **kw)
+        r = run.run_seat(self.config, self.state, "kimi", "review x", target=self.wt, run=look, say=self.said.append)
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(seen, {"attack could start": False, "second run could start": False})
+
+    def test_kimi_busy_while_the_attack_holds_the_login(self):
+        self.kimi()
+        from seats import login
+        with mock.patch.object(login, "LOCK_WAIT_S", 0.3), login.lock(self.state, "kimi", exclusive=True):
+            r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.ran), (75, False))
+        self.assertTrue(r.reason.startswith("busy"), r.reason)
+        self.assertIsNone(self.fake.argv)
+
+    def test_a_second_kimi_run_waits_for_the_first(self):
+        # A run that holds the lock for less than LOCK_WAIT_S: the second one waits, then runs.
+        self.kimi()
+        from seats import login
+        import threading
+        done = threading.Event()
+
+        def hold():
+            with login.lock(self.state, "kimi", exclusive=True):
+                done.wait(0.5)
+        t = threading.Thread(target=hold)
+        with mock.patch.object(login, "LOCK_WAIT_S", 10):
+            t.start()
+            time.sleep(0.1)
+            r = self.seat("kimi")
+        t.join()
+        self.assertTrue(r.ok, r.reason)
+
+    def test_kimi_tampered_login_lock_is_a_refusal(self):  # n11: never an uncaught OSError
+        self.kimi()
+        d = os.path.join(self.state, "seats", "login-locks")
+        os.makedirs(d, exist_ok=True)
+        os.mkfifo(os.path.join(d, "kimi.lock"))
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.ran), (75, False))
+        self.assertIn("tampered", r.reason)
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_run_keeps_other_regular_credential_entries(self):
+        # A run never prunes credentials/: kimi's own refresh temp file there is not its to remove.
+        self.kimi()
+        creds = os.path.dirname(self.kimi_cred)
+        Path(creds, "stale.tmp").write_text("x")
+        r = self.seat("kimi")
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(sorted(os.listdir(creds)), ["fixture-login.json", "stale.tmp"])
+
+    def test_kimi_run_refuses_a_link_beside_the_credential(self):
+        self.kimi()
+        creds = os.path.dirname(self.kimi_cred)
+        os.symlink(self.kimi_cred, os.path.join(creds, "extra.json"))
+        r = self.seat("kimi")
+        self.assertFalse(r.ok)
+        self.assertIn("tampered", r.reason)
+        self.assertTrue(os.path.lexists(os.path.join(creds, "extra.json")))
+
+    def test_kimi_refreshed_credential_is_not_tampered(self):
+        import test_seat_login as tsl
+        self.kimi()
+        tmp = self.kimi_cred + ".new"
+        Path(tmp).write_bytes(tsl.cred_bytes("2"))  # a refresh: same account, new jti, iat, exp
+        os.rename(tmp, self.kimi_cred)
+        self.assertTrue(self.seat("kimi").ok)
+
+    def test_kimi_fifo_credential_refused_tampered(self):
+        self.kimi()
+        os.unlink(self.kimi_cred)
+        os.mkfifo(self.kimi_cred)
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason), (75, "sandbox: seat home tampered: credentials/fixture-login.json"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_run_never_opens_the_user_kimi_home(self):  # S9
+        self.kimi()
+        import test_seat_login as tsl
+        user = os.path.join(self.home, ".kimi-code")
+        os.makedirs(os.path.join(user, "credentials"))
+        Path(user, "config.toml").write_text(KIMI_SOURCE.read_text())
+        os.environ["KIMI_CODE_HOME"] = user
+        opened = tsl.forbid_opens(self, user)
+        r = self.seat("kimi")
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(opened, [])
+
+    def test_kimi_seed_tampered_refuses(self):
+        self.kimi()
+        os.makedirs(os.path.dirname(self.kimi_seed), exist_ok=True)
+        os.mkfifo(self.kimi_seed)
+        r = self.seat("kimi")
+        self.assertEqual((r.exit_code, r.reason), (75, "sandbox: seat home tampered: config.toml"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_kimi_seed_write_error_labelled_seed_not_tampered(self):
+        self.kimi()
+        for code in (errno.ENOSPC, errno.EXDEV):
+            with mock.patch("seats.seed.write_seeds", side_effect=OSError(code, os.strerror(code))):
+                r = self.seat("kimi")
+            self.assertEqual((r.exit_code, r.reason), (75, f"sandbox: seat seed: {os.strerror(code)}"))
+        self.assertIsNone(self.fake.argv)
+
+    def test_exec_sandboxed_writes_no_seed(self):
+        self.kimi()
+        verify.issue_token(self.state, "kimi", time.time(), 600)
+        self.fake.queue("/bin/echo", Result(0, "hi\n", "", False))
+        with mock.patch("seats.seed.write_seeds") as w:
+            r = run.exec_sandboxed(self.config, self.state, "kimi", self.wt, ["/bin/echo", "hi"], run=self.fake)
+        self.assertEqual(r.rc, 0)
+        w.assert_not_called()
+        self.assertFalse(os.path.lexists(self.kimi_seed))
+
+    def test_non_kimi_seat_writes_no_seed(self):
+        self.assertTrue(self.seat().ok)
+        self.assertFalse(os.path.lexists(os.path.join(self.state, "seats", "staging")))
+        self.assertFalse(os.path.lexists(os.path.join(self.state, "seats", "homes", "astra", "config.toml")))
 
     def test_exec_control_argv_drops_ignore_flags(self):
         verify.issue_token(self.state, "opus", time.time(), 600)
@@ -611,7 +864,7 @@ class SeatRun(unittest.TestCase):
     def test_tmpdir_in_scratch_root(self):
         self.seat()
         root = grants.seat_scratch_root()
-        for k in ("TMPDIR", "NODE_COMPILE_CACHE"):
+        for k in ("TMPDIR", "NODE_COMPILE_CACHE", "CLAUDE_CODE_TMPDIR"):
             self.assertTrue(self.fake.env[k].startswith(root + "/astra-"), self.fake.env[k])
 
     def test_scratch_removed(self):
@@ -683,6 +936,116 @@ class SeatRun(unittest.TestCase):
         r = self.seat()
         self.assertEqual((r.reason, r.exit_code, r.ok), ("error: stream disconnected before completion", 1, False))
         self.assertIsNone(caps.read(self.state, "astra", time.time()))
+
+    # ---- run rows ----
+
+    def test_ok_run_writes_one_start_and_one_end(self):
+        r = self.seat()
+        s, e = self.runs()
+        self.assertEqual((s["phase"], e["phase"], e["run_id"], r.run_id), ("start", "end", s["run_id"], s["run_id"]))
+        self.assertTrue(runs.RUN_ID.fullmatch(s["run_id"]))
+        self.assertEqual((s["seat"], s["source"], s["pid"], s["host"], s["dir"]),
+                         ("astra", "bw", os.getpid(), socket.gethostname(), self.wt))
+        self.assertEqual((s["model"], s["label"]), ("gpt-6.2-astra", "review x"))
+        self.assertEqual((e["ok"], e["reason"], e["seat"], e["dir"]), (True, None, "astra", self.wt))
+        self.assertIsInstance(e["duration_s"], float)
+        u = self.usage()[-1]
+        self.assertEqual((u["type"], u["run_id"]), ("usage", s["run_id"]))  # the usage row, not the end row
+
+    def assert_one_end(self, queued, reason):
+        self.fake.queue("codex", queued)
+        r = self.seat(fallback=False)
+        self.assertEqual([x["phase"] for x in self.runs()], ["start", "end"])
+        e = self.runs()[-1]
+        self.assertFalse(e["ok"])
+        if callable(reason):
+            self.assertTrue(reason(e["reason"]), e["reason"])
+        else:
+            self.assertEqual(e["reason"], reason)
+        self.assertEqual(self.usage()[-1]["run_id"], e["run_id"])
+        return r
+
+    # One test per path, so a usage-cap case never leaves a cap armed for a later case (each test has a fresh state).
+    def test_timeout_ends_once(self):
+        self.assert_one_end(Result(124, "", "", True), "timeout")
+
+    def test_usage_cap_ends_once(self):
+        self.assert_one_end("usage_limit", "usage cap")
+
+    def test_error_ends_once(self):
+        self.assert_one_end("error", lambda r: r.startswith("error: "))
+
+    def test_interrupt_ends_once(self):
+        self.fake.raise_ = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.seat()
+        self.assertEqual([r["phase"] for r in self.runs()], ["start", "end"])
+        self.assertEqual(self.runs()[-1]["reason"], "interrupted")
+
+    def test_exception_ends_once(self):
+        self.fake.raise_ = RuntimeError("boom")
+        with self.assertRaises(RuntimeError):
+            self.seat()
+        self.assertEqual([r["phase"] for r in self.runs()], ["start", "end"])
+        self.assertEqual((self.runs()[-1]["reason"], self.runs()[-1]["ok"]), ("error", False))
+
+    def test_sandbox_refusal_after_the_run_ends_refused(self):
+        self.fake.queue("codex", Result(1, "", "sandbox-exec: denied\n", False))
+        r = self.seat()
+        self.assertFalse(r.ran)
+        self.assertEqual([x["phase"] for x in self.runs()], ["start", "end"])
+        self.assertEqual(self.runs()[-1]["reason"], "refused")
+        self.assertEqual(self.usage()[-1]["run_id"], self.runs()[-1]["run_id"])
+
+    def test_refusal_before_execute_writes_no_run_row(self):
+        os.makedirs(os.path.join(self.wt, ".claude", "commands"))
+        self.seat("opus")
+        self.assertEqual(self.runs(), [])
+        self.assertNotIn("run_id", self.usage()[-1])
+
+    def test_start_append_failure_still_runs(self):
+        with mock.patch("lead.runs.store.append", side_effect=[OSError("ro")] + [None] * 5):
+            self.assertTrue(self.seat().ok)
+        self.assertTrue(any("run start not recorded" in s for s in self.said))
+
+    def test_end_append_failure_keeps_the_result(self):
+        with mock.patch("lead.runs.store.append", side_effect=[None, None, OSError("ro")]):
+            self.assertTrue(self.seat().ok)
+        self.assertTrue(any("run end not recorded" in s for s in self.said))
+
+    def test_stand_in_is_its_own_run_and_keeps_panel_fields(self):  # cap astra -> gem stands in
+        caps.arm(self.state, "astra", time.time(), 5)
+        self.seat(panel="p0123abc", lead_session="0123456789ab", label="design round 1")
+        s = [r for r in self.runs() if r["phase"] == "start"][-1]
+        self.assertEqual((s["seat"], s["stand_in_for"], s["panel"], s["session_id"], s["label"]),
+                         ("gem", "astra", "p0123abc", "0123456789ab", "design round 1"))
+
+    def test_stand_in_after_a_run_is_a_second_run(self):
+        self.fake.queue("codex", "usage_limit")
+        r = self.seat()
+        starts = [x for x in self.runs() if x["phase"] == "start"]
+        self.assertEqual([(x["seat"], x.get("stand_in_for")) for x in starts], [("astra", None), ("gem", "astra")])
+        self.assertNotEqual(starts[0]["run_id"], starts[1]["run_id"])
+        self.assertEqual(r.run_id, starts[1]["run_id"])
+        self.assertEqual([x["phase"] for x in self.runs()], ["start", "end", "start", "end"])
+
+    def test_panel_fields_reach_the_start_row(self):
+        self.seat(panel="p0123abc", lead_session="0123456789ab", label="design \x1b[2J round 1",
+                  stand_in_label="astra")
+        s = self.runs()[0]
+        self.assertEqual((s["panel"], s["session_id"], s["stand_in_for"]), ("p0123abc", "0123456789ab", "astra"))
+        self.assertNotIn("\x1b", s["label"])
+        self.assertTrue(s["label"].startswith("design"))
+
+    def test_ctx_peak_from_live_usage_and_never_raises(self):
+        with mock.patch("seats.live.live_usage", return_value={"ctx_peak": 777}) as lu:
+            self.seat()
+        self.assertEqual(self.runs()[-1]["ctx_peak"], 777)
+        self.assertEqual(lu.call_args.args[:4], ("codex", os.path.join(self.state, "seats", "homes", "astra"),
+                                                 "sess-0001", self.wt))
+        with mock.patch("seats.live.live_usage", side_effect=RuntimeError("x")):
+            self.assertTrue(self.seat().ok)
+        self.assertIsNone(self.runs()[-1]["ctx_peak"])
 
     def test_result_json(self):
         r = self.seat()

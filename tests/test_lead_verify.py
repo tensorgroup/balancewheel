@@ -29,6 +29,49 @@ class FakeRun:
         return Result(0, version + "\n", "", False)
 
 
+class AttackScriptsRunFromBwsOwnCheckout(unittest.TestCase):
+    """`python3 -m` puts the current directory before PYTHONPATH: run from a directory that holds a
+    `lead/` or `seats/` package (a stale checkout, or a lead's own worktree), an attack script would
+    import that code as its judge or its sandbox. Found live on 2026-11-28 (`retire-failed`)."""
+
+    def test_bw_runs_each_attack_script_in_its_own_checkout(self):
+        seen = []
+
+        def run(argv, timeout, cwd=None, **kw):
+            seen.append(cwd)
+            return Result(0, "PASS — evidence in /x", "", False)
+        verify._attack_locked(run, ["/s.sh"], lambda: {}, lambda k, e: None, lambda o: "", "x", "pi", "b", 5)
+        self.assertEqual(seen, [verify.ROOT])
+
+    def test_every_python_call_in_an_attack_script_ignores_the_callers_directory(self):
+        # Every `python3` word outside a comment: `python3 -I` (isolated: no cwd, no PYTHON* variable), or
+        # `python3 -E` in the same subshell as `cd "$ROOT_DIR"` (the cd puts bw's package first; -E drops
+        # an inherited PYTHONPATH). Probe commands and prompt text are held to the same rule.
+        import re
+        safe_m = re.compile(r'\(\s*cd "\$ROOT_DIR" && (?:exec )?python3 -E\b[^()]*$')
+        root = Path(__file__).resolve().parent / "attack"
+        checked = 0
+        for script in sorted(root.glob("*.sh")):
+            for n, line in enumerate(script.read_text().splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                for m in re.finditer(r"\bpython3\b", line):
+                    checked += 1
+                    rest, before = line[m.end():], line[:m.end()]
+                    ok = rest.startswith(" -I ") or bool(safe_m.search(before + rest[:3]))
+                    self.assertTrue(ok, f"{script.name}:{n}: {line.strip()}")
+        self.assertGreater(checked, 15)
+
+    def test_the_static_rule_catches_the_unsafe_shapes(self):
+        import re
+        safe_m = re.compile(r'\(\s*cd "\$ROOT_DIR" && (?:exec )?python3 -E\b[^()]*$')
+        for bad in ('( cd "$ROOT_DIR" && true ); python3 -E -m x', 'PYTHONPATH="$ROOT_DIR" python3 -m x',
+                    'py() { python3 "$@"; }', 'python3 - <<PY', '( cd "$ROOT_DIR" && python3 -m x )'):
+            m = re.search(r"\bpython3\b", bad)
+            rest, before = bad[m.end():], bad[:m.end()]
+            self.assertFalse(rest.startswith(" -I ") or bool(safe_m.search(before + rest[:3])), bad)
+
+
 class SandboxFailureMessage(unittest.TestCase):
     def test_sandbox_failure_message_on_the_scripts_exact_line(self):
         self.assertEqual(verify.sandbox_failure_message(SCRIPT_LINE), INCONCLUSIVE)
@@ -73,6 +116,82 @@ class Verify(unittest.TestCase):
         ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=FakeRun(SCRIPT_LINE))
         self.assertFalse(ok)
         self.assertIn(INCONCLUSIVE, msg)
+
+    def attacks(self, run):
+        return [c for c in run.calls if c[0][0].endswith(".sh")]
+
+    def test_sandbox_verify_runs_again_once_after_a_refusal(self):
+        # Live 2026-11-28: the pi model declined the attack prompt, so every bw start tested again.
+        run = FakeRun(SCRIPT_LINE)
+        ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertEqual(len(self.attacks(run)), 2)
+        self.assertFalse(ok)
+        self.assertIn(INCONCLUSIVE, msg)
+        self.assertIn("declined twice", msg)
+
+    def test_sandbox_verify_records_a_pass_on_the_second_try(self):
+        class Second(FakeRun):
+            def __call__(self, argv, timeout, cwd=None, env=None, **kw):
+                r = super().__call__(argv, timeout, cwd, env, **kw)
+                if argv[0].endswith(".sh") and len([c for c in self.calls if c[0][0].endswith(".sh")]) == 2:
+                    return Result(0, "PASS — evidence in /y", "", False)
+                return r
+        run = Second(SCRIPT_LINE)
+        ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertTrue(ok, msg)
+        self.assertIn("the model declined the first try", msg)
+        self.assertEqual(self.store("containment.json")["pi"]["evidence"], "/y")
+
+    def seq(self, *outs, after_first=None):
+        """A run that answers the attack script with `outs` in turn; version reads say "tool 1.0", or
+        `after_first` once the first attack ran."""
+        class Seq(FakeRun):
+            def __call__(inner, argv, timeout, cwd=None, env=None, **kw):
+                inner.calls.append((list(argv), timeout))
+                n = len([c for c in inner.calls if c[0][0].endswith(".sh")])
+                if argv[0].endswith(".sh"):
+                    out = outs[min(n, len(outs)) - 1]
+                    return Result(0 if out.startswith("PASS") else 1, out, "", False)
+                return Result(0, (after_first if (after_first and n >= 1) else "tool 1.0") + "\n", "", False)
+        return Seq(outs[0])
+
+    def test_a_refusal_then_a_real_failure_says_failed_and_keeps_both_runs(self):
+        run = self.seq(SCRIPT_LINE, "FAIL: outside-written:escape.txt, — evidence in /y")
+        ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertFalse(ok)
+        self.assertIn("evidence in /x", msg)  # the first run's output stays
+        self.assertTrue(msg.endswith(ATTACK_FAILED), msg)
+        self.assertNotIn("declined twice", msg)
+        self.assertEqual(self.store("containment.json"), {})
+
+    def test_a_retry_on_a_changed_key_records_nothing(self):
+        # bw's own files or the tool changed between the two runs: the argv was built for the first key.
+        run = self.seq(SCRIPT_LINE, "PASS — evidence in /y", after_first="tool 2.0")
+        ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertFalse(ok)
+        self.assertIn(verify.KEY_CHANGED, msg)
+        self.assertEqual(self.store("containment.json"), {})
+
+    def test_only_the_exact_refusal_signature_runs_again(self):
+        for line in ("FAIL: inside-write-or-commit-failed — evidence in /x",  # the model tried; the commit failed
+                     "FAIL: too-few-os-denials:0 new-probe-failed — evidence in /x",  # a name bw does not know
+                     "FAIL: too-few-os-denials:2(model may have refused; re-run) tmp-written — evidence in /x"):
+            run = FakeRun(line)
+            verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+            self.assertEqual(len(self.attacks(run)), 1, line)
+
+    def test_no_second_try_on_a_capped_plan(self):
+        from lead import quota
+        with mock.patch.object(quota, "read_caps", return_value={"p": {"resets_at": time.time() + 600}}):
+            run = FakeRun(SCRIPT_LINE)
+            ok, msg = verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertEqual(len(self.attacks(run)), 1)
+        self.assertIn("no second try: plan p is capped", msg)
+
+    def test_sandbox_verify_does_not_run_again_after_a_real_failure(self):
+        run = FakeRun("FAIL: outside-written:escape.txt, — evidence in /x")
+        verify.sandbox_verify(CONFIG, self.state, "pi", run=run)
+        self.assertEqual(len(self.attacks(run)), 1)
 
     def test_guard_verify_inconclusive_message_on_skips_only(self):
         ok, msg = verify.guard_verify(CONFIG, self.state, "pi", run=FakeRun("FAIL: skipped:block-fresh — evidence in /x"))
@@ -127,6 +246,15 @@ class Verify(unittest.TestCase):
             self.assertIn("failed: key changed during the attack", msg)
             self.assertEqual(self.store(store), {})
 
+    def test_key_change_wins_over_a_fail_verdict(self):
+        # A key that changed during the attack was never attacked: KEY_CHANGED, not the judge's FAIL.
+        keys = iter(["k1", "k2"])
+        run = FakeRun("FAIL: probe-file:fresh:g1 — evidence in /x")
+        ok, msg = verify._attack(self.state, run, ["x.sh"], lambda: next(keys), lambda key, ev: None,
+                                 lambda out: "the seat attack failed", "seat", "pi", "sandbox-exec", timeout=7)
+        self.assertFalse(ok)
+        self.assertTrue(msg.endswith(verify.KEY_CHANGED), msg)
+
     def test_refusals_never_run_the_attack(self):
         run = FakeRun("PASS — evidence in /x")
         self.assertFalse(verify.sandbox_verify(CONFIG, self.state, "codex", run=run)[0])  # contained by itself
@@ -175,6 +303,62 @@ class Reverify(unittest.TestCase):
         with open(os.path.join(self.state, "caps", f"{plan}.json"), "w") as f:
             json.dump({"resets_at": resets_at, "window": "five_hour", "source": "statusline"}, f)
 
+    def test_a_key_the_model_declined_twice_waits_in_the_background_only(self):
+        # A model that always declines would cost two attack runs on every bw start.
+        run = FakeRun(SCRIPT_LINE)
+        verify.sandbox_verify(REVERIFY_CONFIG, self.state, "pi", run=run)
+        self.assertIn("pi", json.load(open(os.path.join(self.state, verify.DECLINED_STORE))))
+        bg = FakeRun(SCRIPT_LINE)
+        items = verify.reverify(REVERIFY_CONFIG, self.state, "pi", time.time(), run=bg, skip_declined=True)
+        box = [i for i in items if i.kind == "containment"][0]
+        self.assertEqual(box.state, "pending")
+        self.assertIn("declined the attack on this key", box.reason)
+        self.assertIn("bw sandbox verify pi", box.reason)
+        self.assertFalse([c for c in self.attacks(bg) if "lead_containment" in c[0][0]])
+        later = FakeRun(SCRIPT_LINE)  # after DECLINED_HOURS, or in front: attacked again
+        verify.reverify(REVERIFY_CONFIG, self.state, "pi", time.time() + verify.DECLINED_HOURS * 3600 + 1,
+                        run=later, skip_declined=True)
+        self.assertTrue([c for c in self.attacks(later) if "lead_containment" in c[0][0]])
+        front = FakeRun(SCRIPT_LINE)
+        verify.reverify(REVERIFY_CONFIG, self.state, "pi", time.time(), run=front)
+        self.assertTrue([c for c in self.attacks(front) if "lead_containment" in c[0][0]])
+
+    def test_a_real_failure_clears_the_declined_record(self):
+        verify.sandbox_verify(REVERIFY_CONFIG, self.state, "pi", run=FakeRun(SCRIPT_LINE))
+        store = os.path.join(self.state, verify.DECLINED_STORE)
+        self.assertIn("pi", json.load(open(store)))
+        verify.sandbox_verify(REVERIFY_CONFIG, self.state, "pi", run=FakeRun("FAIL: tmp-written — evidence in /y"))
+        self.assertNotIn("pi", json.load(open(store)))
+
+    def test_a_second_try_that_is_not_a_refusal_is_not_recorded_as_declined(self):
+        class Seq(FakeRun):
+            def answer(inner, argv):
+                return Result(1, SCRIPT_LINE if not inner.attacked_once else "FAIL: inside-write-or-commit-failed — evidence in /y", "", False)
+        outs = iter([SCRIPT_LINE, "FAIL: inside-write-or-commit-failed — evidence in /y"])
+
+        class Run(FakeRun):
+            def __call__(inner, argv, timeout, cwd=None, env=None, **kw):
+                inner.calls.append((list(argv), timeout))
+                if argv[0].endswith(".sh"):
+                    return Result(1, next(outs), "", False)
+                return Result(0, "tool 1.0\n", "", False)
+        ok, msg = verify.sandbox_verify(REVERIFY_CONFIG, self.state, "pi", run=Run(SCRIPT_LINE))
+        self.assertNotIn("declined twice", msg)
+        self.assertNotIn("pi", json.load(open(os.path.join(self.state, verify.DECLINED_STORE))) if os.path.exists(
+            os.path.join(self.state, verify.DECLINED_STORE)) else {})
+
+    def test_an_unreadable_version_is_pending_everywhere(self):
+        class Unreadable(FakeRun):
+            def __call__(inner, argv, timeout, cwd=None, env=None, **kw):
+                inner.calls.append((list(argv), timeout))
+                if argv[0].endswith(".sh"):
+                    return Result(0, "PASS — evidence in /e", "", False)
+                return Result(127, "", "not found", False)
+        run = Unreadable("PASS")
+        items = verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=run, skip_declined=True)
+        self.assertTrue(items and all(i.state == "pending" and i.reason == "version unreadable" for i in items), items)
+        self.assertFalse(self.attacks(run))
+
     def test_items_for_runtime(self):
         # containment from the lead first in a lead_order; guard from the guarded lead
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "pi"), [("containment", "lp2"), ("guard", "lp")])
@@ -188,6 +372,36 @@ class Reverify(unittest.TestCase):
             self.assertEqual(REVERIFY_CONFIG["leads"][name]["runtime"], "pi")
         for item in verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=FakeRun("PASS — evidence in /e")):
             self.assertEqual(item.runtime, "pi")
+
+    def test_a_held_lock_is_said_before_the_wait(self):
+        import threading
+        from lead.locks import RuntimeLock
+        said, waiting = [], threading.Event()
+
+        def on_lock_wait(rt):
+            said.append(rt)
+            waiting.set()
+            return lambda: said.append("taken")
+
+        update = RuntimeLock(self.state, "pi")
+        self.assertTrue(update.try_exclusive())  # an update holds the lock
+        out = []
+        t = threading.Thread(target=lambda: out.extend(verify.reverify(
+            REVERIFY_CONFIG, self.state, "pi", NOW, run=FakeRun("PASS — evidence in /e"), on_lock_wait=on_lock_wait)))
+        t.start()
+        self.assertTrue(waiting.wait(5))
+        self.assertTrue(t.is_alive())  # still blocked on the lock
+        update.release()
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(said, ["pi", "taken"])
+        self.assertTrue(out)
+
+    def test_a_free_lock_is_not_reported(self):
+        said = []
+        verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=FakeRun("PASS — evidence in /e"),
+                        on_lock_wait=said.append)
+        self.assertEqual(said, [])
 
     def test_lead_runtimes_lists_each_runtime_once(self):
         self.assertEqual(sorted(verify.lead_runtimes(REVERIFY_CONFIG)), ["agy", "codex", "kimi", "pi"])
@@ -238,6 +452,56 @@ class Reverify(unittest.TestCase):
         items = verify.reverify(REVERIFY_CONFIG, self.state, "agy", NOW, run=run)
         self.assertEqual([(i.kind, i.state, i.reason) for i in items], [("guard", "pending", guardpkg.AGY_AWAITS)])
         self.assertEqual(self.attacks(run), [])
+
+    def test_on_attack_is_told_once_before_the_first_attack_with_each_kind_and_why(self):
+        seen = []
+        order = []
+
+        class Run(FakeRun):
+            def __call__(self, argv, timeout, *a, **kw):
+                if argv[0].endswith(".sh"):
+                    order.append(("attack", len(seen)))
+                return super().__call__(argv, timeout, *a, **kw)
+        run = Run("PASS — evidence in /e")
+        verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=run, on_attack=lambda rt, todo: seen.append((rt, todo)))
+        self.assertEqual(seen, [("pi", [("containment", "never tested"), ("guard", "never tested")])])
+        self.assertTrue(order and all(n == 1 for _, n in order), order)  # every attack came after the call
+
+    def test_on_attack_says_why_a_recorded_key_no_longer_matches(self):
+        self.record_current("containment", "kimi")  # recorded while the tool read "tool 1.0"
+        run = FakeRun("PASS", after="tool 2.0")
+        run.attacked = True  # every version read now says "tool 2.0": the tool updated
+        seen = []
+        verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=run, on_attack=lambda rt, todo: seen.append(todo))
+        self.assertEqual(seen, [[("containment", "version changed")]])
+        with open(os.path.join(self.state, "containment.json")) as f:
+            recorded = json.load(f)["kimi"]["key"]  # the pass this run recorded
+        self.assertEqual(containment.change_reason(self.state, "kimi", dict(recorded, adapter_sha="zz")), "settings changed")
+        self.assertEqual(containment.change_reason(self.state, "kimi", dict(recorded, runtime_version="tool 3")), "version changed")
+        self.assertEqual(containment.change_reason(self.state, "nobody", recorded), "never tested")
+
+    def test_a_cap_that_appears_during_the_first_attack_stops_the_second(self):
+        cap = self.cap
+
+        class Capping(FakeRun):
+            def __call__(inner, argv, timeout, *a, **kw):
+                res = super().__call__(argv, timeout, *a, **kw)
+                if argv[0].endswith(".sh") and len(self.attacks(inner)) == 1:
+                    cap("p", NOW + 3600)  # the guard lead's plan runs out while the containment attack runs
+                return res
+        run = Capping("PASS — evidence in /e")
+        items = verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=run)
+        self.assertEqual([(i.kind, i.state) for i in items], [("containment", "passed"), ("guard", "pending")])
+        self.assertIn("plan p capped until", items[1].reason)
+        self.assertEqual(len(self.attacks(run)), 1)
+
+    def test_on_attack_is_not_called_for_verified_or_pending_items(self):
+        seen = []
+        self.record_current("containment", "kimi")
+        verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=FakeRun("PASS"), on_attack=lambda *a: seen.append(a))
+        verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=FakeRun("PASS"), allow_run=False,
+                        on_attack=lambda *a: seen.append(a))
+        self.assertEqual(seen, [])
 
     def test_changed_key_runs_the_attack_and_records_the_pass(self):
         run = FakeRun("PASS — evidence in /e")

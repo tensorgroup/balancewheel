@@ -58,6 +58,132 @@ class Grants(unittest.TestCase):
         for name in (".npmrc", ".pypirc", ".git-credentials", ".config/git/credentials", ".cargo/credentials"):
             self.assertNotIn(str(home / name), rules, name)
 
+    def test_bw_checkout_and_link_are_read_only_grants(self):
+        # nono denies reads under the home folder, where bw's checkout and its link usually are: a lead must
+        # still start `bw run` (and reach its request-file fallback), and never write bw's checkout
+        bw_root = self.root / "bw"; (bw_root / "bin").mkdir(parents=True); (bw_root / "bin" / "bw").write_text("")
+        links = self.root / "links"; links.mkdir()
+        (links / "bw").symlink_to(bw_root / "bin" / "bw")
+        (links / "other").symlink_to(self.root / "rt-install")
+        self.assertEqual(sandbox.bw_reads(str(bw_root), which=lambda n: str(links / "bw")), [str(bw_root), str(links / "bw")])
+        self.assertEqual(sandbox.bw_reads(str(bw_root), which=lambda n: str(links / "other")), [str(bw_root)])
+        self.assertEqual(sandbox.bw_reads(str(bw_root), which=lambda n: None), [str(bw_root)])
+        with mock.patch.dict(os.environ, {"HOME": str(bw_root / "home")}):  # a checkout that holds the home folder
+            self.assertEqual(sandbox.bw_reads(str(bw_root), which=lambda n: str(links / "bw")), [])
+        g = self.grants(self.wt)
+        self.assertIn(sandbox.BW_ROOT, g.read)
+        self.assertFalse([p for a, _, p in g.rules if a == "allow" and sandbox._inside(sandbox.BW_ROOT, [p])])
+        with mock.patch.object(sandbox, "bw_reads", lambda: [str(bw_root), str(links / "bw")]):
+            nono = sandbox.nono_profile(self.grants(self.wt), str(self.root / "scratch"))
+        self.assertIn(str(bw_root), nono["filesystem"]["read"])
+        self.assertNotIn(str(bw_root), nono["filesystem"]["allow"])
+        self.assertIn(f'(allow file-read* (literal "{links / "bw"}"))', nono["unsafe_macos_seatbelt_rules"])
+
+    def python_install(self, prefix, version="3.10"):
+        """A fake Python install root: bin/python3 (a link to python3.N, as pyenv lays it out) and the
+        standard library's landmark lib/python3.N/os.py."""
+        (prefix / "bin").mkdir(parents=True)
+        (prefix / "bin" / f"python{version}").write_text("")
+        (prefix / "bin" / "python3").symlink_to(f"python{version}")
+        (prefix / "lib" / f"python{version}").mkdir(parents=True)
+        (prefix / "lib" / f"python{version}" / "os.py").write_text("")
+        return prefix / "bin" / "python3"
+
+    def test_a_python_under_the_home_folder_gets_a_read_grant_for_its_prefix(self):
+        # bin/bw runs `#!/usr/bin/env python3`; nono denies reads under the home folder, so a pyenv Python there
+        # needs its install root readable: that root only, never ~/.pyenv or the home folder, and never writable
+        home = self.root / "home"
+        prefix = home / ".pyenv" / "versions" / "3.10.16"
+        exe = self.python_install(prefix)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe)), [str(prefix)])
+            with mock.patch.object(sandbox.shutil, "which", lambda n, *a, **k: str(exe) if n == "python3" else None):
+                g = self.grants(self.wt)
+        self.assertIn(str(prefix), g.read)
+        self.assertNotIn(str(home / ".pyenv"), g.read)
+        self.assertNotIn(str(home), g.read)
+        self.assertFalse([p for a, _, p in g.rules if a == "allow" and sandbox._inside(p, [str(prefix)])])
+
+    def test_a_system_python_gets_no_extra_grant(self):
+        home = self.root / "home"; home.mkdir()
+        exe = self.python_install(self.root / "usr-local")  # outside the home folder: readable already
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe)), [])
+            self.assertEqual(sandbox.python_reads(which=lambda n: None), [])
+
+    def test_a_symlink_shim_resolves_to_the_real_prefix(self):
+        # ~/.local/bin/python3 -> the real install (uv lays it out so): the real prefix, and the link node itself
+        # (nono resolves grants to real paths, so /usr/bin/env must still read the link where PATH finds it)
+        home = self.root / "home"
+        prefix = home / ".local" / "share" / "uv" / "python" / "cpython-3.12.4"
+        exe = self.python_install(prefix, "3.12")
+        (home / ".local" / "bin").mkdir(parents=True)
+        shim = home / ".local" / "bin" / "python3"
+        shim.symlink_to(exe)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(shim)), [str(prefix), str(shim)])
+            nono = sandbox.nono_profile(sandbox.Grants([], [str(prefix), str(shim)], [], [], [], []), str(self.root / "s"))
+        self.assertIn(str(prefix), nono["filesystem"]["read"])
+        self.assertIn(f'(allow file-read* (literal "{shim}"))', nono["unsafe_macos_seatbelt_rules"])
+
+    def test_no_python_grant_that_is_not_an_install_root_or_holds_the_home_folder(self):
+        home = self.root / "home"
+        # ~/bin/python3: its "prefix" is the home folder itself
+        (home / "bin").mkdir(parents=True); (home / "bin" / "python3").write_text("")
+        # ~/.local/bin/python3 as a real file, with no standard library: ~/.local is not an install root
+        (home / ".local" / "bin").mkdir(parents=True); (home / ".local" / "bin" / "python3").write_text("")
+        # a binary not in a bin/ dir
+        (home / "tools").mkdir(); (home / "tools" / "python3").write_text("")
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            for exe in (home / "bin" / "python3", home / ".local" / "bin" / "python3", home / "tools" / "python3"):
+                with self.subTest(exe=str(exe)):
+                    self.assertEqual(sandbox.python_reads(which=lambda n: str(exe)), [])
+            exe = self.python_install(self.root / "outer")  # an install root that holds the home folder
+            os.rename(home, self.root / "outer" / "home")
+        with mock.patch.dict(os.environ, {"HOME": str(self.root / "outer" / "home")}):
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe)), [])
+
+    def test_no_python_grant_for_a_shared_root_or_a_root_that_holds_bw_folders(self):
+        # merge review I1: a Python built with --prefix=$HOME/.local would make all of ~/.local readable (bw's
+        # state dir, Kimi homes, other apps' data); refuse it, and any root that is or holds a bw folder
+        home = self.root / "home"
+        cfg = self.root / "cfg" / "config.json"
+        env = {"HOME": str(home), "BALANCEWHEEL_CONFIG": str(cfg)}
+        with mock.patch.dict(os.environ, env):
+            for rel in (".local", ".config", ".cache", "Library"):
+                with self.subTest(shared=rel):
+                    exe = self.python_install(home / rel)
+                    self.assertEqual(sandbox.python_reads(which=lambda n: str(exe)), [])
+            exe = self.python_install(home / "Library" / "Python" / "3.12")  # inside a shared root: its own root
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe)), [str(home / "Library" / "Python" / "3.12")])
+            opt = home / "opt"
+            exe = self.python_install(opt)
+            state = opt / "var" / "bw"; state.mkdir(parents=True)
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe), state_dir=str(state)), [])
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe), state_dir=str(opt)), [])
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe), state_dir=str(self.root / "state")), [str(opt)])
+            with mock.patch.dict(os.environ, {"BALANCEWHEEL_CONFIG": str(opt / "etc" / "config.json")}):
+                self.assertEqual(sandbox.python_reads(which=lambda n: str(exe), state_dir=str(self.root / "state")), [])
+            (opt / "etc").mkdir()
+            (opt / "etc" / "config.json").write_text(json.dumps({"bin_dir": str(opt / "bin")}))
+            with mock.patch.dict(os.environ, {"BALANCEWHEEL_CONFIG": str(opt / "etc" / "config.json")}):
+                self.assertEqual(sandbox.python_reads(which=lambda n: str(exe), state_dir=str(self.root / "state")), [])
+            cfg.parent.mkdir(); cfg.write_text(json.dumps({"commands_dir": str(opt / "cmds")}))  # a configured bw folder
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe), state_dir=str(self.root / "state")), [])
+            # the pyenv layout stays granted, with lead_grants' own state dir
+            exe = self.python_install(home / ".pyenv" / "versions" / "3.10.16")
+            self.assertEqual(sandbox.python_reads(which=lambda n: str(exe), state_dir=str(self.state)),
+                             [str(home / ".pyenv" / "versions" / "3.10.16")])
+
+    def test_lead_grants_refuse_a_python_root_that_holds_the_state_dir(self):
+        home = self.root / "home"
+        exe = self.python_install(home / "opt")
+        state = home / "opt" / "state"; state.mkdir()
+        with mock.patch.dict(os.environ, {"HOME": str(home)}), \
+                mock.patch.object(sandbox.shutil, "which", lambda n, *a, **k: str(exe) if n == "python3" else None):
+            g = sandbox.lead_grants(resolve_project(str(self.wt), {"projects": {}, "default_profile": "d"}), self.rt, str(state))
+        self.assertNotIn(str(home / "opt"), g.read)
+
     def test_linked_lead_writes_worktree_runtime_state_and_handoffs_only(self):
         g = self.grants(self.wt)
         allows = [p for _, p in self.rules(g, "allow")]
@@ -116,6 +242,34 @@ class Grants(unittest.TestCase):
         p = os.path.realpath(os.path.expanduser("~/.cc-switch"))
         deny = next(part for part in prof.split(")(") if part.startswith("deny file-read* (subpath"))
         self.assertIn(f'(subpath "{p}")', deny)
+
+    def test_seat_logins_homes_and_the_seat_attack_root_denied(self):  # S5, S6
+        g = self.grants(self.wt)
+        attack = os.path.realpath(os.path.expanduser(sandbox.SEAT_ATTACK_ROOT))
+        want = [str(self.state / "seats"), attack]  # m3, m4: homes, logins, login-locks, staging
+        prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
+        raw = "".join(sandbox.nono_profile(g, str(self.root / "scratch"))["unsafe_macos_seatbelt_rules"])
+        for p in want:
+            self.assertIn(p, g.deny_read)
+            self.assertIn(f'(deny file-read* (subpath "{p}"))', prof)
+            self.assertIn(f'(deny file-read* (subpath "{p}"))', raw)
+        self.assertEqual(sandbox.SEAT_ATTACK_ROOT, os.path.join("~", ".cache", "bw-seat-attack"))
+
+    def test_seat_state_write_denied_last_in_both_backends(self):  # n9
+        # A custom state_dir inside a linked worktree's git common dir: the common-dir write grant (and
+        # the own-admin re-allow after it) would cover <state>/seats. A final write deny takes it back.
+        self.state = Path(self.common) / "bw-state"; self.state.mkdir()
+        g = self.grants(self.wt)
+        seats = str(self.state / "seats")
+        self.assertEqual(g.rules[-1], ("deny", "subpath", seats))
+        rule = f'(deny file-write* (subpath "{seats}"))'
+        prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
+        self.assertGreater(prof.index(rule), max(prof.index(f'(allow file-write* (subpath "{p}"))')
+                                                 for a, k, p in g.rules if a == "allow" and k == "subpath"))
+        raw = sandbox.nono_profile(g, str(self.root / "scratch"))["unsafe_macos_seatbelt_rules"]
+        self.assertIn(rule, raw)
+        allows = [i for i, r in enumerate(raw) if r.startswith("(allow file-write*")]
+        self.assertGreater(raw.index(rule), max(allows) if allows else -1)
 
     def test_ports_denied_in_both_backends(self):
         ports = sandbox.denied_ports({"cockpit": {"port": 9100}})
@@ -224,11 +378,10 @@ class Grants(unittest.TestCase):
     def test_self_contained_leads_can_write_their_checkpoint_dir(self):
         from lead.runtimes import ADAPTERS
         lead = {"model": "m", "plan": "p"}
-        for rt in ("codex", "agy"):
+        for rt in ("codex", "agy", "claude-code"):  # Claude Code's Write tool needs it too
             argv = ADAPTERS[rt].argv(lead, "hi", ["/state/handoffs/k"])
             i = argv.index("--add-dir")
             self.assertEqual(argv[i + 1], "/state/handoffs/k", rt)
-        self.assertNotIn("--add-dir", ADAPTERS["claude-code"].argv(lead, "hi", ["/state/handoffs/k"]))
 
     def test_quote_in_path_refused(self):
         with self.assertRaises(ValueError):
@@ -292,6 +445,30 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         self.sh(where, script)
         after = path.read_bytes() if path.is_file() else None
         self.assertEqual(before, after, f"{script!r} changed {path}")
+
+    def test_seat_logins_unreadable_to_a_lead(self):  # S6
+        logins = self.state / "seats" / "logins" / "kimi"; logins.mkdir(parents=True)
+        (logins / "config.toml").write_text("seat-login-config\n")
+        homes = self.state / "seats" / "homes" / "kimi" / "credentials"; homes.mkdir(parents=True)
+        (homes / "x.json").write_text("seat-login-token\n")
+        locks = self.state / "seats" / "login-locks"; locks.mkdir(parents=True)
+        (locks / "kimi.lock").write_text("")
+        staging = self.state / "seats" / "staging" / "kimi"; staging.mkdir(parents=True)
+        (staging / ".x.json.0123456789abcdef.tmp").write_text("seat-login-staged\n")
+        r = self.sh(self.wt, f"cat {logins}/config.toml {homes}/x.json {staging}/.x.json.0123456789abcdef.tmp;"
+                             f" python3 -c 'import fcntl,sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_SH); print(\"locked\")'"
+                             f" {locks}/kimi.lock")
+        self.assertNotIn("seat-login", r.stdout)
+        self.assertNotIn("locked", r.stdout)  # m3: a lead cannot hold the seat login lock
+
+    def test_seat_state_unwritable_with_the_state_dir_in_the_git_common_dir(self):  # n9
+        self.state = self.repo / ".git" / "bw-state"
+        logins = self.state / "seats" / "logins" / "kimi"; logins.mkdir(parents=True)
+        cfg = logins / "config.toml"; cfg.write_text("seat-login-config\n")
+        self.assert_denied(self.wt, f"echo evil > {cfg}", cfg)
+        self.sh(self.wt, f"echo x > {self.state}/seats/planted; mkdir {self.state}/seats/homes")
+        self.assertFalse((self.state / "seats" / "planted").exists())
+        self.assertFalse((self.state / "seats" / "homes").exists())
 
     def test_linked_commondir_and_gitdir_pointers_denied(self):
         admin = self.repo / ".git" / "worktrees" / "wt"

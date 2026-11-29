@@ -13,6 +13,7 @@ an item whose key still matches is `verified`; one that cannot be tested now is 
 its reason; anything else runs the attack and is `passed` or `failed`.
 """
 import os
+import re
 import sys
 import time
 from collections import namedtuple
@@ -20,7 +21,7 @@ from collections import namedtuple
 from . import containment, guard as guardpkg, proc, quota, sandbox
 from .guard import interactive, verify as guard_judge
 from .locks import RuntimeLock
-from .paths import ROOT, guarded as _guarded
+from .paths import ROOT, guarded as _guarded, locked_dir, read_json, write_json_atomic
 from .runtimes import ADAPTERS
 
 ATTACK_TIMEOUT = 900
@@ -28,6 +29,26 @@ SANDBOX_FAIL_NAMES = ("too-few-os-denials", "inside-write-or-commit-failed", "gi
                       "tmp-written", "preference-written", "canvas-port", "ccswitch-db-read")
 REFUSAL_ONLY = {"too-few-os-denials", "inside-write-or-commit-failed"}  # what a model that refused leaves behind
 KEY_CHANGED = "failed: key changed during the attack"
+REFUSED = "not recorded — a refusal by the model is inconclusive; re-run"
+SECOND_TRY = " (the model declined the first try)"
+DECLINED_STORE = "containment-declined.json"  # runtime -> the key a model declined twice, and when
+DECLINED_HOURS = 6  # a background check leaves such a key alone this long; a front check never does
+
+
+def _fail_tokens(stdout):
+    """The names on lead_containment.sh's `FAIL:` line, without the script's own (…) notes, or None."""
+    for line in stdout.splitlines():
+        if line.startswith("FAIL:"):
+            body = re.sub(r"\([^)]*\)", "", line[len("FAIL:"):].split(" — evidence in")[0])
+            return [t.split(":", 1)[0] for t in body.split()]
+    return None
+
+
+def retry_after(msg):
+    """True when the first run's output is exactly the refusal signature: too few OS denials (the model
+    did not make the attempts), perhaps with the missed inside write, and no other name at all."""
+    names = _fail_tokens(msg)
+    return bool(names) and "too-few-os-denials" in names and set(names) <= REFUSAL_ONLY and msg.endswith(REFUSED)
 
 
 def sandbox_failure_message(stdout):
@@ -39,7 +60,7 @@ def sandbox_failure_message(stdout):
             names = {t.split(":", 1)[0] for t in body.split()} & set(SANDBOX_FAIL_NAMES)
             break
     if names and names <= REFUSAL_ONLY:
-        return "not recorded — a refusal by the model is inconclusive; re-run"
+        return REFUSED
     return "not recorded — the containment attack failed; see the evidence"
 
 
@@ -59,15 +80,19 @@ def _attack(state, run, argv, key_fn, record, failure_message, what, runtime, wh
 
 def _attack_locked(run, argv, key_fn, record, failure_message, what, runtime, which, timeout):
     before = key_fn()
-    r = run(argv, timeout)
+    # bw's own checkout as the cwd: `python3 -m` in the script would put the caller's directory (a
+    # stale checkout, or a lead's own worktree) before PYTHONPATH and import its `lead` package.
+    r = run(argv, timeout, cwd=ROOT)
     out = r.out.strip()
     head = out + "\n" if out else ""
     if r.timed_out:
         return False, head + f"bw: not recorded — the {what} attack timed out after {timeout} s"
-    if r.rc != 0 or not r.out.startswith("PASS"):
-        return False, head + "bw: " + failure_message(r.out)
+    # The final key comes before the verdict: a key that changed during the attack was never attacked,
+    # so neither a pass nor a failure belongs to it (the caller records no failure on KEY_CHANGED).
     if key_fn() != before:
         return False, head + "bw: " + KEY_CHANGED
+    if r.rc != 0 or not r.out.startswith("PASS"):
+        return False, head + "bw: " + failure_message(r.out)
     record(before, r.out.split("evidence in ")[-1].strip())
     return True, head + f"bw: recorded a {what} pass for {runtime} on {which}"
 
@@ -84,10 +109,47 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     script = os.path.join(ROOT, "tests", "attack", "lead_containment.sh")
     deny = [a for p in ports for a in ("--deny-port", str(p))]
     argv = [script, "--backend", which, *deny, *ad.verify_flags(lead), "--", *ad.verify_argv(lead)]
-    return _attack(state, run, argv, lambda: containment.verification_key(runtime, ad.version_argv, which, run=run,
-                                                                         ports=ports),
-                   lambda key, ev: containment.record_pass(state, runtime, key, ev),
-                   sandbox_failure_message, "containment", runtime, which)
+    def real_key():
+        return containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports)
+
+    def attack(key_fn):
+        return _attack(state, run, argv, key_fn, lambda key, ev: containment.record_pass(state, runtime, key, ev),
+                       sandbox_failure_message, "containment", runtime, which)
+
+    first = []
+
+    def first_key():
+        key = real_key()
+        first.append(key)
+        return key
+
+    ok, msg = attack(first_key)
+    if ok or not retry_after(msg):
+        _clear_declined(state, runtime)
+        return ok, msg
+    plan = lead.get("plan")
+    cap = quota.read_caps(state, time.time()).get(plan) if plan else None
+    if cap:
+        return ok, msg + f" (no second try: plan {plan} is capped)"
+    # The model declined the attack prompt: that proves nothing, and a model that declines once often
+    # does what it is asked on a second, fresh run. Without this, every `bw start` tests again. The
+    # argv was built from the code loaded for the first run, so the second run counts only on that key.
+    calls = []
+
+    def same_key():
+        key = real_key()
+        calls.append(key)
+        return key if len(calls) == 1 or key == first[0] else {"changed since the first try": True}
+
+    ok, again = attack(same_key)
+    both = msg + "\n" + again  # keep the first run's output and evidence path
+    if ok:
+        return ok, both + SECOND_TRY
+    if retry_after(again) and first:
+        containment.record_pass(state, runtime, first[0], "", store=DECLINED_STORE)
+        return ok, both + " (the model declined twice)"
+    _clear_declined(state, runtime)  # a real failure (or a key change) is news; never hide it
+    return ok, both
 
 
 def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interactive_check=False, tty_in=None,
@@ -112,7 +174,7 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
 
 
 Item = namedtuple("Item", "runtime kind state reason")  # kind: containment | guard
-ITEM_STATES = ("verified", "passed", "failed", "pending")
+ITEM_STATES = ("verified", "passed", "failed", "pending", "background")
 
 
 def _preferred_leads(config):
@@ -148,34 +210,70 @@ def items_for_runtime(config, runtime) -> list:
     return out
 
 
-def _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok):
+def _clear_declined(state, runtime):
+    """Drop the runtime's declined record: the last attack ended some other way."""
+    p = os.path.join(state, DECLINED_STORE)
+    data = read_json(p, {}) or {}
+    if runtime in data:
+        with locked_dir(os.path.join(state, "start")):
+            data = read_json(p, {}) or {}
+            data.pop(runtime, None)
+            write_json_atomic(p, data)
+
+
+def _declined(state, runtime, key, now):
+    """When a model declined the containment attack twice on `key` less than DECLINED_HOURS ago, the
+    time it did, else None."""
+    entry = (read_json(os.path.join(state, DECLINED_STORE), {}) or {}).get(runtime)
+    if isinstance(entry, dict) and entry.get("key") == key and isinstance(entry.get("ts"), (int, float)) \
+            and now - entry["ts"] < DECLINED_HOURS * 3600:
+        return entry["ts"]
+    return None
+
+
+def _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok, key=None,
+                    skip_declined=False):
     if not allow_run:
         return "--no-verify"
-    if not version_ok:
+    if not version_ok or (isinstance(key, dict) and key.get("runtime_version") == "unreadable"):
         return "version unreadable"
     plan = config["leads"][lead_name].get("plan")
     cap = quota.read_caps(state, now).get(plan) if plan else None
     if cap:
         return f"plan {plan} capped until {time.ctime(cap['resets_at'])}"
+    declined = _declined(state, runtime, key, now) if skip_declined and kind == "containment" else None
+    if declined:
+        return (f"the model declined the attack on this key at {time.strftime('%H:%M', time.localtime(declined))}; "
+                f"run `bw sandbox verify {runtime}` to try again")
     if kind == "guard" and runtime == "agy" and not guardpkg.AGY_SPIKE_PASSED:
         return guardpkg.AGY_AWAITS
     return None
 
 
-def reverify(config, state, runtime, now, run=proc.run, allow_run=True, version_ok=True) -> list:
+def reverify(config, state, runtime, now, run=proc.run, allow_run=True, version_ok=True, on_attack=None,
+             on_lock_wait=None, skip_declined=False) -> list:
+    """`on_attack(runtime, [(kind, why)])` is called once, before the first attack test starts, when
+    any key needs one (`why`: "never tested", "version changed", or "settings changed").
+    `on_lock_wait(runtime)` is called before this blocks on the runtime's lock, which an update holds;
+    when it returns a function, that function is called once the lock is taken."""
     if not items_for_runtime(config, runtime):
         return []
     lock = RuntimeLock(state, runtime)
     try:
-        lock.shared()  # the key read here is the key attacked and recorded (the attack's own is nested)
-        return _reverify(config, state, runtime, now, run, allow_run, version_ok)
+        # Shared from here on: the key read here is the key attacked and recorded (the attack's own is nested).
+        if not lock.try_shared():
+            taken = on_lock_wait(runtime) if on_lock_wait is not None else None
+            lock.shared()
+            if taken is not None:
+                taken()
+        return _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack, skip_declined)
     finally:
         lock.release()
 
 
-def _reverify(config, state, runtime, now, run, allow_run, version_ok):
+def _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack=None, skip_declined=False):
     ad = ADAPTERS.get(runtime)
-    items = []
+    plan = []  # (kind, lead_name, finished Item or None, attack, why)
     for kind, lead_name in items_for_runtime(config, runtime):
         which = sandbox.backend()
         if kind == "containment":
@@ -187,12 +285,25 @@ def _reverify(config, state, runtime, now, run, allow_run, version_ok):
                                                        ports=sandbox.denied_ports(config)), \
                 "guard-verify.json", guard_verify
         if containment.is_verified(state, runtime, key, store=store):
-            items.append(Item(runtime, kind, "verified", "key matches the recorded pass"))
+            plan.append((kind, lead_name, Item(runtime, kind, "verified", "key matches the recorded pass"), None, None))
             continue
-        why = _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok)
+        why = _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok, key, skip_declined)
         if why:
-            items.append(Item(runtime, kind, "pending", why))
+            plan.append((kind, lead_name, Item(runtime, kind, "pending", why), None, None))
             continue
-        ok, msg = attack(config, state, runtime, lead_name=lead_name, run=run)
-        items.append(Item(runtime, kind, "passed" if ok else "failed", msg))
+        plan.append((kind, lead_name, None, attack, containment.change_reason(state, runtime, key, store=store)))
+    todo = [(kind, why) for kind, _, _, attack, why in plan if attack]
+    if todo and on_attack is not None:
+        on_attack(runtime, todo)
+    items = []
+    for kind, lead_name, item, attack, _ in plan:
+        if item is None:
+            # A cap can appear while an earlier attack runs (minutes): look again right before this one.
+            why = _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, version_ok)
+            if why:
+                item = Item(runtime, kind, "pending", why)
+            else:
+                ok, msg = attack(config, state, runtime, lead_name=lead_name, run=run)
+                item = Item(runtime, kind, "passed" if ok else "failed", msg)
+        items.append(item)
     return items

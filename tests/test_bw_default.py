@@ -94,6 +94,22 @@ class DefaultCommand(Case):
         documented = set(re.findall(r"^  bw ([a-z-]+)", self.bw.__doc__, re.M))
         self.assertEqual(documented, set(self.bw.COMMANDS))
 
+    def test_run_skips_the_config_exit(self):
+        self.cfg.write_text("{ broken")
+        with mock.patch.dict(os.environ, {}):
+            os.environ.pop("BW_CHECKPOINT", None)
+            code, _, err = self.main(["run", "--seat", "s", "--", "true"], self.repo)
+        self.assertEqual(code, 0)
+        self.assertIn("bw run: not tracked", err)
+        self.assertNotIn("bw: config error", err)
+
+    def test_live_skips_the_config_exit(self):
+        self.cfg.write_text("{ broken")
+        code, out, err = self.main(["live", "--json"], self.repo)
+        self.assertEqual(code, 0)
+        self.assertIn("config error", json.loads(out)["error"])
+        self.assertNotIn("bw: config error", err)
+
     def test_lead_flags_outside_a_worktree_still_mean_lead(self):
         self.assertEqual(self.bw.default_argv(["--auto"], str(self.outside)), (["lead", "--auto"], False))
 
@@ -179,6 +195,25 @@ class LeadNudges(Case):
         with mock.patch.object(self.bw.store, "log_path", return_value=os.path.join(self.state, "m.jsonl")):
             found = self.bw._suggestions({"improve": {"panel_logs": [log]}}, self.state, now)
         self.assertEqual([s["key"] for s in found], ["seat-absent:gem"])
+
+    def test_panel_data_takes_only_usage_rows_from_local_logs(self):
+        # local.logs are for usage and run rows (spec §3): a wrapper's log, which a contained lead may write,
+        # never sets a panel verdict or a watch that `bw improve` or `bw pack export` acts on
+        os.makedirs(self.state, exist_ok=True)
+        local, opted = os.path.join(self.state, "local.jsonl"), os.path.join(self.state, "panels.jsonl")
+        for log, pid in ((local, "p-local"), (opted, "p-opted")):
+            self.bw.store.append(log, {"type": "panel", "id": pid, "ts": "2026-11-27T10:00:00Z",
+                                       "target": "t", "seats": ["a"]})
+            self.bw.store.append(log, {"type": "watch", "id": f"w-{pid}", "ts": "2026-11-27T10:00:00Z",
+                                       "watch": "redundant-seat", "status": "open"})
+            self.bw.store.append(log, {"type": "usage", "seat": pid, "ts": "2026-11-27T10:00:00Z", "ok": True})
+        with mock.patch.object(self.bw.store, "log_path", return_value=os.path.join(self.state, "m.jsonl")):
+            data = self.bw._panel_data({"local": {"logs": [local]}, "improve": {"panel_logs": [opted]}})
+            both = self.bw._panel_data({"local": {"logs": [opted]}, "improve": {"panel_logs": [opted]}})
+        self.assertEqual([p["id"] for p in data["panels"]], ["p-opted"])
+        self.assertEqual([w["id"] for w in data["watches"]], ["w-p-opted"])
+        self.assertEqual(sorted(u["seat"] for u in data["usage"]), ["p-local", "p-opted"])
+        self.assertEqual([p["id"] for p in both["panels"]], ["p-opted"])  # named in panel_logs too: an opt-in
 
     def test_improve_refuses_a_note_with_no_text(self):
         self.assertEqual(self.improve_cmd("note")[0], 2)

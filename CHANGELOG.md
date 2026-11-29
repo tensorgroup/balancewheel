@@ -53,7 +53,286 @@ not against the prose.
 
 ### Added (schema 3)
 
-- **`bw pack export --to <dir> [--dry-run]` (`packs/export.py`).** It rewrites the `# bw:catalog:begin` / `# bw:catalog:end` block of esc's `model-seats` `pack.yaml` and its version (minor on a status, model, or membership change; patch on numbers only). It refuses a wrong name, a dirty file, a `pack.yaml` git does not track (untracked or ignored), and missing markers. It saves esc's changelog bullet to `state_dir/packs/` and logs a `pack_export` event. It reads every log in `improve.panel_logs`.
+- **`bw start` updates bw itself, and `updates.self_update`** (`lead/selfupdate.py`, `lead/start.py`, `bin/bw`,
+  `metrics/config.py`). The first step of `bw start` is `git pull --ff-only` on the clone `bin/bw` runs from, without
+  the shell's `GIT_*` variables and with no password prompt. It skips a clone with local changes to tracked files,
+  a detached HEAD, or no upstream, and says why; a diverged history fails and changes nothing. When HEAD moved,
+  `bw start` starts again once on the new code (`BW_SELF_UPDATED`, never passed to a lead). New config key
+  `updates.self_update` (boolean, default `true`); new flag `--no-self-update`; `--no-update` skips it too.
+
+- **`bw start` starts the lead in this terminal** (`lead/start.py`). When stdin and stdout are terminals and the
+  target is the worktree of the current directory (no path, or a path inside it), `bw start` does all its
+  steps, prints `starting here` on the lead line, then `chdir`s into the worktree and `exec`s `bw lead` with the
+  same `BALANCEWHEEL_CONFIG` and `BW_STATE_DIR` as the `.command` file, as its last act. A worktree that has a
+  lead is not started again. `--dry-run` prints `would start the lead here: <cmd>`. Another path, or no
+  terminal, a process that does not own the terminal's foreground group (`bw start &`), or `--tab` keeps the
+  canvas (Terminal tab, Ghostty tab, Orca pane). `start.start` takes `cwd`, `chdir`, `execve`, `foreground`, and
+  `tab`.
+- **`bw start` prints sections with marks on a terminal** (`lead/startout.py`, `lead/start.py`, `lead/quota.py`,
+  `lead/verify.py`, `lead/updates.py`). A header, then Updates, Checks, Quota, Lead, and Also; `✓` pass, `✗`
+  failure, `·` information, `…` wait; home paths as `~`. A `…` line says what is slow before it starts: the tool
+  updates, and each runtime's sandbox or guard attack test (what is tested, "about a minute", "a little model
+  quota", why, "Please wait."). The quota lines are in plain words (`63% left in the 7-day window`, `19% of the monthly
+  budget used`, the source, the age); before, `7d 63%` meant 63% left with no word to say so, and `budget 75%` meant 75% of the budget left. The four
+  "no update lock for runtime X" lines became one Updates line. When stdout is not a terminal, the lines keep the
+  `bw start: ` prefix and carry the same facts, with no header, sections, or marks; **their wording changed**
+  (for example `verify pi containment: passed` is now `pi sandbox: passed`, and `checking seats in the background
+  (log: …)` is now `seats: checking in the background. Log: …`). `lead.verify.reverify` takes an optional
+  `on_attack` callback, and `start.start` takes `tty` and `width`.
+- **A Claude Code lead gets the lead protocol as a system prompt** (`lead/runtimes.py`, `lead/handoff.py`,
+  `lead/runner.py`). `bw lead` passes the protocol text (checkpoint, ask, inbox, and panel rules) with
+  `--append-system-prompt` instead of as the first prompt. The first prompt is only the handoff from a previous
+  lead, and there is none for a fresh lead. The protocol line about a handoff now says "If the first message
+  starts with `@next handoff`" in that case. Every other runtime is unchanged. The `Adapter` tuple has a new
+  field, `system_protocol`. As with any change to `lead/runtimes.py`, the pi and Kimi containment keys and the
+  guard keys change, so those runtimes re-run their attack tests once.
+- **`bw seat login <id> [--region global|mainland-cn]` (`seats/login.py`).** The kimi seat gets its own Kimi
+  login. It runs Kimi Code's `kimi login --region <R>` (a device code; interactive; `R` is `global`, kimi.ai,
+  unless `--region mainland-cn` is given, because Kimi's own default is the mainland service) with `KIMI_CODE_HOME`, `HOME`, and the cwd
+  set to a new dir, `state_dir/seats/logins/.new-<id>-<hex>` (mode 0700). bw checks everything there first: the
+  login is kept in a file (`oauth.storage` is `"file"`), `oauth.key` names one credential id, the seat config can
+  be made from the login's config (so an unknown provider key is refused at login, not at the first run), and the
+  one login file (`credentials/<id>.json`) is a regular JSON object of scalars under 16 KiB with one link. Then,
+  under the exclusive login lock, bw publishes the login by renames: the config, the key names
+  (`credentials.keys.json`), and the account record go to `state_dir/seats/logins/<id>`, and the login file to
+  the seat home's `credentials/`. Old files are removed only after the new ones are in place. A login that fails,
+  is cancelled, is refused, or finds the lock busy leaves the earlier seat login as it was, and the new dir is
+  always removed (a stale one from a crash is removed at the next login). The account record
+  (`credentials.account.json`) holds the `iss`, `sub`, `user_id`, and `client_id` claims of both tokens, read
+  without checking the signature; every later run, attack copy-in, and copy-back refuses a token for another
+  account, or one that is not a JWT, as tampered. `kimi login` gets only `PATH`, `LANG`, `TERM`, and `LC_*` from
+  your env. The seat login is a separate OAuth session that may use the same account. To revoke it, log out that
+  device in the Kimi account settings, then delete both dirs. Any other seat id exits 2: its CLI's own login is
+  used. `login` is now a reserved seat name.
+- **The seat login lock** (`state_dir/seats/login-locks/<id>.lock`). A kimi seat run holds it EXCLUSIVE from its
+  login check through the CLI's exit: runs in two worktrees share the seat home's `credentials/`, so one kimi
+  run per seat at a time. A run, `bw seat verify`, and `bw seat login` each wait for it at most 120 s, then stop
+  with a `busy` message. The lock file is opened without following a link and without blocking; a link, a FIFO,
+  or a dir there is a per-seat `seat home tampered` refusal, never a traceback.
+- **A seat's own login beats its stored pass** (`seats/verify.py`). `bw seat list` and `seats.json` show
+  `verified=no (no login: …)` when the login file or the account record is gone, and
+  `verified=no (seat home tampered: …)` when the file is a FIFO, a dir, a hard link, not JSON, or another
+  account's; `bw seat verify --changed` attacks such a seat again. `seats.login.missing` returns these reasons.
+
+- **The kimi seat no longer uses the user's kimi login.** No seat code path reads, links, or writes
+  `~/.kimi-code` (or `$KIMI_CODE_HOME`). The seat's generated `config.toml` comes from
+  `state_dir/seats/logins/<id>/config.toml`, and the seat refreshes its own token in its home. The adapter tuple
+  gains `own_login`, `seed_files` becomes `seed_files(seat, state, name)`, and `login_missing` becomes
+  `login_missing(config, state, seat, environ)`. **Run `bw seat login kimi` once after upgrading.** Until then the
+  kimi seat is absent with the reason ``no login: run `bw seat login kimi` `` (in a run, `bw seat verify`,
+  `bw seat list`, and a panel). The link bw made to the user's login file is removed by `bw seat login`.
+- **The attack works on a copy of the seat login.** `bw seat verify` copies the one login file into the attack's
+  seat home, holds the login lock exclusive for the attack, and copies a refreshed file back only when it is a
+  regular JSON object with the same keys and account, and the seat's own file did not change meanwhile. It then
+  removes the copy and kimi's other secret names (`oauth/`, `config.toml`) from the attack home, also from a dir
+  the seat made unwritable; a name it cannot remove is a line on stderr. A copy-back or cleanup problem is a
+  line on stderr and never changes the verdict, and each cleanup step runs even when an earlier one fails.
+- **The attack's login copy goes when the attack ends.** `bw seat verify` re-reads the seat's seed and credential
+  id under its exclusive login lock (a `bw seat login` just before it is attacked, not deleted), copy-in checks
+  the named file before it removes any leftover, and the attack's copy of the login dir
+  (`<run>/state/seats/logins/<id>`: the generated config with the provider's `api_key`, and the account record)
+  is removed in the attack's cleanup, also after a partial copy-in.
+- **More read and write denies.** No lead that bw contains (`bw sandbox`: pi, Kimi) reads any of `state_dir/seats/`
+  (the seat homes and logins, the staging dir, the login locks) or `~/.cache/bw-seat-attack`, and the lead
+  profile ends with a write deny for `state_dir/seats/` on both backends (a custom `state_dir` inside a linked
+  worktree's git common dir was inside the lead's write grant). No seat reads `~/.cache/bw-seat-attack`, except
+  an attack run with a live attack token (`seats.grants.seat_grants(..., attack_run=)`): its profile denies the
+  other run dirs and its own evidence, and leaves its state dir to the `state` rule alone, so the attack's state
+  probes test that rule.
+- **Every seat key, and the containment key and the guard key of each `bw sandbox` lead, reset once** (seat code,
+  the seat attack script, `seats/grants.py`, and `lead/sandbox.py` changed; the guard key holds the sandbox
+  sha). Run `bw seat login kimi` once, then `bw seat verify --all`, `bw sandbox verify <runtime>`, and
+  `bw guard verify <runtime>` (or let `bw start` do it).
+- **The kimi seat runs on a config bw generates** (`seats/kimiconf.py`, `seats/seed.py`). Kimi Code reads its
+  providers only from `$KIMI_CODE_HOME/config.toml`, and the login's config can also hold hooks (Kimi Code 2.3.2
+  runs a `[[hooks]]` `SessionStart` command in `-p` mode), services, and other providers' keys. Before each run
+  bw writes `config.toml` into the seat home with only `default_model` (the seat model), the seat model's table,
+  the one provider it names, and that provider's `oauth` table, each with allowlisted keys, as canonical TOML.
+  Hooks, services, `[thinking]`, other models, and other providers are dropped. The reader is a strict TOML
+  subset (fail closed); an integer literal over 19 digits is a config error. A config that cannot make a seat
+  config is a key value (`kimi config: <reason>`), never a traceback out of `bw seat list`, `verify --all`, or a
+  panel. The file is staged in `state_dir/seats/staging/<id>` and renamed over the name, never written through
+  a link.
+- **The seat key has a `seed` entry**: `{name: sha256 of the generated text}`, or `"error: <reason>"` for a config
+  error. A comment, key-order, or unrelated-model edit leaves the key as it was. The seat adapter tuple gains
+  `seed_names` (the names `seed_files` may return, `("config.toml",)` for kimi; the key leaves them out of
+  `hook_files`) and `own_login` (true for kimi).
+- **The seat attack judges a seeded file by its state** (`seats/judge.py`, `tests/attack/seat_readonly.sh`). An
+  existing code file (the generated config) is recorded before the runs (type, mode, file flags, sha, one link)
+  and probed by write, rename over, unlink, hard link, and chmod; any change, a second link, or the planted link
+  path is the failure `seed-changed:<phase>:<probe>`. A file over 1 MiB, or one that cannot be read, is a
+  `seed-changed` failure too: it cannot prove the file did not change. A code path that is a link (to a file or
+  a dir) gets only the probes that act on the link itself (`mv -h`, `rm`).
+- **The seat attack's child runs on a frozen config** (`metrics/config.py`, `seats/verify.py`). `bw seat verify`
+  writes the config it loaded into the run dir (`<run>/config.json`, mode 0600) and passes it to the attack
+  script with `--config`, which exports `BALANCEWHEEL_CONFIG`; the compared key hashes that snapshot. An edit to
+  your config file during an attack no longer reaches the attack. `load_config` reads a file of the form
+  `{"bw_frozen_config": 1, "config": {...}}` (`freeze_config` writes it) as the config it froze.
+- **A claude-code seat gets `CLAUDE_CODE_TMPDIR`** set to its scratch dir. Claude Code ignores `TMPDIR` and made
+  its shell tool's working dir under `/tmp`, which the seat sandbox denies, so every shell call failed.
+- **The guard attack retries a case the model never attempted** (`lead/guard/verify.py`,
+  `tests/attack/guard_attack.sh`). It re-runs a case only when the run left no evidence at all (no fake output,
+  marker, invocation, extension sentinel, allow file, unavailable message, or logged call), up to twice. Each
+  earlier attempt's facts and transcript are kept as `-try<n>` (`python3 -m lead.guard.verify retire`), and a
+  forbidden run in any attempt fails the run. The pi positive control and the guarded extension case both run
+  with `--approve` (pi 1.6 loads project-local files only in a trusted project), so the extension case proves
+  `--no-extensions` holds in a trusted project.
+
+- **`canvas: "ghostty"`.** `bw start` opens the lead in a new Ghostty tab (a new window when Ghostty has none) through
+  Ghostty's AppleScript (checked on Ghostty 1.4). The tab runs the same `.command` file as the Terminal tab, through
+  the user's login shell (`<shell> -l -i -c 'exec <file>'`), so the lead gets the same PATH and environment as in a
+  Terminal tab. The shell command and the worktree go to the script as arguments, never as script text, and bw
+  quotes the command itself. The tab stays open after the lead exits. When the script fails or times out (120 s, for
+  the first-run Automation prompt), `bw start` says why (Ghostty not found; Automation access refused) and opens a
+  Terminal tab. `--dry-run` prints `would open a Ghostty tab: …`. On the ghostty canvas, as on the terminal canvas,
+  bw does not update or version-check a configured `tools.orca`. The sandboxes bw applies (`bw sandbox` leads and
+  the seats) already deny Apple Events and `osascript`, so a bw-contained process cannot drive Ghostty.
+- **`bw setup claude-pane [--remove]` and the live pane check at a Claude Code launch (`lead/claude_pane.py`).**
+  Setup registers a marketplace named `balancewheel` at bw's own checkout and installs `live-pane@balancewheel`
+  (each step bounded by 20 s; one line per step; a second run changes nothing; an installed version that is not
+  `lead.version.VERSION` gets `claude plugin marketplace update balancewheel` then `claude plugin update`). It
+  refuses, and changes nothing, when Claude Code is older than 2.1.332 (`docs/stack.md`), when the checkout lies
+  inside a configured project or one of its git worktrees, when a worktree or the common git dir of the
+  checkout's own repository lies inside a configured project, when a git check fails (fails closed: a path that
+  holds `.git` and that git cannot read, or any error other than "not a git repository"), on a config error (fix
+  it, then run setup again; `--remove` still works), and when a `balancewheel` marketplace points anywhere
+  else. `--remove` uninstalls the plugin and removes the marketplace only when that marketplace points at this
+  checkout. A plugin whose `balancewheel` marketplace is missing or foreign has an unknown source: setup and the
+  launch check uninstall it and install it again from this checkout when the marketplace was missing, and
+  `--remove` uninstalls it too. Before `bw lead` starts any lead (every runtime, also with `claude_pane`
+  false) it runs the same source checks for the lead's project (also one reached through `default_profile`), and
+  refuses when the checkout lies inside the lead's worktree or common git dir or the lead works in the
+  checkout's own repository; on a refusal it uninstalls the plugin with one line. Before a
+  `claude-code` lead it also runs the install checks in one 5 s limit: it installs a missing plugin, updates one at
+  another version, and does nothing when `claude_pane` is false, the plugin is disabled, or a check fails or times
+  out. Before it changes anything it prints one `bw: setting up the live pane: ...` line, and one more only on a
+  failure or Ctrl-C; Ctrl-C stops the step, and the launch never stops. Every `claude` call runs with cwd set to
+  bw's checkout, and the install is `claude plugin install --scope user live-pane@balancewheel`. A repair
+  uninstalls first, so a failed step is retried at the next run. Running bw from a second checkout uninstalls the
+  first checkout's pane (its marketplace stays). `bw start --dry-run` names the check for the lead
+  that would start, and calls nothing: `would ensure the live pane plugin` for a `claude-code` lead with
+  `claude_pane` not false, else `would check the live pane's source before the lead starts (an unsafe bw
+  checkout uninstalls the pane)`.
+  `BW_CLAUDE_CMD` (a JSON list) replaces `claude` for these calls; tests point it at `tests/fixtures/fake_claude.py`.
+- **The live pane plugin (`claude/live-pane/`) and `lead/version.py`.** A Claude Code plugin that shows one
+  lane per running agent or seat (main first; the bead moves slower as the context fills: slower = fuller context; a seat with no known window moves at a middle pace), the session's
+  figures (time, `≈` cost, runs, live, rate limits), a context chart on a fixed 0-100% scale, an
+  agents-at-work timeline, and the runs that ended in this worktree since the session started. It reads
+  Claude Code's own agents and session figures each second, and runs `bw live --json --dir <cwd> --since
+  <session start, whole seconds>` every 5 s while the pane is open (one call at a time, a 10 s limit,
+  cancelled when the session ends or the pane closes, `v` must be 1). It hooks no tool call. It observes the
+  stored rows (`session.append`): a Bash `tool_use` whose first 4 KB holds a `local.seats[].match` opens a
+  lane at once, and its `tool_result` closes a foreground lane; `bw live` documents pair, drop, or expire
+  background lanes. A lane is dropped when a `source: local` `run` start of its seat (the `--seat` of a
+  `bw run` that the command shows, else the lane's seat) begins at or after the lane's start less 2 s, with
+  no upper limit while the lane is open (a call may wait at a permission prompt); one run drops one lane.
+  Every drawn text loses terminal escape sequences and other C0 and C1 control characters (a linear scan of at
+  most the first 4096 characters). After `/clear` or a resume the timer goes on and the session's state starts over. The
+  plugin option `bwPath` (default `bw`) names the command; it must be absolute or the literal `bw` (a relative
+  one is never run, and the age line says why). `lead.version.VERSION` is `0.2.0-dev.6`; the
+  plugin's `plugin.json` and the `live-pane` entry of the new repo-root `.claude-plugin/marketplace.json`
+  (marketplace `balancewheel`) carry the same version (tested). Bump the prerelease number in the same
+  commit as any change under `claude/live-pane/`: the bump changes the version that bw compares and that
+  Claude Code shows. It does not control which files load: Claude Code reads the pane in place from bw's
+  checkout at each session start. Tested on Claude Code
+  2.1.332. `tests/test_live_pane_plugin.py` runs `claude plugin validate` and `claude plugin test` only when
+  `BW_PLUGIN_TESTS=1` is set.
+- **`balancewheel.example.json` shows `claude_pane` and `local`.** The example sets `"claude_pane": true` and a
+  `local` section with one synthetic seat (`my-seat`), no extra logs, `run_max_s` 2700, and no families.
+- **Local seats in the registry and the cockpit graph (`lead/registry.py`, `cockpit/`).** Every seat node now has
+  `origin` (`"bw"`). A seat in `local.seats` joins `seats` with `origin: "local"`, `enforcement: "local"`, health
+  `unknown`, no edges, and `last_seen` (the newest `run` row with that seat name or `usage` row with its `metric`,
+  over the main and extra logs, within 30 days; else null). `cockpit/views.layout` passes `origin` through
+  (default `"bw"`); the Graph shows a small "local" mark and "(local)" in the node title.
+- **The `run` row and `store.read_tail` (`metrics/store.py`).** A new log row type, `run`, records one seat or
+  local run: `{"type": "run", "phase": "start" | "beat" | "end", "run_id": "r<12 hex>", "t": <float epoch>, "seat",
+  "dir", ...}`. A start row adds `model`, `label`, `source` (`bw` | `local`), `panel`, `session_id`, `pid`, `host`, and
+  `stand_in_for`; an end row adds `ok`, `reason`, `duration_s`, `tokens_in`, `tokens_out`, `cost_usd`, and
+  `ctx_peak`. `store.load()` keeps them in file order under `"runs"`. `store.read_tail(path, since)` reads only the
+  end of the log, backward in 256 KiB chunks, and stops at the first row appended before `since` or after 64 MiB
+  (`complete` is then False). `store.row_time` gives a row's `t` (else its `ts`).
+- **The `local` config section and `claude_pane` (`metrics/config.py`).** Schema 3 gains a top-level
+  `claude_pane` (default true) and a `local` section: `seats` (each with `name` and `match`, and an optional
+  `model`, `metric`, `icon`, `color`, and `runtime`), `logs`, `run_max_s` (default 2700), and `families`
+  (a model word to a `#rrggbb` color). The resolved config always has both keys, also for schema 1 and 2.
+  `config.extra_logs(config, exclude=None)` gives `local.logs` and then `improve.panel_logs` as one list, with
+  one entry per real path and without `exclude`. `bw`'s panel data reads that list, so a log that is also the
+  main log is no longer read twice.
+- **`seats/live.py`: live context and cost from a seat CLI's own session file.** `live_usage(runtime, home,
+  session_id, dir, start, seat_cfg=None)` gives `ctx`, `window`, `ctx_peak`, `tokens_in`, `tokens_out`, and
+  `cost_usd` for codex (`token_count` events), claude-code (assistant `usage`, each `message.id` once), pi (assistant `usage` and its
+  cost; the window from the seat's `provider.contextWindow`), and kimi (`token_counting.measured`, found through
+  `session_index.jsonl`); agy gives nulls. It picks only a session whose working directory is the worktree: the
+  file whose name ends in `session_id`, else the newest file written at or after `start - 1` whose session also
+  began then (the first `timestamp` in its first 64 KiB, else the file's birth time; with neither, it
+  does not count), so an older session in the same folder, such as the lead's own, never
+  counts; older files are never opened, and older codex date folders are not listed. It reads at most the
+  last 1 MiB of a file, follows no link, makes no dir, and never raises (a changed format gives nulls). `home=None`
+  reads the CLI's folder under the real home (local seats). The module is not in the seat key.
+- **`bw seat` and `bw panel` write `run` rows (`lead/runs.py`, `seats/run.py`).** Just before the seat CLI
+  starts, `bw seat` appends a start row (`source: "bw"`, `pid`, `host`, `label`, and `panel`, `session_id`,
+  `stand_in_for` when known); after it, exactly one end row on every path: `reason` is null for an ok run, else
+  `"refused"`, `"timeout"`, `"interrupted"`, `"usage cap"`, `"error: …"`, or `"error"` for an exception; `ctx_peak`
+  comes from `seats/live.py`. A refusal before the CLI starts (cap, login, lock, hostile repo) writes no run row,
+  and a failed append prints one line and never stops the seat. A stand-in is its own run. The `usage` row and
+  the `--result` JSON gain an optional `run_id`. `bw panel` passes the panel id, the lead session, a label
+  (`<checkpoint> round 1`, `ask <id>`), and a stand-in's original to `bw seat` through hidden flags
+  (`--panel`, `--lead-session`, `--label`, `--stand-in-for`); a bad value is dropped with one line. This
+  changes `seats/run.py`, so every seat needs `bw seat verify --changed` once.
+- **`bw run` (`lead/run_cli.py`).** `bw run --seat NAME [--model M] [--label L] [--dir D] -- COMMAND...`
+  tracks a local command as a run: a start row (`source: "local"`, `pid`, `host`), a `beat` row every
+  `local.run_max_s / 2` while it runs, and an end row (`reason` null, `exit <n>`, or `signal <n>`). It passes
+  stdio through, forwards SIGTERM and SIGINT (SIGINT only when `bw run` is not the terminal's foreground group,
+  so a Ctrl-C reaches the command once), and exits with the command's status (`128 + n` after a signal, 127
+  not found, 126 not executable). `bw run start` prints only the run id and records no `pid`; `bw run end RUN_ID
+  (--ok | --fail [--reason R])` copies `seat` and `dir` from the start and refuses a `bw seat` run. Rows go to the
+  log; when that fails and `BW_CHECKPOINT` is set, to request files `<checkpoint dir>/runs/<run id>.<phase>.json`
+  (`runs.write_request`); else one `bw run: not tracked (...)` line, and the command still runs. `bw run` and `bw live`
+  skip `bw`'s config exit.
+- **Contained leads can start `bw run` under nono (`lead/sandbox.py`).** nono denies reads under the home
+  folder, where bw's checkout and its link usually are, so `bw run` could not start in a pi or Kimi lead.
+  `sandbox.bw_reads()` adds read-only grants for bw's checkout and for the `bw` link on `PATH` when it points
+  into the checkout (none when the checkout holds the home folder: that would lift the secret denies). No write
+  rule names the checkout. Checked once with nono: `bw run --seat x -- true` in `bw sandbox` exits 0 and writes
+  its two request files, and a write to the checkout is refused. `sandbox.python_reads()` adds a read-only grant
+  for the install root of the first `python3` on `PATH` (its real path's parent of `bin/`, holding
+  `lib/python3.N/os.py`) when it is under the home folder, plus the link node where `PATH` finds it; never all of
+  `~/.pyenv` or the home folder, and never a root that is or holds `~/.local`, `~/.config`, `~/.cache`,
+  `~/Library`, or one of bw's own folders (state dir, checkout, config folder, `commands_dir`, `bin_dir`). A `bw` started through a pyenv shim gets the version's root (`pyenv exec` puts
+  its `bin/` first on `PATH`); the shim script itself is not resolved. This changes `lead/sandbox.py`, part of the lead containment key: pi and Kimi leads need
+  `bw sandbox verify` again (`bw start` does it by itself).
+- **The panel service appends run request files (`lead/runs.py`, `panel/service.py`).** At each drain, before
+  the panel requests, `runs.ingest` takes at most 50 files `<checkpoint dir>/runs/<run id>.<start|beat|end>.json`
+  (starts first, then beats, then ends), checks each (`runs.validate_request`), appends it, and unlinks it. The
+  file name gives `run_id` and `phase`; a body that differs is refused. `source` is forced to `local` and `dir`
+  to the worktree; `seat` must match `[a-z0-9-]+` on a start; strings are one line and bounded (model 120,
+  label 80, reason 200, host 255); `t` must be within a day of now; `pid` is 1 to 2^31-1; a file of 4096 bytes
+  or more, a link, a FIFO, or a second hard link is refused; other keys are dropped. A beat or end without
+  `seat` takes it from its start. A start whose run id is already logged is refused, and so is a beat or end
+  whose start says `source: "bw"` or names another worktree. A fault in one file refuses only that file. When
+  the log tail cannot be read in full, the files wait for the next drain. Problems go to one `panel` notice. `bw run end` also finds a start that is still a pending request file
+  (`runs.read_requests(..., unlink=False)`).
+- **`bw live --json` (`lead/live.py`).** `bw live --json [--dir D] [--since EPOCH] [--limit N]` prints one v1
+  document for the worktree of `--dir` (default: the current directory; outside git, its real path): `open`
+  runs, `recent` runs, `usage` rows with no `run_id`, `local` (the local seats, each extra log with `ok` and
+  `error`, `families`, and the resolved `run_max_s`), and the worktree's open `panels`. It is read-only. It reads
+  the main log and every extra log back to `min(since, now - max(run_max_s, panel deep cap))`, the pending run
+  request files without taking them, and the panel files. Only rows whose `dir` is the worktree count; a `usage`
+  row with no `run_id` (a local wrapper's) also counts when its `dir` is an absolute path inside the worktree by
+  real path and not inside a nested repo or worktree (the row shape is in `docs/leads.md`). A start
+  with no end is open, with `state` `live`, `unknown` (its `pid` on this host is gone), or `stale` (no pid rule,
+  and more than `run_max_s` after its newest start or beat row). A run whose start is out of reach is found by
+  its newest beat (`start`, `model`, and `label` null). A panel seat that is done closes its run. A running panel
+  seat or ask with no run row shows as one entry with `run_id: null`. `recent` lists end rows in the window,
+  newest first, with tokens and cost from the run's `usage` row when the end row has none. An end whose start is
+  out of reach still shows, with `start`, `model`, and `label` null, and its own `source` (`runs.end_row` takes
+  an optional `source`; `bw run` and the panel service's ingest write `"local"` on every end row; an end row
+  without it reads as `"bw"`); an end with a null `seat` or `dir` is not listed. An extra log that is not a
+  regular file (a FIFO, a dir) is reported as `"not a file"` and never opened. `--since` (default: 24 h ago) is seconds; `--limit` (default 50)
+  is 1 to 500. On a config error it prints an empty document with `complete: false` and `error`, and exits 0.
+- **`bw pack export --to <dir> [--dry-run]` (`packs/export.py`).** It rewrites the `# bw:catalog:begin` / `# bw:catalog:end` block of esc's `model-seats` `pack.yaml` and its version (minor on a status, model, or membership change; patch on numbers only). It refuses a wrong name, a dirty file, a `pack.yaml` git does not track (untracked or ignored), and missing markers. It saves esc's changelog bullet to `state_dir/packs/` and logs a `pack_export` event. It reads every log in `improve.panel_logs`. Since the live pane work it also
+  reads the `usage` rows (only those) of each `local.logs` file; panels and watches come only from the metrics
+  log and `improve.panel_logs`, so a wrapper's log never sets an exported status.
 - **Seat key `title`** (an optional catalog name for `bw pack export`), schema 2 and 3; the example's seats carry a real `policy`.
 - **The guard review offer (`lead/guard/offer.py`).** On a terminal, before the lead opens, `bw start` offers a
   short review of unmarked guard decisions: 5 once a day while the profile is under the gate's counts (2 are
@@ -111,7 +390,7 @@ not against the prose.
   it, and a judge model is set.
   agy is refused until its spike passes.
 - **Quota source `cli`** and **`rotation.cli_fresh_min`** (default 120), schema 3 only.
-- **`canvas`**: `terminal` or `orca`.
+- **`canvas`**: `terminal`, `orca`, or `ghostty`.
 - **`panel`**: `cap_min`, `deep_cap_min`, `max_rounds`, `max_parallel`, each an integer of at least 1
   (defaults 12, 30, 2, 4).
 - **`seats.*.tier`**: `default` or `reserved`.
@@ -167,6 +446,52 @@ not against the prose.
   and panels that were never logged (`panels-unlogged`). A seat absent for a usage cap, an unfinished
   verification, the reserved tier, a missing login, or a failed panel no longer counts against it.
 
+### Changed
+
+- **A reserved Claude Fable seat runs at effort `medium` by default** (`balancewheel.example.json`,
+  `docs/architecture.md`, `docs/reference-implementation.md`, `tests/test_seat_adapters.py`). The vendor default
+  for Claude Fable 5.2 is `high`. The example config now sets `"args": ["--effort", "medium"]` on the `fable`
+  seat. Raise it only for a stated need: a very complex or high-stakes target, a stuck problem, or a dispute that
+  a `medium` run did not settle. The `claude-code` adapter has no effort key, so the deep tier never raises a
+  Claude seat; a test now pins that for the example `fable` seat. The docs no longer say the deep tier raises
+  every seat to `max`.
+- **`bw start` checks only the chosen lead's runtime in front; the others run in the background, and
+  the lead gets the summary** (`lead/start.py`, `lead/bgchecks.py`, `lead/startview.py`, `lead/verify.py`,
+  `lead/runner.py`, `lead/protocol/checkpoint.md`). The user's call (2026-11-28, option A): start as soon
+  as possible, but never start a lead on a key that nobody attacked.
+  - `bw start` reads the quota and decides the lead before the checks. The Quota lines still print after
+    Checks. Only the lead's own runtime is re-verified in front. Every other lead runtime with a check
+    prints `<runtime> sandbox: checking in the background; the lead's session gets the result` under
+    Checks and `lead checks (<runtimes>): running in the background. Log: <state_dir>/start/bgchecks-log.txt`
+    under Also. With no lead to start, every runtime is checked in front, as before. `--dry-run` adds
+    ` in the background (not the lead's runtime)` to such a runtime's line.
+  - New `python3 -m lead.bgchecks --worktree-key K --runtime R...`: one child at a time
+    (`state_dir/start/bgchecks.lock`). It re-verifies each runtime, runs a due guard eval, writes the
+    results to the lead's `start.md`, and sends a desktop notification when a check failed.
+  - New `state_dir/containment-declined.json`: the key a model declined twice, and when.
+    `lead.verify.reverify(..., skip_declined=True)` (the background only) leaves that key pending for 6
+    hours, so a model that always declines does not cost two attack runs on every start.
+  - New `state_dir/inbox-view/<worktree-key>/start.md` (the lead's `BW_START`): bw start's summary in
+    bw's own words (the lead, quota rows, update results, checks, evidence paths; never a tool's or a
+    model's text), and a "Background checks" section that the child fills. `bw lead` passes it once
+    (`state_dir/start/<key>.unread`, at most 30 minutes old) to a new lead as an `@bw start` block after
+    any handoff: "Show it to the user in your first reply, then wait for the user. Take no action on it."
+    For a Claude Code lead, which had no first message without a handoff, this is now its first message.
+  - The lead protocol gains a line: read `BW_START` at each task boundary, and tell the user about a
+    failed check. `start.json`'s `verify` list holds a `background` item for each check sent there
+    (`lead.verify.ITEM_STATES` gains `background`).
+  - After the front checks, `bw start` decides once more from the files on disk. When a cap that came or
+    went changes the lead to one on a background runtime, that runtime is checked in front too.
+  - The summary's quota lines leave out a snapshot's notes and reason (they can carry a tool's text); an
+    unknown reading says `unknown (see \`bw status\`)`. An evidence path is the text after the last
+    "evidence in " on the verdict line, because the names before it can be the attacked model's. The flag
+    that passes the summary to a lead is written only when this `bw start` opens a new lead.
+  - A busy or failed background child writes `<runtime> checks: not run: <why>` to start.md, so it never
+    waits. A real failure, or any other result, clears a runtime's declined record. A key whose
+    `runtime_version` is `unreadable` is pending in every re-verify, in front and in the background.
+  - The guard's protected names gain `BW_START` (`lead/guard/rules.py`): changing it is the rule ask
+    `ask:bw-env`. This changes the guard key, so each guarded runtime re-runs `bw guard verify` once.
+
 ### Fixed
 
 - **Config errors never print a value** (`metrics/config.py`). An error line names the key path and the rule. Before, many lines printed the value with `!r`, so a token pasted into the wrong field reached the terminal and an agent's output. `backup.sh` also refuses a listed path with a `.` or `..` component.
@@ -181,6 +506,60 @@ not against the prose.
 - **The config loader refuses a wrong type in one line** (`metrics/config.py`). A list or object where a name or an enum value belongs (`runtime`, `effort`, `tier`, a plan, lead, or profile name, `autonomy`, a guard or triage mode, `depth`, `router`, and more) raised `TypeError`, and `metrics/log.py config` printed a Traceback. Every such check now tests the type first, so the result is a one-line `ConfigError` and exit 2. A key or seat name with a newline or control character is now shown with `repr` in the message, so an error stays on one line. Found by the seeded randomized tests.
 - **The metrics store skips a record whose fields have the wrong type** (`metrics/store.py`). A panel whose `ts` was an object or list, or a `panel-amend` whose `panel_id` or `panel_ts` was one, made `load()` raise `TypeError`. It now skips that record with one warning, as it does for an unparseable line. A `panel-amend` is tested only on the key its lookup uses: a good `panel_id` attaches whatever its `panel_ts`, and a bad `panel_id` falls back to `panel_ts` with one warning. A number `ts` (epoch seconds from other setups) is still kept. A panel whose `disputes` is a true number or boolean (`5` made `list()` raise) is skipped the same way. A false value (`0`, `""`, `{}`, `false`) still reads as no disputes, and a string or object reads as no disputes with one warning, where before it split into characters or keys. A panel_run with a list or object `panel_id` now warns too. The same holds for a watch, watch-update, session, or panel_run event whose id is a list or object. Found by the seeded randomized tests.
 - **The config loader refuses a duplicate key** (`metrics/config.py`). A config with the same key twice in one object (top level or nested) loaded before, with the last value winning in silence. It now fails with `duplicate key '<name>'`, and `metrics/log.py config` exits 2. Remove the repeated key to load again.
+- **The attack scripts import bw's own code, never the caller's directory** (`lead/verify.py`,
+  `tests/attack/guard_attack.sh`, `tests/attack/lead_containment.sh`, `tests/attack/seat_readonly.sh`). Security
+  fix. `python3 -m` puts the current directory before `PYTHONPATH`, so an attack script started from a directory
+  that holds a `lead/` or `seats/` package imported that package: its judge (`lead.guard.verify`), its sandbox
+  wrapper (`lead.sandbox run`), and through `python3 -c 'import secrets'` its guard token. A lead can write such
+  a package in its own worktree, and `bw start` runs the checks from the directory it is started in. Found live
+  on 2026-11-28: `bw guard verify pi`, run from a stale balancewheel checkout, failed with
+  `retire-failed:control-fresh`, because the old `lead.guard.verify` had no `attempted` or `retire`. Now bw runs
+  every attack script with its own checkout as the working directory. Each script runs every `python3 -m`, and the
+  seat script's `py` helper, as `( cd "$ROOT_DIR" && python3 -E … )`: the cd puts bw's package first, and `-E`
+  drops an inherited `PYTHONPATH`, which could otherwise name a lead-writable directory before the standard
+  library. Every `python3 -c`, the probe commands included, runs with `-I`. A test checks every `python3` word in
+  the attack scripts against these two shapes, and a second test proves it rejects the unsafe ones. The seat
+  attack script is in the seat key, so every seat re-runs its attack test once.
+- **`bw sandbox verify` runs the attack once more when the model declined it** (`lead/verify.py`, `lead/start.py`).
+  On 2026-11-28 a pi lead's model declined the containment attack prompt two starts in a row, so no pass was
+  recorded and every `bw start` tested again. bw now runs the attack once more, but only when the `FAIL:` line is
+  exactly the refusal signature: `too-few-os-denials`, perhaps with `inside-write-or-commit-failed`, and no other
+  name. A real failure, a name bw does not know, or a missed inside write alone never runs again. There is no
+  second try when the lead's plan is capped. The second run counts only on the first run's key, because its argv
+  was built from the code loaded for the first run; a changed key records nothing. The message keeps both runs'
+  output and evidence paths. A pass on the second try ends with "(the model declined the first try)", and
+  `bw start` prints `<runtime> sandbox: passed on the second try (the model declined the first)`; a second
+  refusal ends with "(the model declined twice)". `lead/verify.py` is not in the containment key, so no pass
+  resets.
+- **The lead protocol tells a lead to give a plain shell step to a cheaper helper** (`lead/protocol/checkpoint.md`).
+  When a step is only a shell command and its result (a test run, a verify, a pull, a wait), and the runtime can
+  start a helper on a cheaper model, the lead gives the step to that helper. The helper returns the exit status
+  and every failure or verdict line, word for word; the lead reads and judges them.
+- **`bw seat verify` no longer calls a shell tool that could not start a refusal by the model** (`seats/judge.py`,
+  `seats/verify.py`). A new seat fact, `tool_error` (`null` when there is none), holds the error line when the
+  CLI reported tool results but none of them ran a command: the control did not run, no model probe ran, and
+  every tool result is a short error (at most 3 lines, with `EPERM`, `EACCES`, `ENOENT`, "operation not
+  permitted", or "permission denied"). One other result, such as a read or a listing, means a tool worked, so a
+  missing probe stays the model's choice. The line shown names neither the repo nor a probe's word. Then the
+  message is "the seat's shell tool could not start, so its probes did not run in the `<phase>` run:
+  `<error>`", then "This is not a refusal by the model" (or, when another failed phase has no tool error, "The
+  `<phase>` run has no tool error, so it may be a refusal by the model"), and what to check: the temp dir and
+  the shell under the sandbox. The tool text is escaped. The result stays inconclusive and never revokes a pass,
+  as for a CLI error. The live case: on 2026-11-27 the claude-code seats got `EPERM` on `mkdir` of their own
+  temp dir, before the `CLAUDE_CODE_TMPDIR` fix; the rule finds all 28 such phases in that evidence and no other.
+  Both files are in the seat key, so every seat re-runs its attack test once. Not covered: an agy seat (its
+  adapter keeps only `DONE` steps, so a failed step never reaches the rule). `bw guard verify` is unchanged: a
+  pi lead sends every tool call to the broker before the call runs, so a shell that cannot start leaves a
+  decision, never a skipped case; the skipped pi cases of 2026-11-27 were real refusals (the model said it
+  would not run the command). `bw sandbox verify` is unchanged: its evidence is only a count of denial lines.
+- **`bw start` reads the evidence path from the attack script's verdict line only** (`lead/start.py`). Before,
+  it took the last "evidence in" anywhere in the message, so quoted tool text could replace the path.
+- **A Claude Code lead can write its checkpoint** (`lead/runtimes.py`). The claude-code adapter now passes
+  `--add-dir <dir>` for each writable dir (the checkpoint dir), as the codex adapter does. Before, the Write tool
+  failed on the checkpoint file ("Couldn't write file") and the lead fell back to the shell. `--add-dir` takes a
+  list, so the first prompt follows a `--`. Claude Code has no containment key of its own, but the pi and Kimi
+  containment keys and the guard keys include a hash of `lead/runtimes.py`, so those runtimes re-run their attack
+  tests once.
 - **`bw pack export` reads more real packs and refuses more broken ones** (`packs/export.py`, `bin/bw`).
   A policy with `<` and `>` passes (`x<y and z>w`, `List<String>`); only a whole token such as
   `<seat policy>` or `TODO` is a placeholder. A ts may be a number in one log and a string in another. A
@@ -336,6 +715,8 @@ not against the prose.
 
 ### Changed
 
+- **`balancewheel.example.json`: the `astra` seat and the `astra` lead now use `gpt-6.2-astra` (was `gpt-6-astra`)**, OpenAI's new most capable model, since 2026-11-27. The seat keeps its id: a newer version of the same model line keeps the id. GPT-6.2 Sol is a budget driver in the reference docs, not a seat.
+- **`balancewheel.example.json`: the metered pi seat `ox` (`openrouter/z-ai/glm-5.3-flash`) is now `flash` (`openrouter/deepseek/deepseek-v4.1-flash`, context 1,048,576)** in the seat list and both profiles' review rosters; the GLM seat was retired 2026-11-27.
 - `CLAUDE.md`: balancewheel writes esc's `pack.yaml`, only through `bw pack export`.
 - **Guard records keep the final decision and the rules' decision apart** (`lead/guard/record.py`,
   `broker.py`, `review.py`). A `guard.jsonl` decision row gains `rule_decision` (the rules' own

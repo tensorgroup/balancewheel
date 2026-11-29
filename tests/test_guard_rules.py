@@ -619,7 +619,8 @@ class CheckpointDirTests(unittest.TestCase):
 
     def test_setting_a_name_bw_sets_for_the_lead_is_a_rule_ask(self):
         env = {"BW_PANEL": os.path.join(self.cp, "panel")}
-        for cmd in ("export BW_PANEL_VIEW=/tmp/x", "unset BW_STATE_DIR", "BW_SESSION=x true", "export BW_GUARD_TOKEN=x"):
+        for cmd in ("export BW_PANEL_VIEW=/tmp/x", "unset BW_STATE_DIR", "BW_SESSION=x true", "export BW_GUARD_TOKEN=x",
+                    "export BW_START=/tmp/x", "unset BW_START"):
             d = decide(shell(cmd), self.ctx(lead_env=env))
             self.assertEqual((d.decision, d.source, d.rule), ("ask", "rule", "ask:bw-env"), cmd)
 

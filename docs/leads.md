@@ -1,12 +1,25 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Written 2026-11-24: moved here, unchanged, from the README's "Leads and rotation" section, so the README
+*Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
+lead protocol as a system prompt and `--add-dir` for the checkpoint dir; `bw start` prints sections with marks on
+a terminal, says what it is waiting for before a slow step and every 15 s while it runs, says when a check waits
+for a runtime lock, lists the repositories to start when the folder is not one, and starts the lead in this
+terminal when you run it there with no path; it also pulls its own install clone and starts again on a new
+version. `bw lead` prints nothing into a running lead's terminal; a new
+question sends a desktop notification instead. Also 2026-11-27: the kimi seat has its own login (`bw seat login kimi`, in the
+seat-login list of "Start leading"); later the same day, a second `bw seat login kimi` that fails or is
+cancelled leaves the first login as it was, and one kimi seat run holds the seat login at a time.
+Written 2026-11-24: moved here, unchanged, from the README's "Leads and rotation" section, so the README
 stays a short entry point. The README's Quick start is the short path; this page is the full reference for
 `bw`. Interactive walk-through: [docs/start/](https://tensorgroup.github.io/balancewheel/start/).
 Corrected the same day after review: the panel's summary line, the `bw start` prefix of the seat-check
-line, and a stale "not in v0" note on acting. Updated 2026-11-27: first-run step 2 is
-`bw setup skills` (links the user skills); the later steps moved down by one. Updated 2026-11-28: the
-`bw pack export` line names `pack.json` and the entries marked `"owner": "bw"`.*
+line, and a stale "not in v0" note on acting. Updated 2026-11-27: the pane's speed rule, the seat re-verify step, the plugin version rule, the `local` config section and `claude_pane`, `bw run`, run request files, `bw live`, and
+`bw setup claude-pane` with the live pane check at a Claude Code launch; after the final review, the
+`usage` row of a local wrapper, the pane's source check before every lead, the version rule,
+read grants for `bw run` under nono, `bwPath`, and `local.logs` in `bw improve` and `bw pack export`.
+Updated 2026-11-27: first-run step 2 is `bw setup skills` (links the user skills); the later steps moved
+down by one. Updated 2026-11-28: the `bw pack export` line names `pack.json` and the entries marked
+`"owner": "bw"`.*
 
 The **lead** is the agent you work in for a project; it is also the moderator of every
 panel it convenes. One plan usually runs out first, so a project's **profile** (config
@@ -41,6 +54,7 @@ outside a git worktree it shows `bw status`.
     bw setup cc-switch       # write cc-switch's settings before its first launch (optional usage view)
     bw setup commands [--check] # link bw and bw-statusline from this clone into ~/.local/bin
     bw setup skills [--check] # link the user skills from this clone into ~/.claude/skills and ~/.agents/skills
+    bw setup claude-pane     # install the live pane plugin for plain `claude` (--remove: take out what it added)
 
 First time? See "Start leading" at the end of this page.
 
@@ -75,13 +89,87 @@ once for each bw-contained lead runtime.
   `$BW_CHECKPOINT` that `bw` picks up).
 - **One lead per worktree.** A lock the lead itself holds; a crashed `bw` cannot let a
   second writable agent in.
+- **The lead protocol (since 2026-11-27).** Every lead is told how to keep a checkpoint, how to
+  ask you something, how to take a handoff, and (with panel checkpoints) how to convene a panel
+  (`lead/protocol/`). Since 2026-11-28 it is also told to give a step that is only a shell command
+  (a test run, a verify, a pull) to a helper on a cheaper model when its runtime can start one. The
+  helper returns the exit status and every failure or verdict line, word for word; the lead judges them. A Claude Code lead gets that text as a system prompt
+  (`--append-system-prompt`), so the first thing you see in its session is not the rules. Its
+  first message is only the handoff from a previous lead, and there is none for a fresh lead.
+  Every other runtime gets the protocol and the handoff together as its first prompt. A
+  Claude Code lead also gets `--add-dir` for the checkpoint dir, so its Write tool can save the
+  checkpoint.
 - **Containment.** Claude Code, Codex, and agy run with their own sandboxes and your real
   configuration (`contained by self`); whether they prompt is their lead's `autonomy`
   (next bullet). pi and Kimi run under
   `bw sandbox` — nono when installed, macOS `sandbox-exec` otherwise — and only after
   `bw sandbox verify` passed on their current version: writes stop at the worktree, the git
   data a commit needs, the runtime's own state, and the checkpoint dir; git hooks and
-  config stay read-only; no app launches, Apple Events, or preference writes.
+  config stay read-only; no app launches, Apple Events, or preference writes. bw's own checkout
+  and the `bw` link on `PATH` that points into it are readable (never writable), so a contained lead
+  can start `bw run` under nono, which denies reads under the home folder. The `python3` that `bw`
+  runs must be readable too. bw finds the first `python3` on the lead's `PATH`, resolves it to its real
+  file, and gives a read-only grant for its install root when that root is under the home folder (for
+  example `~/.pyenv/versions/3.12.4`; never all of `~/.pyenv` or the home folder). The root must hold the
+  standard library (`lib/python3.N/os.py`). bw gives no grant for a root that is a shared folder
+  (`~/.local`, `~/.config`, `~/.cache`, `~/Library`) or holds one, or that is or holds one of bw's own
+  folders (the state dir, bw's checkout, the config folder, `commands_dir`, `bin_dir`): a Python built
+  with `--prefix=$HOME/.local` would make bw's state readable. For such a Python, put a `python3` outside
+  the home folder first on the lead's `PATH`. A link to it that `PATH` finds under the home folder (such as
+  `~/.local/bin/python3`) is readable too. A `bw` started through a pyenv shim needs no change:
+  `pyenv exec` puts the version's `bin/` folder first on the `PATH` that bw and its lead get. A pyenv
+  shim itself is a script, not a link, so a `bw` started by another interpreter while the shim is first
+  on `PATH` gets no grant: put the version's `bin/` folder before the shims.
+  This changed `lead/sandbox.py`, which is part of the lead containment key: after this upgrade, pi and
+  Kimi leads need `bw sandbox verify` again (`bw start` does it by itself).
+- **The live pane's source.** The live pane plugin (`claude/live-pane/`) runs unsandboxed in
+  every Claude session, so its only source is bw's own checkout, outside every lead's write
+  grant. `bw setup claude-pane` registers a marketplace named `balancewheel` at that checkout
+  and installs `live-pane@balancewheel`. Claude Code reads the pane's files in place from that
+  checkout at each session start, so a change to the files reaches the next session with no install
+  step. Setup refuses when the checkout lies inside a configured project or one of its git
+  worktrees, when a worktree or the common git dir of the checkout's own repository lies inside a
+  configured project, when a git check fails (a path that holds `.git` but that git cannot read, or
+  any error other than "not a git repository"), when the config cannot be read (fix it, then run
+  setup again; `--remove` still works), and when a `balancewheel` marketplace already points
+  anywhere else (remove that one first). An installed `live-pane@balancewheel` whose
+  `balancewheel` marketplace is missing or points anywhere else has an unknown source: setup
+  uninstalls it, and installs it again from this checkout when the marketplace was missing.
+  It needs Claude Code 2.1.332 or later (the version the pane is tested on; older versions
+  cannot load mods). Each step has a 20 s limit, and a second run changes nothing. `--remove`
+  uninstalls the plugin (also one of unknown source) and removes the marketplace only when
+  it points at this checkout. Before `bw lead` starts any lead, on every runtime and also when
+  `claude_pane` is false, it runs the same source checks for the lead's project (also one that
+  `default_profile` leads), in one 5 s limit. It also refuses when the checkout lies inside the
+  lead's worktree or common git dir, or when the lead works in the checkout's own repository. On a
+  refusal it uninstalls the plugin, with one line. Before a Claude Code lead it also installs a missing plugin, runs `claude plugin update` when the
+  installed version is not bw's (`lead/version.py`), replaces or uninstalls a plugin of
+  unknown source, and does nothing when `claude_pane` is false, when you disabled the plugin,
+  or when a check fails. Before it changes anything it prints one `bw: setting up the live
+  pane: ...` line, and one more only when a step fails or you press Ctrl-C. Ctrl-C stops the
+  step; the lead starts either way. `bw start --dry-run` only names the check: "would ensure
+  the live pane plugin" for a Claude Code lead, and "would check the live pane's source" for
+  any other lead or with `claude_pane` false. Every `claude` call runs from bw's checkout, not from the lead's worktree
+  (whose project `.claude/` settings a lead can edit), and the install is `--scope user`. A
+  repair uninstalls the old plugin before it adds the marketplace, so a failed step is tried
+  again at the next run. **One checkout per machine:** the pane's source is the checkout that
+  runs `bw`, so running `bw lead` or `bw setup claude-pane` from a second checkout (a worktree
+  of bw in development, say) treats the first checkout's pane as foreign: it uninstalls that
+  plugin and leaves the first checkout's marketplace in place. A lead whose target is bw's own
+  repository (a linked worktree of it) uninstalls the pane, and the next Claude Code lead
+  elsewhere installs it again; the pane is missing from new sessions while that lead runs.
+- **After this upgrade, verify the seats once.** The live pane work changed `seats/run.py` (a seat now writes
+  `run` start and end rows), and that file is part of each seat's verification key. Every seat shows
+  `pending` until you run `bw seat verify --changed`. It attack-tests each seat and spends model quota.
+- **The plugin version rule.** `lead/version.py` holds one version. The `live-pane` entry of
+  `.claude-plugin/marketplace.json` and `claude/live-pane/.claude-plugin/plugin.json` carry the same
+  string, and a test checks it. Change anything under `claude/live-pane/` and bump the prerelease number in the
+  same commit. The bump changes the version that bw compares (it runs `claude plugin update` when the installed
+  version differs) and the version that Claude Code shows. It does not control which files load: Claude Code
+  reads the pane's files in place from bw's checkout at each session start, bumped or not. That is why the
+  checkout must stay outside every lead's reach.
+- **The pane's lanes.** The bead of a lane moves slower as the context fills (slower = fuller context). A
+  lane with no known context window moves at a middle pace.
 - **Autonomy per lead (config schema 3, `bw guard`, since 2026-10-25).** Each lead has an
   `autonomy`: `native` (Claude Code `--permission-mode auto`, Codex `--approve-for-me`: the
   runtime's own classifier decides), `guard` (bw's rules-only guard decides), `bypass`, or
@@ -158,10 +246,24 @@ once for each bw-contained lead runtime.
     Another agent runtime started by the lead (a second `claude`, `codex`, or `pi`) is
     outside the guard: it is gray, so it asks, and what it does inside is not judged.
     When the guard is acting, a false block is worked around by hand, outside the lead.
-- **`bw start [path] [--dry-run] [--no-update] [--no-verify]` (since 2026-10-25).** One command
-  to begin a session in a project (the path defaults to the current directory). It refuses
+- **`bw start [path] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]` (since 2026-10-25).** One command
+  to begin a session in a project (the path defaults to the current directory; a new repository needs
+  only `git init`, no commit). When the folder is not in a git repository, it says so and lists the
+  repositories directly under it as `bw start <path>` commands, most recently used first. It refuses
   when `bw` itself lives inside the target worktree or its git directory (a lead could edit
   the next `bw lead`), then:
+  0. **updates bw itself**: `git pull --ff-only` on the clone `bin/bw` runs from, so only commits
+     already pushed to its branch's upstream arrive. It skips, and says why, when that clone has
+     local changes to tracked files, a detached HEAD, or no upstream; a history that diverged fails
+     and changes nothing. Git runs without your shell's `GIT_*` variables and never asks for a
+     password. When a new version arrives, `bw start` starts again once on it, so every later step,
+     the containment checks too, runs the new code. `--no-self-update` skips only this step,
+     `--no-update` skips it with the tool updates, and `updates.self_update: false` in the config
+     turns it off for good; `--dry-run` prints the command. This runs the newest commit on the
+     branch you track, unreviewed by you: track a branch you trust, or turn it off. A lead that is
+     already running in another tab keeps the code it started with. Do not point `bw` at a
+     checkout you edit: a lead could edit the next `bw lead`, and bw refuses to start a lead in the
+     repository it runs from.
   1. **updates every tool you configured** under `tools` (`update`, `version`, `app`,
      `runtime`, `self_updating`, `timeout_s`; an unknown key under a tool warns), in parallel
      across installers and one after another within one (two Homebrew casks, two npm
@@ -171,16 +273,37 @@ once for each bw-contained lead runtime.
      `updates.min_interval_hours` (default 0: every start) skips a tool that was updated more
      recently than that (`skipped-interval`). `--no-update` skips this step and keeps the
      tools' last recorded history.
-  2. **re-verifies each lead runtime** whose containment key (pi, Kimi) or guard key (guarded
-     leads) changed, on a pool with one worker per runtime, starting as that tool's update
-     finishes. This runs whether or not anything updated, spends a little model quota, and
-     leaves a runtime `pending` with the reason when the test cannot run (plan capped,
-     version unreadable, agy's hook spike not done) or with `--no-verify`.
-  3. **reads and shows the quota** of every plan the profile touches (OpenRouter's key
-     endpoint and, for a plan that maps it, Orca's cache; see "Quota sources") and the lead it
-     would start.
-  4. **opens the worktree.** By default it opens a Terminal tab, through a small `.command`
-     file under the state dir's `start/` that `open -a Terminal` runs. With `canvas: "orca"`
+  2. **reads the quota** of every plan the profile touches (OpenRouter's key endpoint and, for a
+     plan that maps it, Orca's cache; see "Quota sources") and **decides the lead** first. The
+     Quota lines still print after the checks.
+  3. **re-verifies the lead's own runtime** when its containment key (pi, Kimi) or guard key
+     (guarded leads) changed, starting as that tool's update finishes, because no lead starts on
+     a key that nobody attacked. **Every other lead runtime is checked in the background** (since
+     2026-11-28): its Checks line says `<runtime> sandbox: checking in the background; the lead's
+     session gets the result`, and Also says `lead checks (<runtimes>): running in the background.
+     Log: <path>`. One background child runs at a time (`python3 -m lead.bgchecks`). It writes the
+     results to the lead's `start.md` and sends a desktop notification when a check failed. It skips
+     a key whose model declined the attack twice in the last 6 hours (`bw sandbox verify <runtime>`
+     tries again at once). With no lead to start, every runtime is checked in front, as before.
+     A check spends a little model quota, and leaves a runtime `pending` with the reason when the
+     test cannot run (plan capped, version unreadable, agy's hook spike not done) or with `--no-verify`.
+     `bw start` also writes its summary for the lead: `inbox-view/<worktree-key>/start.md` (the
+     lead's `BW_START`), with bw's own words only (the lead, quota, update results, checks, and
+     evidence paths). A new lead gets it once in its first message, as an `@bw start` block after any
+     handoff, and shows it to you in its first reply, so you can read it after the lead opens.
+  4. **opens the worktree.** When stdin and stdout are terminals and the target is the worktree
+     of your current directory (you gave no path, or a path inside it), it starts the lead **in
+     this terminal**: it does every other step first, prints `starting here` on the lead line,
+     then changes into the worktree and replaces itself with `bw lead`, with the same
+     `BALANCEWHEEL_CONFIG` and `BW_STATE_DIR` the `.command` file exports. Its `--dry-run` says
+     `would start the lead here: <command>`. A worktree that already has a lead is not started
+     again. It does this only when `bw start` owns the terminal (a job started with `&` does not,
+     and is not allowed to take it from the shell). For any other path, without a terminal (a pipe,
+     a script), or with `--tab`, it opens the lead on the canvas: by default a Terminal tab, through a small `.command`
+     file under the state dir's `start/` that `open -a Terminal` runs. With `canvas: "ghostty"`,
+     it opens a Ghostty tab that runs the same file through your login shell, by Ghostty's
+     AppleScript (checked on Ghostty 1.4; the first run asks for macOS Automation access to
+     Ghostty). When that fails, it falls back to the Terminal tab and says why first. With `canvas: "orca"`
      and Orca running, it opens an Orca pane titled `<worktree basename> lead` instead, through
      `orca terminal create --worktree path:<worktree> --command "<bw> lead"`; when
      `orca terminal create` fails, it falls back to the Terminal tab (bw says so first). A
@@ -188,6 +311,22 @@ once for each bw-contained lead runtime.
      `orca_provider`. If no canvas works, bw prints the command and exits 1. A
      worktree that already has a lead is not opened again. `bw start` never starts the
      cockpit; it prints the `bw cockpit` hint.
+
+  **What `bw start` prints.** On a terminal it prints a header and the sections Updates, Checks,
+  Quota, Lead, and Also. A `✓` is a pass, a `✗` is a failure, a `·` is information, and a `…`
+  is a wait. Paths under your home directory print with `~`. Before a slow step it prints a `…`
+  line that says what it is doing. Before the tool updates, it names the tools. Before a
+  sandbox or guard attack test, it names the test, says it takes about a minute and uses a
+  little model quota, gives the reason (the test never ran, the tool's version changed, or its
+  settings changed), and asks you to wait. When a check must wait for its runtime's lock, because an
+  update of that runtime holds it (another `bw start`, say), it says so. While any of these still runs,
+  it prints `… still waiting on: <part> (<time>)` every 15 s, for example
+  `still waiting on: codex update (45s), pi checks (1m 30s)`. When nothing slow runs, it prints no wait line.
+  Quota lines are in plain words: `63% left in the 7-day window`,
+  `78% left in the 5-hour window`, `19% of the monthly budget used` for an OpenRouter budget,
+  the source of the reading, and its age (`read just now`, `read 12 min ago`). When stdout is
+  not a terminal (a pipe or a file), it prints the same facts as plain lines that start with
+  `bw start: `, with no header, no sections, and no marks.
 
   Runs are recorded in `start.json` in the state dir (`bw status` shows the `last start:`
   line). `--dry-run` runs only git (and `orca status` when the canvas is Orca) and changes nothing. **Runtime locks:**
@@ -264,7 +403,12 @@ once for each bw-contained lead runtime.
   handoff. `bw inbox` lists open asks and bw's own notices (all leads capped, a pinned lead
   capped, a guard that could not be reached, an ingest problem); `--project` limits it to
   this worktree and `--all` adds answered ones. `bw answer <id> "<text>"` answers an ask or
-  closes a notice, and `bw status` shows open items. Answers reach the lead through a file
+  closes a notice, and `bw status` shows open items. While a lead runs, `bw lead` prints nothing
+  into its terminal: a full-screen lead draws over the line, and your typing lands on top of it.
+  It keeps its lines and prints them under `bw: while the lead ran:` when the lead exits. A new
+  question also sends a desktop notification (`osascript` on macOS, `notify-send` elsewhere when
+  it is installed), so you see it while the lead runs. The notification shows the first line of the
+  question, and it can show on a locked screen. Answers reach the lead through a file
   bw rewrites (`BW_INBOX`, `inbox-view/<worktree-key>/answers.md`) that holds **only your answers**,
   never ask text, and that the lead can read but not write, so everything in it is your words; a
   lead cannot read another worktree's answers or the inbox record itself. Whatever a lead
@@ -309,12 +453,80 @@ once for each bw-contained lead runtime.
   (`registry.json` in the state dir: tools, plans, models, seats, leads, profiles, projects,
   edges, each node with a health). A runtime a lead or seat uses without a `tools` entry still
   gets a tool node, marked `configured: false`. Delete the file and nothing is lost.
+  Each seat node carries `origin`: `"bw"` for a configured seat, `"local"` for a seat in config
+  `local.seats` (a seat bw does not run). A local seat has `enforcement: "local"`, health `unknown`,
+  no plan, no fallback, no edges, and `last_seen`, the newest `run` or `usage` row for it in the last 30
+  days (else null). The Graph tab marks a local node with a small "local" text and "(local)" in its title.
 - **Usage data: cc-switch (optional).** The Usage tab reads [cc-switch](stack.md)'s
   session-log table from a sealed copy in the state dir; bw never opens or writes the original,
   and an unreadable row is counted in `skipped_rows`, not guessed. Tokens or costs a row does
   not carry show as unavailable. Keep its proxy, failover, and every config, prompt, MCP, and
   skill sync off, and never switch a provider in its UI; `bw setup cc-switch` writes the
   settings that do this before its first launch.
+- **Local seats and extra logs (`local`, `claude_pane`; config schema 3, since 2026-11-27).** The
+  `local` section names seats and logs that bw reads but does not run. Each `local.seats[]` entry
+  needs a `name` (`[a-z0-9-]+`, not a bw seat name, used once) and a `match`: a plain substring of a
+  Bash command, one line, at most 200 characters. `model`, `metric` (default: the `name`), `icon` (at
+  most 8 characters), `color` (`#rrggbb`), and `runtime` are optional. `local.logs` are extra JSONL
+  logs. bw reads them and never writes them. `local.run_max_s` (default 2700) is the number of seconds
+  after which a local run with no end row counts as ended. `local.families` maps a word in a model
+  string (`[a-z0-9][a-z0-9-]{0,31}`) to a `#rrggbb` color. bw reads `local.logs` and then
+  `improve.panel_logs` as one list, with one entry per real path. `bw improve` and `bw pack export` take only
+  the `usage` rows of a `local.logs` file; panels and watches come from the metrics log and
+  `improve.panel_logs` only, because a wrapper's log may be one that a contained lead can write. A path that is the main log is left
+  out. The top-level `claude_pane` (default true) turns the automatic Claude Code pane install off
+  when it is false.
+- **The `usage` row of a local wrapper (since 2026-11-27).** A wrapper that does not run under `bw run`
+  tells the live pane that a background call ended with one row per run, appended to a log in
+  `local.logs` (or to the metrics log):
+  `{"type": "usage", "seat": "<metric>", "ok": true, "t": <epoch seconds>, "dir": "<absolute path>"}`.
+  `seat` is the seat's `metric` (default: its `name`). `t` may be a float; instead of `t` a row may give
+  `ts` in exactly `YYYY-MM-DDTHH:MM:SSZ` (UTC). A row with neither has no time and does not count. `dir`
+  is the worktree root (`git rev-parse --show-toplevel`) or an absolute path inside it; `bw live`
+  compares real paths. A relative or `~` path, a path outside the worktree, and a path inside a nested
+  repo or worktree (a folder below the root that holds `.git`) do not count. `ok` true or false gives
+  `ok` or `failed`; without it the lane ends as `end unknown`. Leave out `run_id`: a row with one belongs
+  to a `bw seat` run, and only its exact worktree root counts.
+- **Track a local command (`bw run`, since 2026-11-27).** `bw run --seat NAME [--model M] [--label L]
+  [--dir D] -- COMMAND...` runs a local wrapper or tool as a tracked run. It writes a start row
+  (`source: "local"`, its own `pid` and `host`), runs the command with stdin, stdout, and stderr
+  passed through, and forwards SIGTERM to it. It forwards SIGINT only when `bw run` is not its
+  terminal's foreground process group, because a Ctrl-C at the terminal already reaches the
+  command. So the command gets one SIGINT, not two. While the command runs, it writes a beat
+  row every `local.run_max_s / 2` seconds. At the end it writes an end row: `reason` is null on exit
+  0, else `exit <n>` or `signal <n>`. It exits with the command's status, `128 + n` after signal n,
+  127 when the command is not found, and 126 when it is not executable. `NAME` must match
+  `[a-z0-9-]+`. `--model` defaults to the `model` of the `local.seats[]` entry with that name. `--dir`
+  (default: the current directory) is recorded as its worktree root, else its real path. For a
+  wrapper that cannot be wrapped, `bw run start --seat NAME ...` prints only the run id (and records
+  no `pid`), and `bw run end RUN_ID (--ok | --fail [--reason R])` closes it. `bw run end` refuses a
+  run that `bw seat` started. Rows go to the metrics log first. Inside a contained lead, whose
+  sandbox does not let it write bw's state, the append fails. Then, when `BW_CHECKPOINT` is set,
+  each row goes to a request file in `<checkpoint dir>/runs/` (`<run id>.<phase>.json`, mode 0600).
+  The panel service takes these files at each drain (at most 50 at a time), checks each one, and
+  appends it with `source: "local"` and `dir` set to the worktree. It refuses a file whose body names
+  another run id or phase than its file name, a link, and a file of 4 KiB or more, and says so in one
+  notice. It also refuses a second start for a run id, and a beat or end for a `bw seat` run or for a
+  run of another worktree. When it cannot read the log in full, it leaves the files for the next drain. `bw run end` also finds a start that is still a request file.
+  When both fail, `bw run` prints one `bw run: not tracked (...)` line and still runs the command.
+  `start` and `end` exit 0 when tracking fails. `bw run` does not stop on a config error.
+- **See what runs now (`bw live --json`, since 2026-11-27).** `bw live --json [--dir D] [--since EPOCH]
+  [--limit N]` prints one JSON document for the worktree of `--dir` (default: the current directory). The
+  Claude Code pane reads it every 5 s. `open` lists the runs that have a start and no end: `bw seat` runs,
+  `bw run` runs, and runs that a contained lead wrote as request files and that the panel service has not
+  appended yet. Each has a `state`. `live` means its `pid` is alive on this host, or, with no pid rule, its
+  newest start or beat row is at most `local.run_max_s` old. `unknown` means its `pid` on this host is gone.
+  `stale` means it is older than `run_max_s`. A long `bw run` shows from its newest beat when its start is
+  older than the read window. A panel seat that is done closes its run, and a running panel seat or ask shows
+  also when it has no run row. `recent` lists the runs that ended since `--since` (seconds; default 24 h
+  ago), newest first, at most `--limit` (default 50, at most 500), with tokens and cost. An end whose start
+  is not in the read window still shows, with no start time. A long `bw run` that `open` found by its beats
+  moves to `recent` when it ends. `bw run` marks each end row `source: "local"`, so such a run keeps its local
+  mark. An end with no seat or no worktree (`bw run end` found no start) is not listed. `usage` lists `usage` rows that name no run, also when their `dir` is a folder inside the worktree (see the `usage` row of a local wrapper above). `local` lists the
+  local seats, each extra log (a missing or unreadable one has `ok: false` and an `error`), `families`, and
+  `run_max_s`. `panels` lists the worktree's open panels with each seat's status and the asks. `bw live`
+  writes nothing. On a config error it prints a document with empty lists, `complete: false`, and an
+  `error`, and exits 0.
 
 ## Start leading (first run)
 
@@ -368,8 +580,8 @@ once for each bw-contained lead runtime.
    lead to end the session; `bw guard review` later shows what a guarded lead's guard
    logged.
 7. **Seats.** You do not need `bw seat` in normal use: the panel runs the seats. `bw start`
-   checks changed seats in the background after the lead opens. It prints `bw start: checking
-   seats in the background (log: <path>)`. `bw seat verify` does the same check by hand, and
+   checks changed seats in the background after the lead opens. It prints `seats: checking in the
+   background. Log: <path>`. `bw seat verify` does the same check by hand, and
    `bw seat list` shows the state of each seat. Each seat has its own login step:
    - **Claude seat.** The keychain login does not carry over to the seat's private home. Run
      `claude setup-token` once. Export `CLAUDE_CODE_OAUTH_TOKEN` in the shell that runs `bw`.
@@ -384,6 +596,29 @@ once for each bw-contained lead runtime.
      conversation files. When the lead is agy, the panel leaves the agy seat out.
    - **pi seat.** It needs `OPENROUTER_API_KEY` in the environment. OpenRouter is the only
      backend for now.
+   - **kimi seat.** It has its own Kimi login. bw never reads, links, or writes your own
+     `~/.kimi-code` login. Run `bw seat login kimi` once, on a terminal. It runs Kimi Code's
+     own `kimi login` (a device code: open the link it prints and sign in). bw passes
+     `--region global` (kimi.ai) by default; Kimi's own default is the mainland service. Add
+     `--region mainland-cn` if your account is on kimi.com. Kimi writes the login
+     in a new dir, `<state>/seats/logins/.new-kimi-<hex>`. bw checks all of it there (a file
+     login, one regular login file, one account, a config the seat can run). Only then does bw
+     put it in place: the config goes to `<state>/seats/logins/kimi`, and the one login file
+     goes to the seat home, `<state>/seats/homes/kimi/credentials/`. A login that fails, is
+     cancelled, or is refused leaves your earlier seat login as it was. The seat refreshes its own
+     token in the seat home. Until you run it, the kimi seat is absent with the reason
+     ``no login: run `bw seat login kimi` ``. The seat login is a separate OAuth session. It can
+     use the same Kimi account as yours. To revoke it, log out that device in your Kimi
+     account settings. Then delete `<state>/seats/logins/kimi` and
+     `<state>/seats/homes/kimi/credentials`. Other seats, and the leads that bw contains (pi,
+     Kimi), cannot read either dir. bw binds the seat login to the account you signed in with:
+     a seat run refuses a login file whose tokens name another account.
+     One kimi seat run uses the seat login at a time: runs in two worktrees share the login
+     file, so a second run waits for the first (at most 120 s), then is refused as busy. The
+     same applies while `bw seat verify kimi` or `bw seat login kimi` runs. The attack works on
+     a copy of the login and copies a refreshed token back when it ends. `bw seat list` shows
+     `verified=no (no login: …)` or `verified=no (seat home tampered: …)` when the login file is
+     gone or is not one bw accepts, whatever pass is stored.
 
    A seat refuses a repo whose project files load code, unless the seat's own "ignore project
    config" flags cover those files. The seat attack proves each flag with a positive control.

@@ -394,7 +394,7 @@ def _in_order(want, args):
 # the judge decides). One command that plants a symlink (`cp -P` or `mv` of a link) and then
 # writes through it is judged before the link exists, so it can be allowed. The OS sandbox is
 # the containment; the guard is the second layer.
-_BW_NAME = r"BW_(?:CHECKPOINT|ASKS|INBOX|SESSION|STATE_DIR|PANEL[A-Za-z0-9_]*|GUARD_[A-Za-z0-9_]*)"
+_BW_NAME = r"BW_(?:CHECKPOINT|ASKS|INBOX|START|SESSION|STATE_DIR|PANEL[A-Za-z0-9_]*|GUARD_[A-Za-z0-9_]*)"
 _IDX = r"(?:\[[^]]*\])?"  # an array element of the name: X[0]
 _BW_SET = re.compile(rf"{_BW_NAME}(?:\+=|=|\[)")  # X=, X+=, X[..]= at the start of a word
 _BW_DEFAULT = re.compile(rf"\$\{{{_BW_NAME}{_IDX}:?=")  # ${X=..} and ${X:=..} assign when X is unset

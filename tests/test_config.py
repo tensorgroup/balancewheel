@@ -368,5 +368,31 @@ class NoValueInMessages(unittest.TestCase):
             self.assertNotIn(self.TOKEN, r.stdout + r.stderr)
 
 
+class FrozenSnapshot(unittest.TestCase):
+    """n15: `bw seat verify` gives its attack child the parent's loaded config as a frozen file."""
+
+    def test_a_frozen_snapshot_loads_as_the_config_it_froze(self):
+        import tempfile
+        example = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "balancewheel.example.json")
+        conf = cfg.load_config(example)
+        conf["panel"]["cap_min"] = 7
+        with tempfile.TemporaryDirectory() as d:
+            snap = os.path.join(d, "config.json")
+            cfg.freeze_config(conf, snap)
+            self.assertEqual(os.stat(snap).st_mode & 0o777, 0o600)
+            back = cfg.load_config(snap)
+        self.assertEqual(back["path"], snap)
+        self.assertEqual({k: v for k, v in back.items() if k != "path"}, {k: v for k, v in conf.items() if k != "path"})
+
+    def test_a_frozen_marker_without_a_config_is_an_error(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            snap = os.path.join(d, "config.json")
+            with open(snap, "w") as f:
+                json.dump({cfg.FROZEN_KEY: 1, "config": []}, f)
+            with self.assertRaises(cfg.ConfigError):
+                cfg.load_config(snap)
+
+
 if __name__ == "__main__":
     unittest.main()

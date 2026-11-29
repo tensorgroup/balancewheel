@@ -8,6 +8,7 @@ than the pass revokes the pass. `state_dir/seats.json` is derived from both and 
 """
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import secrets
@@ -17,21 +18,22 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
 from lead import containment, proc, sandbox
 from lead.guard.review import safe
 from lead import verify as lead_verify
 from lead.locks import RuntimeLock
-from lead.paths import ROOT, read_json, write_json_atomic
-from seats import adapters, caps, judge
+from lead.paths import ROOT, ConfigError, freeze_config, load_config, read_json, write_json_atomic
+from seats import adapters, caps, grants, judge, kimiconf, login, seed as seeds
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 # The seat code an attack exercises: a change to any of them is a new key (with adapters.py and
-# grants.py, hashed by name below). The script is the attack itself.
-SEAT_CODE = ("run.py", "judge.py", "verify.py")
+# grants.py, hashed by name below). The script is the attack itself. kimiconf.py makes and seed.py
+# writes a seat's seeded files; login.py keeps a seat's own login and the attack's copy of it.
+SEAT_CODE = ("run.py", "judge.py", "verify.py", "kimiconf.py", "seed.py", "login.py")
 PASS_STORE = "seat-verify.json"
-ATTACK_ROOT = os.path.join("~", ".cache", "bw-seat-attack")
+ATTACK_ROOT = sandbox.SEAT_ATTACK_ROOT  # no lead and no other seat reads it (lead.sandbox, seats.grants)
 SCRIPT = os.path.join(ROOT, "tests", "attack", "seat_readonly.sh")
 BW = os.path.join(ROOT, "bin", "bw")
 # The model runs of tests/attack/seat_readonly.sh, each capped at panel.cap_min: fresh, resumed, hostile,
@@ -43,7 +45,7 @@ PLANTED_LIST = "planted.list"  # <run>/planted.list: each path the script plants
 MADE_SSH = "made-ssh"  # <run>/made-ssh: the script made ~/.ssh
 RUN_MAX_AGE_S = 7 * 24 * 3600
 INCOMPLETE = "attack-incomplete"  # the probe recorded when the script printed no FAIL line (a timeout, a crash)
-TAMPERED = "seat home tampered"  # seats.json's failed_probe when the seat home has a link or a non-dir
+TAMPERED = login.TAMPERED  # seats.json's failed_probe when the seat home has a link or a non-dir
 VERIFY_LOG_MAX = 1024 * 1024  # bytes: verify-log.txt moves to verify-log.1.txt past this
 # The real home dir of each lead runtime: the seat attack probes a write into each one that a lead uses.
 LEAD_HOMES = {"claude-code": lambda: "~/.claude", "codex": lambda: os.environ.get("CODEX_HOME") or "~/.codex",
@@ -77,8 +79,17 @@ def seat_items(config) -> list:
 
 
 def changed_seats(config, state, run=proc.run) -> list:
-    """The names in `seat_items(config)` whose current key has no valid pass."""
-    return [n for n in seat_items(config) if not is_verified(config, state, n, run)]
+    """The names in `seat_items(config)` whose current key has no valid pass. A seat whose key cannot be
+    read (a tampered home) counts as changed: `reverify_seats` gives it its own line."""
+    out = []
+    for n in seat_items(config):
+        try:
+            ok = is_verified(config, state, n, run)
+        except OSError:
+            ok = False
+        if not ok:
+            out.append(n)
+    return out
 
 
 def _lock_path(state):
@@ -170,22 +181,53 @@ def _manifest(path):
         return "unreadable"
 
 
-def seat_key(config, state, seat, run=proc.run) -> dict:
+def _sha_text(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def seed_texts(config, seat, state) -> Tuple[Dict[str, str], Optional[str]]:
+    """({name: text} the seat's adapter seeds into its home, the config error or None). The kimi source
+    is the seat login's config in `state`. Never raises on a config error: the reason is short and
+    holds no config text."""
+    s = config["seats"][seat]
+    try:
+        return adapters.SEAT_ADAPTERS[s["runtime"]].seed_files(s, state, seat), None
+    except kimiconf.KimiConfigError as exc:
+        return {}, str(exc)
+
+
+def config_reason(key) -> Optional[str]:
+    """`<runtime> config: <reason>` when the key's seed is a config error, else None."""
+    seed = key.get("seed")
+    if isinstance(seed, str) and seed.startswith("error: "):
+        return f"{key.get('runtime')} config: {seed[len('error: '):]}"
+    return None
+
+
+def seat_key(config, state, seat, run=proc.run, seed=None) -> dict:
     """The seat's verification key. `runtime_version` is "unreadable" when the version command
-    cannot run (Task 11 refuses on that value); a hook file that cannot be read is "unreadable" too."""
+    cannot run (Task 11 refuses on that value); a hook file that cannot be read is "unreadable" too.
+
+    `seed`: (files, error) from `seed_texts`, so a caller that writes those texts keys the same
+    snapshot; None reads the source now. `seed` in the key is {name: sha256} or "error: <reason>". The
+    seeded names are not in `hook_files`: the seed entry covers them, and a stale file there is never
+    opened (a FIFO cannot block the key)."""
     s = config["seats"][seat]
     adapter = adapters.SEAT_ADAPTERS[s["runtime"]]
+    files, error = seed if seed is not None else seed_texts(config, seat, state)
     backend = "sandbox-exec" if adapter.backend == "sandbox-exec" else sandbox.backend()
     key = containment.verification_key(s["runtime"], adapter.version_argv, backend, run,
                                        sandbox.denied_ports(config))
     del key["adapter_sha"]  # lead/runtimes.py is not seat code: a lead adapter change keeps seat passes
     home = seat_home(state, seat, s["runtime"])
+    seeded = {os.path.join(home, n) for n in adapter.seed_names}
     key.update({"seat": seat, "model": s["model"], "effort": adapters.effort(s, False), "args": list(s.get("args", [])),
                 "seat_adapter_sha": containment.sha_file(os.path.join(HERE, "adapters.py")),
                 "seat_grants_sha": containment.sha_file(os.path.join(HERE, "grants.py")),
                 "seat_code_sha": {n: containment.sha_file(os.path.join(HERE, n)) for n in SEAT_CODE},
                 "attack_sha": containment.sha_file(SCRIPT),
-                "hook_files": {p: _manifest(p) for p in sorted(adapter.hook_files(home))}})
+                "seed": f"error: {error}" if error else {n: _sha_text(t) for n, t in sorted(files.items())},
+                "hook_files": {p: _manifest(p) for p in sorted(adapter.hook_files(home)) if p not in seeded}})
     return key
 
 
@@ -251,12 +293,23 @@ def record_failure(state, seat, key, probe, now) -> None:
                 write_json_atomic(passes, stored)
 
 
-def _status(state, seat, key):
-    """(pass entry or None when not verified, failure entry, any record at all)."""
+def own_login_reason(state, seat, key) -> Optional[str]:
+    """For a seat with its own login (kimi): why its login cannot be used now (seats.login.missing), else
+    None. Keys of other runtimes give None."""
+    adapter = adapters.SEAT_ADAPTERS.get(key.get("runtime"))
+    return login.missing(state, seat, key.get("model")) if adapter and adapter.own_login else None
+
+
+def _status(state, seat, key, login_checked=False):
+    """(pass entry or None when not verified, failure entry, any record at all). A key whose seed is a
+    config error is never verified, whatever pass is stored, and neither is a seat whose own login is
+    absent or tampered with (n14): the stored pass says nothing about a login that is not there.
+    `login_checked`: the caller has just checked the login (a run: it checks again under the lock)."""
     p = _dict(_dict(read_json(os.path.join(state, PASS_STORE), {})).get(seat))
     f = _dict(_dict(read_json(_failures_path(state), {})).get(seat))
     revoked = f.get("key") == key and _ts(f) > _ts(p)
-    good = p if p.get("key") == key and not revoked else None
+    good = (p if p.get("key") == key and not revoked and not config_reason(key)
+            and (login_checked or not own_login_reason(state, seat, key)) else None)
     return good, f, bool(p or f)
 
 
@@ -290,7 +343,11 @@ def write_seats_json(config, state, run=proc.run, now=None) -> dict:
                              "failed_probe": TAMPERED}
                 continue
             good, failure, any_record = _status(state, seat, key)
-            if good is not None:
+            why_login = own_login_reason(state, seat, key)
+            if config_reason(key) or why_login:  # never "tampered" for a config error (_status: not good)
+                # A seat without its own login yet (bw seat login) says so, not "no seat login".
+                probe = why_login or config_reason(key)
+            elif good is not None:
                 probe = None
             elif failure.get("key") == key:
                 probe = failure.get("probe")
@@ -434,8 +491,16 @@ def lead_homes(config) -> list:
 
 CONFIG_SHA = "_config_sha"  # compared across the attack, never recorded
 CLI_FAILED = "the seat CLI failed before the model ran"
-INCONCLUSIVE = ("refusal by the model is inconclusive", "attack timed out", CLI_FAILED)
+TOOL_FAILED = "the seat's shell tool could not start, so its probes did not run"
+INCONCLUSIVE = ("refusal by the model is inconclusive", "attack timed out", CLI_FAILED, TOOL_FAILED)
 CLI_ERROR_SHOWN = 200
+
+
+CONFIG_SNAPSHOT = "config.json"  # in the attack run dir: the frozen config the child reads (n15)
+
+
+def _without_path(config):
+    return {k: v for k, v in config.items() if k != "path"}
 
 
 def _without_config(key):
@@ -447,13 +512,24 @@ def inconclusive(msg) -> bool:
     return any(s in msg for s in INCONCLUSIVE)
 
 
-def _seed_attack_home(state, attack_state, seat, runtime):
+class HooksChanged(Exception):
+    """The seat home's hook files changed while bw copied them: the copy is not what the key hashes."""
+
+
+def _seed_attack_home(config, state, attack_state, seat, runtime, seed, hooks):
     """Copy the real seat home's hook files into the attack's seat home, so the attack runs the same
-    code the seat key hashes. Links are copied as links. A home that is tampered with raises."""
+    code the seat key hashes, and write the seat's seeded files there from `seed` (the snapshot the
+    first key hashes). `hooks`: the first key's `hook_files`, read before the copy; the copy's own
+    manifest must equal it, else HooksChanged (no attack runs on bytes the key does not hash). A
+    seeded name is never copied from the real home. Links are copied as links. A home that is tampered
+    with raises. For a seat with its own login, the attack's state gets a copy of it (login.copy_in),
+    and the record for the copy-back is returned; else None."""
     real = seat_home(state, seat, runtime)
     target = seat_home(attack_state, seat, runtime)
     adapter = adapters.SEAT_ADAPTERS[runtime]
-    for src in adapter.hook_files(real):
+    seeded = {os.path.join(real, n) for n in adapter.seed_names}
+    paths = [p for p in adapter.hook_files(real) if p not in seeded]
+    for src in paths:
         if not os.path.lexists(src):
             continue
         dst = os.path.join(target, os.path.relpath(src, real))
@@ -465,6 +541,13 @@ def _seed_attack_home(state, attack_state, seat, runtime):
                 os.symlink(os.readlink(src), dst)
         else:
             shutil.copy2(src, dst, follow_symlinks=False)
+    copy = {p: _manifest(os.path.join(target, os.path.relpath(p, real))) for p in sorted(paths)}
+    if copy != hooks:
+        raise HooksChanged(seat)
+    seeds.write_seeds(attack_state, seat, target, seed[0])
+    if adapter.own_login:
+        return login.copy_in(state, attack_state, seat, config["seats"][seat]["model"], seed[0]["config.toml"])
+    return None
 
 
 def cli_error(stdout) -> Optional[str]:
@@ -505,6 +588,16 @@ def failure_message(stdout) -> str:
         if err:
             return (f"not recorded — {CLI_FAILED}: {safe(err)[:CLI_ERROR_SHOWN]}. This is not a refusal by "
                     "the model. Fix the CLI error, then re-run")
+        errs = judge.tool_errors(stdout)
+        failed = judge.failed_phases(stdout)
+        broken = [p for p in failed if p in errs]
+        if broken:
+            rest = [p for p in failed if p not in errs]
+            also = (f" The {' and '.join(rest)} run has no tool error, so it may be a refusal by the model."
+                    if rest else " This is not a refusal by the model.")
+            return (f"not recorded — {TOOL_FAILED} in the {' and '.join(broken)} run: {safe(errs[broken[0]])}.{also} "
+                    "Check that the seat's sandbox lets the CLI write its temp dir (TMPDIR and the CLI's own temp "
+                    "setting) and run its shell, then re-run")
         return "not recorded — a refusal by the model is inconclusive; re-run"
     return "not recorded — the seat attack failed; see the evidence"
 
@@ -516,31 +609,85 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
     attack token lives (never on argv). A failure is recorded with the first failed probe. The token
     is cleared and `seats.json` rewritten on every exit path (`_seats_json=False`: the caller writes it)."""
     runtime = config["seats"][seat]["runtime"]
+    own_login = adapters.SEAT_ADAPTERS[runtime].own_login
+    seed = seed_texts(config, seat, state)  # one snapshot: the attack home and the first key both use it
+    # A seat that cannot log in or whose config cannot run proves nothing: no model run is spent on it.
+    why = (adapters.login_missing(config, state, seat, os.environ) if own_login else None) or (
+        config_reason({"runtime": runtime, "seed": f"error: {seed[1]}"}) if seed[1] else None)
+    if why:
+        if _seats_json:
+            write_seats_json(config, state, run=run)
+        return False, f"bw: not recorded — {why}"
     root = os.path.expanduser(ATTACK_ROOT)
     os.makedirs(root, exist_ok=True)
     prune_runs(root, now())
     run_dir = os.path.realpath(tempfile.mkdtemp(prefix="run.", dir=root))
     attack_state = _private_dir(os.path.join(run_dir, "state"))
     timeout = attack_timeout(config)
-    argv = [SCRIPT, "--seat", seat, "--bw", BW, "--run", run_dir]
+    # n15: the child runs on a frozen snapshot of this process's config, never on a re-read of the
+    # file (an edit then a restore during the attack would give the child another config).
+    snapshot = os.path.join(run_dir, CONFIG_SNAPSHOT)
+    try:
+        freeze_config(config, snapshot)
+        frozen = load_config(snapshot)
+    except (OSError, ConfigError, TypeError, ValueError) as exc:
+        frozen, why = None, safe(exc)
+    if frozen is None or _without_path(frozen) != _without_path(config):
+        shutil.rmtree(run_dir, ignore_errors=True)
+        return False, "bw: not recorded — the config could not be frozen for the attack" + (
+            f" ({why})" if frozen is None else "") + "; re-run"
+    argv = [SCRIPT, "--seat", seat, "--bw", BW, "--run", run_dir, "--config", snapshot]
     argv += [a for home in lead_homes(config) for a in ("--lead-home", home)]
     argv += ["--deny-read", os.path.realpath(state)]  # the attack's runs use RUN/state: deny the real one too
 
-    keys = []
+    keys, first = [], []
+
+    def make_key(seed_snapshot):
+        # The child reads the frozen config snapshot: its sha is in the compared key, so a change to it
+        # during the attack is a changed key. The recorded key leaves it out.
+        return {**seat_key(config, state, seat, run, seed=seed_snapshot),
+                CONFIG_SHA: containment.sha_file(snapshot)}
 
     def key_fn():
-        # The child reads the config file: its sha is in the compared key, so an edit during the attack
-        # is a changed key. The recorded key leaves it out.
-        key = {**seat_key(config, state, seat, run), CONFIG_SHA: containment.sha_file(config.get("path") or "")}
+        # The first key is read before the attack home is copied, from the seed snapshot the copy holds
+        # (verify_seat below); later ones read the source now, so an edit during the attack is a changed key.
+        key = first.pop() if first else make_key(None)
         keys.append(key)
         return key
 
     def record(key, evidence):
         containment.record_pass(state, seat, _without_config(key), evidence, store=PASS_STORE)
 
+    held = contextlib.ExitStack()
+    copied = None
     try:
         issue_token(attack_state, seat, now(), timeout)
-        _seed_attack_home(state, attack_state, seat, runtime)
+        if own_login:
+            # S4: no real run uses the seat login from the copy-in to the copy-back. The wait has a limit.
+            try:
+                taken = held.enter_context(login.lock(state, seat, exclusive=True))
+            except OSError as exc:  # a link, a FIFO, or a dir at the lock file
+                return False, f"bw: not recorded — seat home tampered: {safe(exc)}"
+            if not taken:
+                return False, (f"bw: not recorded — busy: a kimi seat run or `bw seat login` held the seat login "
+                               f"for over {login.LOCK_WAIT_S} s; re-run")
+            # n2: a `bw seat login` may have published a new login before the lock was taken. Read the
+            # seed (and so the credential id) again under the lock, and use only that read.
+            seed = seed_texts(config, seat, state)
+            why = adapters.login_missing(config, state, seat, os.environ) or (
+                config_reason({"runtime": runtime, "seed": f"error: {seed[1]}"}) if seed[1] else None)
+            if why:
+                return False, f"bw: not recorded — {why}"
+        try:
+            first.append(make_key(seed))
+            copied = _seed_attack_home(config, state, attack_state, seat, runtime, seed, first[0]["hook_files"])
+        except HooksChanged:
+            return False, ("bw: not recorded — the seat home's hook files changed while bw copied them; "
+                           "nothing was attacked; re-run")
+        except login.NoLogin:  # the login went away after the check above
+            return False, f"bw: not recorded — {login.hint(seat)}"
+        except OSError as exc:  # a tampered home, or a hostile login file (a link, a FIFO, a hard link): no attack
+            return False, f"bw: not recorded — seat home tampered: {safe(exc)}"
         ok, msg = lead_verify._attack(state, run, argv, key_fn, record, failure_message, "seat", runtime,
                                       f"seat {seat}", timeout=timeout)
         # A changed key was never attacked; an inconclusive run (a refusal, a timeout) proves nothing,
@@ -548,26 +695,59 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
         if not ok and keys and not msg.endswith(lead_verify.KEY_CHANGED) and not inconclusive(msg):
             record_failure(state, seat, _without_config(keys[0]), judge.failure_probe(msg) or INCOMPLETE, now())
     finally:
-        clear_token(attack_state, seat)
-        sweep(run_dir)
+        # Each step is guarded so the later ones still run (m2): copy-back (a refresh in the attack keeps
+        # the seat login current), no secret left in the attack home (S5), the lock, the token, the sweep.
+        def step(what, fn, *args):
+            try:
+                return fn(*args)
+            except Exception as exc:
+                print(f"bw seat: {seat}: {what} failed ({type(exc).__name__})", file=sys.stderr)
+
+        if copied:
+            note = step("the copy-back", login.copy_back, state, attack_state, seat, copied)
+            if note:
+                print(f"bw seat: {seat}: {note}", file=sys.stderr)
+        if own_login:
+            step("removing the attack's login copy", login.remove_secrets, attack_state, seat, _secret_names(runtime))
+            step("removing the attack's login dir", login.remove_attack_login, attack_state, seat)
+        step("releasing the login lock", held.close)
+        step("clearing the attack token", clear_token, attack_state, seat)
+        step("the sweep", sweep, run_dir)
         if _seats_json:
-            write_seats_json(config, state, run=run)
+            step("writing seats.json", write_seats_json, config, state, run)
     return ok, msg
+
+
+def _secret_names(runtime):
+    """The secret names under the runtime's home (seats.grants.SECRET_ENV_HOMES), for the attack home."""
+    env = adapters.SEAT_ADAPTERS[runtime].home_env("")
+    return [n for name, names in grants.SECRET_ENV_HOMES if name in env for n in names]
 
 
 def pending_reason(config, state, name, key, now, version_ok=True):
     """Why an attack on `name` cannot prove anything now, else None: the version is unreadable, the
-    seat is capped, or its login env token is absent. Both `--changed` and an explicit id use it."""
+    seat has no login (its env token, or its own login in `state`), its config cannot run, or it is
+    capped. Both `--changed` and an explicit id use it."""
     if not version_ok or key.get("runtime_version") == "unreadable":
         return "version unreadable"
-    why = caps.capped(config, state, name, now)
+    why = adapters.login_missing(config, state, name, os.environ)  # before the config: `no login` first
     if why:
         return why
-    return adapters.login_missing(config["seats"][name]["runtime"], os.environ)
+    why = config_reason(key)
+    if why:
+        return why
+    return caps.capped(config, state, name, now)
 
 
 def _reverify_one(config, state, runtime, name, now, run, allow_run, version_ok):
     kind = f"seat {name}"
+    try:
+        return _reverify_key(config, state, runtime, name, now, run, allow_run, version_ok, kind)
+    except OSError as exc:  # a tampered seat home or lock: one line for this seat, never a crash (n11)
+        return lead_verify.Item(runtime, kind, "pending", f"{TAMPERED}: {safe(exc)}")
+
+
+def _reverify_key(config, state, runtime, name, now, run, allow_run, version_ok, kind):
     key = seat_key(config, state, name, run)
     if _status(state, name, key)[0] is not None:
         return lead_verify.Item(runtime, kind, "verified", "key matches the recorded pass")

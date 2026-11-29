@@ -10,11 +10,16 @@ written to scratch could otherwise run unsandboxed. For the same reason they hid
 control token and refuse its socket (CANVAS_CONTROL_DIRS), and refuse connections to the
 canvas and cockpit ports on any host (denied_ports). bw's sealed copies of third-party databases are
 unreadable, and so are the inbox record (every project's asks and answers) and every other
-worktree's answers view; the lead's own view dir is readable, and no write rule covers it.
+worktree's answers view; the lead's own view dir is readable, and no write rule covers it. bw's own
+checkout and the `bw` link on PATH that points into it are readable (`bw_reads`), never writable, so a
+lead can start `bw run` and `bw-panel-wait` under nono, which denies reads under the home folder. For
+the same reason the install root of the `python3` they run is readable when it is under the home folder
+(`python_reads`).
 
     python3 -m lead.sandbox run --worktree DIR --state-dir DIR [--read P]... [--write P]...
         [--env K=V]... [--private-home] [--deny-port N]... [--backend nono|sandbox-exec] -- argv...
 """
+import glob
 import json
 import os
 import shutil
@@ -31,6 +36,7 @@ Grants = namedtuple("Grants", "rules read deny_read reread tool_read extra")    
 Grants.__new__.__defaults__ = ((), (), (), ())
 RuntimeGrants = namedtuple("RuntimeGrants", "read write env private_home deny_write")
 RuntimeGrants.__new__.__defaults__ = ((),)  # deny_write: paths inside `write` that stay read-only
+BW_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # bw's checkout (lead.paths.ROOT)
 
 IPC_DENIES = ["(deny lsopen)", "(deny appleevent-send)", "(deny user-preference-write)",
               '(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript") '
@@ -65,6 +71,9 @@ def denied_ports(config=None):
     return sorted(ports)
 
 
+# Where `bw seat verify` runs its attacks: each run dir holds a copy of a seat's login while it runs.
+# A lead never reads it, and a seat reads only its own attack's target and home (seats.grants).
+SEAT_ATTACK_ROOT = os.path.join("~", ".cache", "bw-seat-attack")
 # bw's guard log and guard state files under state_dir: a lead never reads them
 GUARD_STATE = ("guard.jsonl", "guard-mode.json", "guard-verify.json", "guard-eval.json", "guard-offer.json",
                "guard-interactive.json")
@@ -104,6 +113,78 @@ def git_config_reads():
             + [check_path(os.path.abspath(p)) for p in cfg if os.path.islink(p)])
 
 
+def bw_reads(root=BW_ROOT, which=shutil.which):
+    """Read grants that let a contained lead start `bw` (`bw run` and its request-file fallback): bw's
+    checkout, and the `bw` link on PATH when it points into the checkout (the link node itself; nono
+    resolves grants to real paths). Nothing when the checkout holds the home folder: a read grant there
+    would lift the secret denies."""
+    real = os.path.realpath(root)
+    if _inside(os.path.realpath(os.path.expanduser("~")), [real]):
+        return []
+    out = [check_path(real)]
+    link = which("bw")
+    if link and os.path.islink(link) and _inside(os.path.realpath(link), [real]):
+        out.append(check_path(os.path.abspath(link)))
+    return out
+
+
+# Folders under the home folder that many tools share: a Python whose root is one of them (or holds one) gets no
+# read grant, because the grant would cover bw's state dir, Kimi homes, and other apps' data.
+SHARED_ROOTS = (".local", ".config", ".cache", "Library")
+
+
+def bw_folders(state_dir=None):
+    """bw's own folders, real paths: the state dir, bw's checkout, the config file's folder, and the
+    configured `state_dir`, `metrics_log` folder, `commands_dir`, and `bin_dir` (read best-effort from the
+    config file; an unreadable config adds nothing)."""
+    from metrics.config import config_path
+    path = config_path()
+    out = [p for p in (state_dir, BW_ROOT, os.path.dirname(path)) if p]
+    try:
+        with open(path, encoding="utf-8") as f:
+            obj = json.load(f)
+    except (OSError, ValueError):
+        obj = {}
+    if isinstance(obj, dict):
+        for k in ("state_dir", "commands_dir", "bin_dir", "metrics_log"):
+            v = obj.get(k)
+            if isinstance(v, str) and v:
+                out.append(os.path.dirname(os.path.expanduser(v)) if k == "metrics_log" else os.path.expanduser(v))
+    return [os.path.realpath(p) for p in out]
+
+
+def python_reads(which=None, state_dir=None):
+    """Read grants that let a contained lead run the `python3` that `bw` runs: `bin/bw` starts with
+    `#!/usr/bin/env python3`, so that is the first `python3` on the lead's PATH (bw's own). nono denies
+    reads under the home folder, so a Python installed there (pyenv, uv, asdf) needs its install root.
+    The path is resolved to its real file; the root is the parent of its `bin/` dir and must hold the
+    standard library (`lib/python3.N/os.py`, the landmark Python itself uses). Also the link node where
+    PATH finds it, when that is a link under the home folder (nono resolves grants to real paths). Nothing
+    for a Python outside the home folder (it is readable already), and nothing for a root that is not a
+    Python install or that holds the home folder: a read grant there would lift the secret denies. Nothing
+    either for a root that is one of SHARED_ROOTS or holds one, or that is or holds one of `bw_folders`
+    (`--prefix=$HOME/.local` would make bw's state dir readable): use a `python3` outside the home folder."""
+    exe = (which or shutil.which)("python3")
+    if not exe:
+        return []
+    home = os.path.realpath(os.path.expanduser("~"))
+    real = os.path.realpath(exe)
+    bin_dir = os.path.dirname(real)
+    prefix = os.path.dirname(bin_dir)
+    if os.path.basename(bin_dir) != "bin" or prefix == home or not _inside(prefix, [home]) or _inside(home, [prefix]):
+        return []
+    if not glob.glob(os.path.join(glob.escape(prefix), "lib", "python3.*", "os.py")):
+        return []
+    shared = [os.path.realpath(os.path.join(home, r)) for r in SHARED_ROOTS]
+    if any(_inside(f, [prefix]) for f in shared + bw_folders(state_dir)):  # a shared root, or holds one or a bw folder
+        return []
+    out = [check_path(prefix)]
+    link = os.path.abspath(exe)
+    if os.path.islink(link) and _inside(link, [home]) and not _inside(link, [prefix]):
+        out.append(check_path(link))
+    return out
+
+
 def lead_grants(project, runtime, state_dir):
     """Ordered write rules and read grants for a lead working in `project.worktree`."""
     common, wt = project.common_dir, project.worktree
@@ -140,6 +221,9 @@ def lead_grants(project, runtime, state_dir):
                   ("deny", "literal", os.path.join(own_admin, "config.worktree")),
                   ("deny", "literal", os.path.join(own_admin, "commondir")),
                   ("deny", "literal", os.path.join(own_admin, "gitdir"))]
+    # Last, after every allow: bw's seat state (logins, homes, locks, staging) is never writable, even
+    # when a custom state_dir lies inside a write grant (a linked worktree's git common dir).
+    rules.append(("deny", "subpath", os.path.join(state, "seats")))
     for _, _, p in rules:
         check_path(p)
     # git needs the user's global config (identity, includes) to commit; read-only.
@@ -148,12 +232,17 @@ def lead_grants(project, runtime, state_dir):
     reads += [check_path(os.path.abspath(os.path.expanduser(p))) for p in runtime.read
               if os.path.islink(os.path.expanduser(p))]
     reads.append(check_path(own_view))
+    reads += bw_reads()  # read-only: no write rule names bw's checkout (refuse_inside keeps it out of the worktree)
+    reads += python_reads(state_dir=state)  # read-only: the install root of the python3 that bw runs, when it is under the home folder
     # Copies of third-party databases (cc-switch, Orca) bw reads, the inbox record, the answers
     # views, every panel work dir (briefs, raw seat output), and the guard's log and state (every
     # project's redacted calls and judge reasons): never readable by a lead, except its own view
     # (which holds its panels' view dirs and the wait helper).
     denied = [os.path.join(state, "sealed"), os.path.join(state, "inbox.jsonl"), views, os.path.join(state, "panels")]
     denied += [os.path.join(state, n) for n in GUARD_STATE]
+    # All of bw's seat state (homes and logins hold a seat's own OAuth login; staging may hold staged
+    # token bytes; a lead that opened the login lock could hold it), and the seat attack's run dirs.
+    denied += [os.path.join(state, "seats"), _real(SEAT_ATTACK_ROOT)]
     return Grants(rules, reads, [check_path(p) for p in denied], [check_path(own_view)])
 
 
