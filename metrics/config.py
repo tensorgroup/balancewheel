@@ -18,7 +18,10 @@ EFFORT_LEVELS = {
 }
 SEAT_NAME = re.compile(r"[a-z0-9-]+")  # used with fullmatch: a trailing newline is refused
 TOP_KEYS = {"_comment", "schema_version", "seats", "state_dir", "metrics_log", "commands_dir", "bin_dir", "watches"}
-V3_TOP_KEYS = {"guard", "triage", "improve", "panel", "canvas", "claude_pane", "local"}
+TASK_WORKTREE_DISPOSABLE = (
+    "node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/",
+    ".ruff_cache/", "dist/", "build/", "target/", ".next/", ".DS_Store")
+V3_TOP_KEYS = {"guard", "triage", "improve", "task_worktrees", "panel", "canvas", "claude_pane", "local"}
 CANVASES = {"terminal", "orca", "ghostty"}
 V3_LEAD_KEYS = {"autonomy"}
 V3_PROFILE_KEYS = {"protected_branches", "deploy_commands"}
@@ -439,6 +442,17 @@ def _validate_improve(obj):
     return {"panel_logs": [_abs(p) for p in logs]}
 
 
+def _validate_task_worktrees(obj):
+    given = obj.get("task_worktrees", {})
+    _expect(isinstance(given, dict), "task_worktrees: must be an object")
+    bad = sorted(set(given) - {"disposable"})
+    if bad:
+        raise ConfigError(f"task_worktrees.{_k(bad[0])}: unknown key")
+    disposable = (_string_list("task_worktrees.disposable", given["disposable"])
+                  if "disposable" in given else list(TASK_WORKTREE_DISPOSABLE))
+    return {"disposable": disposable}
+
+
 def _single_line(v):
     return isinstance(v, str) and bool(v.strip()) and "\n" not in v and "\r" not in v
 
@@ -638,6 +652,7 @@ def _from_obj(obj, p):
     guard = _validate_guard(obj, profiles, leads, version)
     triage = _validate_triage(obj, profiles)
     improve = _validate_improve(obj)
+    task_worktrees = _validate_task_worktrees(obj)
     local = _validate_local(obj, seats)
     claude_pane = obj.get("claude_pane", True)
     _expect(isinstance(claude_pane, bool), "claude_pane: must be true or false")
@@ -685,6 +700,7 @@ def _from_obj(obj, p):
         "guard": guard,
         "triage": triage,
         "improve": improve,
+        "task_worktrees": task_worktrees,
         "local": local,
         "claude_pane": claude_pane,
         "path": p,
