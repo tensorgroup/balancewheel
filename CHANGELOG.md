@@ -15,7 +15,7 @@ not against the prose.
 
 ### Changed (docs)
 
-- **The README and `docs/start/` lead with the sentence to give your agent, and name the skill.** The manual steps are in a "Do it by hand" block, with the same commands and outputs. The two paste-in prompts are gone, and the four user skills replace the setup prompt as a contract. `tests/fixtures/old-readme-prompts.md` keeps the old text for the step map test. This text ships after esc 0.2.0, because the `bw-new-project` skill needs esc 0.2.0 or later.
+- **The README and `docs/start/` lead with the sentence to give your agent, and name the skill.** The manual steps are in a "Do it by hand" block, with the same commands and outputs. The two paste-in prompts are gone, and the four user skills replace the setup prompt as a contract. `tests/fixtures/old-readme-prompts.md` keeps the old text for the step map test. This text ships after esc 0.2.0, because the `bw-new-project` skill needs esc 0.2.0 or later. The seat token advice changed: keep each token in the OS keychain or a mode-600 file that the shell profile reads, never in the profile itself. The new-project block points to the `bw-new-project` skill. `bw-setup` asks whether to keep `updates.self_update` on, because `bw start` then pulls new code and skills with no review.
 
 ### Changed (pack export)
 

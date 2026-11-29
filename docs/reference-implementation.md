@@ -154,6 +154,8 @@ vh=~/.volta; cd "$s" && VOLTA_HOME="$vh" HOME="$s" pi -p "List the names of the 
 
 The check spends a little quota. For Codex, set `CODEX_HOME` to the real Codex directory in the same way:
 `ch=~/.codex; cd "$s" && CODEX_HOME="$ch" HOME="$s" codex exec --skip-git-repo-check "List the names of the skills you can use. Print only the names."`.
+This Codex check is valid only when `$CODEX_HOME/skills` holds no `bw-*` skill. Codex also reads the
+skills under `CODEX_HOME`, so a bw skill there shows in the list even when the scratch home has none.
 
 **History.** The seat began as OpenRouter's stealth `ox-alpha` preview (served as GLM-5.3
 Flash), ran GLM 5.3 Flash until 2026-09-26, and was replaced by DeepSeek V4.1 Flash

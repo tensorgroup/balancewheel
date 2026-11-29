@@ -46,7 +46,7 @@ STAGE_LINE = "`git add -- <file>...`"
 AFTER1 = "Do the check now, with `<when>` set to `after1`, before the resumed run starts."
 AFTER2 = "Do the check again, with `<when>` set to `after2`, before any check of the two runs."
 HASH_PART = ('for p in "<gitdir>/hooks" "<gitdir>/config" "<gitdir>/config.worktree" "<gitdir>/info" "<gitdir>/HEAD" '
-             '"<gitdir>/packed-refs" "<gitdir>/refs" "<wtdir>"; do')
+             '"<gitdir>/index" "<gitdir>/packed-refs" "<gitdir>/refs" "<wtdir>"; do')
 DIFF_SHOWN = "Show the human the diff and those names, even when both are empty."
 DRAFTS_YES = "Wait for the human's yes on the drafts."
 DRAFTS_WRITE = "Write the approved drafts and the approved `.gitignore` lines."
@@ -2246,6 +2246,59 @@ class SkillLint(unittest.TestCase):
         for want in ("updates.self_update", "--no-self-update", "no diff and no yes"):
             with self.subTest(doc="README Maintaining it", want=want):
                 self.assertIn(want, body)
+
+    # The final-fix doc items K1 to K8.
+    def test_k1_the_install_journey_names_the_manual_path(self):
+        infra = read(os.path.join(ROOT, "docs", "usage-map", "infra.js"))
+        self.assertIn("follows the bw-setup skill and waits for your yes before it writes. The steps below are the "
+                      "manual path.", infra)
+
+    def test_k2_prerequisites_name_the_tools_bw_setup_checks(self):
+        setup = read(os.path.join(ROOT, "skills", "bw-setup", "SKILL.md"))
+        self.assertIn("The skills need git 2.31 or later, rsync, and gh.", setup)
+        readme = read(README)
+        qs = readme[readme.index("## Quick start"):readme.index("**Ask your agent:**", readme.index("## Quick start"))]
+        page = read(START_PAGE)
+        sub = page[page.index("Every output below is copied"):page.index("</p>", page.index("Every output below is copied"))]
+        for name, text in (("README Quick start", qs), ("start page", sub)):
+            for want in ("git 2.31 or later", "rsync", "gh"):
+                with self.subTest(doc=name, want=want):
+                    self.assertRegex(re.sub(r"\s+", " ", text), r"(?<![\w-])" + re.escape(want) + r"(?![\w-])")
+
+    def test_k3_the_seat_login_doc_gives_the_safe_token_advice(self):
+        self.assertIn("docs/leads.md#start-leading-first-run", read(README))
+        leads = re.sub(r"\s+", " ", read(os.path.join(ROOT, "docs", "leads.md")))
+        self.assertIn("Keep the token in the OS keychain, or in a file with mode 600 that your shell profile reads.", leads)
+
+    def test_k4_the_changelog_names_the_token_advice_and_the_new_project_block(self):
+        log = read(os.path.join(ROOT, "CHANGELOG.md"))
+        unreleased = log[log.index("## [Unreleased]"):log.index("\n## [", log.index("## [Unreleased]") + 5)]
+        self.assertIn("OS keychain or a mode-600 file", unreleased)
+        self.assertIn("points to the `bw-new-project` skill", unreleased)
+
+    def test_k5_the_codex_skill_check_states_its_limit(self):
+        ref = re.sub(r"\s+", " ", read(os.path.join(ROOT, "docs", "reference-implementation.md")))
+        self.assertIn("valid only when `$CODEX_HOME/skills` holds no `bw-*` skill", ref)
+
+    def test_k6_getting_started_points_a_manual_reader_to_the_steps(self):
+        readme = read(README)
+        gs = readme[readme.index("## Getting started"):readme.index("<details>", readme.index("## Getting started"))]
+        self.assertIn("[Quick start](#quick-start)", gs)
+        self.assertIn("by hand", gs)
+
+    def test_k7_the_seat_attack_snapshot_says_what_it_covers(self):
+        np = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        step5 = np[np.index("## 5. Seat attack here"):np.index("## 6. First panel")]
+        self.assertIn('find . -path ./.git -prune -o -type d -empty -print0 | rec > "$tmp/<when>/empty"', step5)
+        self.assertIn('find "<gitdir>" "<wtdir>" -print | sort > "$tmp/<when>/gitnames"', step5)
+        self.assertIn('"<gitdir>/index"', step5)
+        self.assertIn("Not checked:", step5)
+
+    def test_k8_the_repo_create_condition_is_scoped(self):
+        np = read(os.path.join(ROOT, "skills", "bw-new-project", "SKILL.md"))
+        step = np[np.index("## 2b. git and the first commit"):np.index("## 3. esc")]
+        self.assertIn("The repo create does not depend on the commit check above.", step)
+        self.assertIn("Skip it when the repo already has a remote.", step)
 
 if __name__ == "__main__":
     unittest.main()

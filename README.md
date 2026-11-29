@@ -95,8 +95,8 @@ sequenceDiagram
 
 ## Quick start
 
-About 15 minutes, on macOS. You need Python 3.9 or newer, git, and at least one vendor CLI
-that you are logged in to (for example Claude Code, Codex CLI, or pi). Nothing installs
+About 15 minutes, on macOS. You need Python 3.9 or newer, git 2.31 or later, rsync, gh, and at least
+one vendor CLI that you are logged in to (for example Claude Code, Codex CLI, or pi). Nothing installs
 system-wide. Everything is under your home directory. Other systems need their own sandbox
 setup, and every seat must still pass `bw seat verify`.
 
@@ -544,7 +544,8 @@ first copy. Set `BALANCEWHEEL_BACKUP_ROOT` to keep backups elsewhere.
 **Ask your agent:** "Set up balancewheel from github.com/tensorgroup/balancewheel."
 Your agent follows the `bw-setup` skill. You need a primary coding agent, at least one other
 vendor's CLI agent that you are logged in to, and a repo to review. The table gives the
-sentence for each other skill.
+sentence for each other skill. To set up by hand, do the "Do it by hand" steps in the
+[Quick start](#quick-start).
 
 | Say to your agent | Skill | What it does |
 |---|---|---|

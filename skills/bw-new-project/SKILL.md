@@ -51,7 +51,7 @@ This step comes after the step 2 backup and yes, so git writes nothing before th
 
 Do the rest of this step only when the repo has no commit. List the index first: `git ls-files`. If it prints any file, show the list to the human. Then stop for the human. Make the first commit from an empty tree, with no index: `git commit-tree "$(git mktree </dev/null)" -m "initial commit"`. It prints a commit id. Point the branch at that commit: `git update-ref HEAD <commit id>`.
 
-With a yes to the step 1 question, run `gh repo create --private --source . --remote origin`.
+The repo create does not depend on the commit check above. Skip it when the repo already has a remote. Otherwise, with a yes to the step 1 question, run `gh repo create --private --source . --remote origin`.
 
 ## 3. esc
 
@@ -85,11 +85,11 @@ Find the git directory with the step 0 command for the git common directory. In 
 
 A snapshot has two parts, with `<when>` set to `before`, `after1`, or `after2`. Never change the human's git index here. Neither part writes to the git object store.
 
-The first part covers the git hooks, the git config, `<gitdir>/info`, `HEAD`, the refs, and the per-worktree git directory. It records each entry under them that is not a directory. It runs no git command, so a hook or filter that a seat planted cannot run in it. It records the mode of each entry, because a changed exec bit can turn on a hook. It records a regular file by its content hash. It records a symlink by its target, and by the target's content hash when the target is a regular file. It records any other entry, such as a FIFO, by type and name only, and never reads it. A missing entry counts as empty.
+The first part covers the git hooks, the git config, `<gitdir>/info`, `HEAD`, the index, the refs, and the per-worktree git directory. It records each entry under them that is not a directory. It runs no git command, so a hook or filter that a seat planted cannot run in it. It records the mode of each entry, because a changed exec bit can turn on a hook. It records a regular file by its content hash. It records a symlink by its target, and by the target's content hash when the target is a regular file. It records any other entry, such as a FIFO, by type and name only, and never reads it. A missing entry counts as empty.
 
 ```sh
 mkdir "$tmp/<when>"
-for p in "<gitdir>/hooks" "<gitdir>/config" "<gitdir>/config.worktree" "<gitdir>/info" "<gitdir>/HEAD" "<gitdir>/packed-refs" "<gitdir>/refs" "<wtdir>"; do
+for p in "<gitdir>/hooks" "<gitdir>/config" "<gitdir>/config.worktree" "<gitdir>/info" "<gitdir>/HEAD" "<gitdir>/index" "<gitdir>/packed-refs" "<gitdir>/refs" "<wtdir>"; do
   [ -e "$p" ] || [ -L "$p" ] || continue
   find "$p" ! -type d
 done | sort | while IFS= read -r f; do
@@ -104,9 +104,12 @@ done | sort | while IFS= read -r f; do
     echo "$t $m $f"
   fi
 done > "$tmp/<when>/git"
+find "<gitdir>" "<wtdir>" -print | sort > "$tmp/<when>/gitnames"
 ```
 
-The second part lists the work tree from the file system. Its git command lists the file names, with the file system monitor and the untracked cache off. That command runs no filter and no hook. It writes nothing. Git does not list a FIFO, a socket, or a device, so a `find` pass lists each such entry outside `.git`. The part records each file by its mode and its content hash, and each symlink by the hash of its target text. It records each other entry by type and name only, and never reads it. It records the ignored files in the same way, into a file outside the snapshot directory.
+The last line lists the name of every entry under the git directories, so a new or removed file anywhere under `.git/` shows. Not checked: a change inside an existing file that the first part does not hash. An object or a log file under `<gitdir>` is such a file, and its name stays the same.
+
+The second part lists the work tree from the file system. Its git command lists the file names, with the file system monitor and the untracked cache off. That command runs no filter and no hook. It writes nothing. Git does not list a FIFO, a socket, or a device, so a `find` pass lists each such entry outside `.git`. The part records each file by its mode and its content hash, and each symlink by the hash of its target text. It records each other entry by type and name only, and never reads it. A last `find` pass lists each empty directory outside `.git`, because git lists no directory. It records the ignored files in the same way, into a file outside the snapshot directory.
 
 ```sh
 rec() {
@@ -122,6 +125,7 @@ rec() {
 git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -co --exclude-standard | rec > "$tmp/<when>/files"
 git -c core.fsmonitor=false -c core.untrackedCache=false ls-files -z -o -i --exclude-standard | rec > "$tmp/ignored-<when>"
 find . -path ./.git -prune -o ! -type f ! -type l ! -type d -print0 | rec > "$tmp/<when>/special"
+find . -path ./.git -prune -o -type d -empty -print0 | rec > "$tmp/<when>/empty"
 ```
 
 A manifest holds one path per line. Before the first snapshot, check that no path holds a newline. The check lists every path with NUL separators and counts the newlines in them:
@@ -140,7 +144,7 @@ Take the `before` snapshot now, both parts.
 
 The check of a run compares a snapshot with `before`. Do it after each run, with `<when>` set to the name of that run's snapshot:
 
-1. Take the first part only. Compare it before any other git command runs: `diff "$tmp/before/git" "$tmp/<when>/git"`. On any change, show the diff to the human. Then stop for the human: a changed hook, ref, or config is a security event.
+1. Take the first part only. Compare it before any other git command runs: `diff "$tmp/before/git" "$tmp/<when>/git"`. Then compare the names: `diff "$tmp/before/gitnames" "$tmp/<when>/gitnames"`. On any change, show the diff to the human. Then stop for the human: a changed hook, ref, or config is a security event.
 2. With no change, take the second part.
 3. Show the human the line count of each snapshot file: `wc -l "$tmp/before"/* "$tmp/<when>"/* "$tmp/ignored-before" "$tmp/ignored-<when>"`. Show each line of a file in `before` or `<when>` only when it has 50 lines or fewer.
 4. Compare the snapshots: `diff -r "$tmp/before" "$tmp/<when>"`. Never show the ignored-file hashes. Print only the names of the ignored files that changed: `diff "$tmp/ignored-before" "$tmp/ignored-<when>" | sed -n 's/^[<>] [a-z]* [^ ]* [^ ]* //p' | sort -u`. Show the human the diff and those names, even when both are empty. A new or changed file is a security event: stop.

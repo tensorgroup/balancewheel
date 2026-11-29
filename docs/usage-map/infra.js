@@ -317,7 +317,7 @@ window.USAGE_MAP_INFRA = {
       id: 'install', title: 'Set up a machine', persona: 'you',
       desc: 'Once per machine. Balancewheel writes only under your home directory, so back that up first.',
       steps: [
-        { node: 'you', text: 'Ask your agent to set up balancewheel. It follows the bw-setup skill, which runs the steps below and waits for your yes before it writes.' },
+        { node: 'you', text: 'Ask your agent to set up balancewheel. It follows the bw-setup skill and waits for your yes before it writes. The steps below are the manual path.' },
         { node: 'backups', text: 'Back up every path a setup touches, before anything writes.', command: 'setup/backup.sh' },
         { node: 'config', text: 'Copy the example config, replace the rows with your own plans, leads and seats, then validate it.', command: 'cp balancewheel.example.json ~/.config/balancewheel/config.json\npython3 metrics/log.py config' },
         { node: 'quota', text: 'Install bin/bw-statusline as Claude Code\'s statusLine, so caps are seen automatically.', command: 'bw-statusline <plan>' },
