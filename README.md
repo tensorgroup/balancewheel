@@ -721,7 +721,9 @@ agents run is the signed one.
 Your agent follows the `bw-maintain` skill. To change a seat, a plan, a lead, or a model, say
 "Change the model of the &lt;seat&gt; seat." Your agent follows the `bw-configure` skill.
 The `bw-maintain` skill also acts on the watches, updates balancewheel, and restores a backup.
-An update and a restore each wait for your yes.
+An update and a restore each wait for your yes. With `updates.self_update` on (the default), `bw start`
+pulls new bw code and skills itself, with no diff and no yes. To review each update first, turn
+`updates.self_update` off, or run `bw start --no-self-update` and ask your agent to update balancewheel.
 
 <details>
 <summary>Do it by hand</summary>

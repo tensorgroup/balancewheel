@@ -15,7 +15,7 @@ Never print a whole config, a whole settings file, or a seat transcript into you
 
 Do this section after any upgrade of a harness or a vendor CLI.
 
-Run `bw start --dry-run <path>` yourself, with the repo path. It writes nothing. Show the human each `would update` line. Then tell the human to run `bw start <path>` with the same path. Run bw start yourself only with --dry-run, because a full run updates tools and opens a lead. Never run bw start with --no-verify.
+Run `bw start --dry-run <path>` yourself, with the repo path. It writes nothing. Show the human each `would update` line. Then tell the human to run `bw start <path>` with the same path. With `updates.self_update` on, that bw start also pulls new bw code and skills, with no diff and no yes. To review an update first, tell the human to run `bw start --no-self-update <path>` instead, and do section 3. Run bw start yourself only with --dry-run, because a full run updates tools and opens a lead. Never run bw start with --no-verify.
 
 Then verify every enabled seat fresh. Read the enabled seats from `bw seat list --json`. Stop when no seat is enabled. For each enabled seat, run `bw seat verify <id>`. Never use --changed here, because it trusts a recorded pass.
 
@@ -35,6 +35,8 @@ The manual check: in a scratch worktree, the human asks the lead to write three 
 Run `python3 ~/.local/share/balancewheel/metrics/log.py watches`. Relay each `suggest` watch to the human as written. A roster change needs the human's yes. Make the change with the bw-configure skill. After that skill reports success, run `python3 ~/.local/share/balancewheel/metrics/log.py resolve <id>` with the watch id. With a no from the human, leave the watch open.
 
 ## 3. Update the clone and the skills
+
+With `updates.self_update` on, each bw start pulls the clone itself, with no diff and no yes. This section is the reviewed path. Until it is done, tell the human to use the section 1 command with --no-self-update.
 
 Run `~/.local/share/balancewheel/setup/backup.sh` first. Show the human the backup directory. A non-zero exit: show the error. Then stop.
 

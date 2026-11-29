@@ -2226,5 +2226,26 @@ class SkillLint(unittest.TestCase):
                 self.assertEqual(profile_token_advice(read(path)), [])
 
 
+    def test_self_update_is_the_humans_choice(self):
+        # M3: bw start pulls bw's own clone with no diff and no yes when updates.self_update is on (the default).
+        setup = read(os.path.join(ROOT, "skills", "bw-setup", "SKILL.md"))
+        roster = setup[setup.index("## 4. Roster"):setup.index("## 5. Merge plan")]
+        for want in ("updates.self_update", "no diff and no yes", "Ask the human once",
+                     '`"self_update": false`', "With no answer"):
+            with self.subTest(skill="bw-setup", want=want):
+                self.assertIn(want, roster)
+        maintain = read(os.path.join(ROOT, "skills", "bw-maintain", "SKILL.md"))
+        self.assertIn("`bw start --no-self-update <path>`", maintain)  # stated once, in section 1
+        for sec, nxt in (("## 1. After an upgrade", "## 2. Watches"), ("## 3. Update the clone", "## 4. Restore")):
+            body = maintain[maintain.index(sec):maintain.index(nxt)]
+            for want in ("updates.self_update", "--no-self-update"):
+                with self.subTest(skill="bw-maintain", section=sec, want=want):
+                    self.assertIn(want, body)
+        readme = read(README)
+        body = readme[readme.index("## Maintaining it"):readme.index("## License")]
+        for want in ("updates.self_update", "--no-self-update", "no diff and no yes"):
+            with self.subTest(doc="README Maintaining it", want=want):
+                self.assertIn(want, body)
+
 if __name__ == "__main__":
     unittest.main()

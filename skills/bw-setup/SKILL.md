@@ -46,6 +46,8 @@ Ask the human which vendor CLIs are installed and logged in. Ask which plan each
 
 Draft the config outside its live path. Run `mktemp -d`. It prints a new private directory. A shell variable does not last from one command to the next. Note the printed path. Put that literal path in place of `<tmp>` in each later command. The draft is `<tmp>/config.json`. Start it from the current `~/.config/balancewheel/config.json`. When that file is absent, start it from `balancewheel.example.json` in the clone. Leave out the tools, plans, leads, seats, and profiles that the human does not use. Leave out the references to them too. The live config does not change in this step.
 
+Ask the human once whether to keep `updates.self_update` on. Tell the human what it does. With it on, each `bw start` runs `git pull --ff-only` on the clone. That pull brings new bw code and new skills with no diff and no yes. With it off, an update comes only through section 3 of the bw-maintain skill, which shows the diff and waits for a yes. Set the answer in the draft under `updates`: `"self_update": true` for a yes, `"self_update": false` for a no. With no answer, set `"self_update": false`, because the loader turns a missing key on. Keep the other keys under `updates` as they are. The live config changes only in step 6, after the human's yes.
+
 Check the draft: `BALANCEWHEEL_CONFIG=<tmp>/config.json python3 ~/.local/share/balancewheel/metrics/log.py config --warnings`. It prints only the config warnings, never the config. On `config error: <key>: <why>` with exit 2, fix that key in the draft. Then run this check again. Do not go on to step 5 until the check exits 0.
 
 ## 5. Merge plan
