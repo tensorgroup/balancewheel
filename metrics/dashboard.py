@@ -19,6 +19,8 @@ import config as cfgmod  # noqa: E402
 import store  # noqa: E402
 import summary  # noqa: E402
 
+ts_key = summary.ts_key  # one ts rule for every sort (a log can mix number and string ts)
+
 PALETTE = ["#2563eb", "#d97706", "#059669", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#65a30d"]
 VERDICT = {"confirmed": "#059669", "partial": "#d97706", "refuted": "#dc2626", "dropped": "#9ca3af"}
 CSS = """
@@ -50,6 +52,9 @@ def esc(s):
 
 
 def parse_ts(ts):
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):  # a number ts, as summary.ts_key reads it
+        k = ts_key(ts)
+        return datetime.fromtimestamp(k, timezone.utc) if k else None
     try:
         return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
@@ -81,22 +86,30 @@ def seat_colors(config, data):
 
 
 def age_days(ts):
-    d = parse_ts(ts)
-    return None if d is None else (datetime.now(timezone.utc) - d).total_seconds() / 86400
+    k = ts_key(ts)  # a number ts too; 0 means no readable ts
+    return None if not k else (datetime.now(timezone.utc).timestamp() - k) / 86400
+
+
+def day(ts):
+    """The UTC date of a ts as YYYY-MM-DD, for a string or a number ts; "" when it has none."""
+    if isinstance(ts, str):
+        return ts[:10]
+    k = ts_key(ts)
+    return datetime.fromtimestamp(k, timezone.utc).strftime("%Y-%m-%d") if k else ""
 
 
 # ---------- sections ----------
 
 def section_now(data, config, seats_state):
     open_w = summary.watches(data)
-    oldest = min(open_w, key=lambda w: w["ts"] or "") if open_w else None
+    oldest = min(open_w, key=lambda w: ts_key(w["ts"])) if open_w else None
     last = data["panels"][-1] if data["panels"] else None
-    newest = max((e.get("ts") or "" for e in data["events"]), default="")
+    newest = max((e.get("ts") for e in data["events"] if e.get("ts") is not None), key=ts_key, default="")
     fresh = age_days(newest) if newest else None
     tiles = []
     tiles.append(("amber" if open_w else "", f"{len(open_w)} open",
                   f"watch suggestions" + (f" · oldest: {esc(oldest['kind'])}, {age_days(oldest['ts']) or 0:.0f}d" if oldest else "")))
-    tiles.append(("", esc(last["target"][:40]) if last else "none", "last panel" + (f" · {esc(', '.join(last['seats']))} · {esc((last['ts'] or '')[:10])}" if last else " — no panels logged yet")))
+    tiles.append(("", esc(last["target"][:40]) if last else "none", "last panel" + (f" · {esc(', '.join(last['seats']))} · {esc(day(last['ts']))}" if last else " — no panels logged yet")))
     if seats_state:
         v = sum(1 for s in seats_state.values() if s.get("verified"))
         u = len(seats_state) - v
@@ -134,7 +147,7 @@ def stacked_bars(panels, seat):
 
 
 def section_roster(data, config, colors):
-    panels = sorted(data["panels"], key=lambda p: p["ts"] or "")
+    panels = sorted(data["panels"], key=lambda p: ts_key(p["ts"]))
     total_usage = len(summary.ran_usage(data)) or 1
     rows = []
     for r in summary.seat_rows(data, config):
@@ -159,7 +172,7 @@ def section_roster(data, config, colors):
 
 
 def section_timeline(data, config, colors):
-    panels = sorted(data["panels"], key=lambda p: p["ts"] or "")
+    panels = sorted(data["panels"], key=lambda p: ts_key(p["ts"]))
     if not panels:
         return '<section id="timeline"><h2>Panel timeline</h2><p class="muted">no panels logged yet</p></section>'
     W, pad = 900, 40
@@ -174,7 +187,7 @@ def section_timeline(data, config, colors):
         r = radius_for(raw)
         fill = "#2563eb" if p["immediate_agreement"] else "none"
         ring = ' stroke="#dc2626" stroke-width="2"' if p["disputes"] else ' stroke="#2563eb" stroke-width="1.5"'
-        parts.append(f'<circle cx="{cx:.2f}" cy="70" r="{r:.2f}" fill="{fill}" fill-opacity="0.35"{ring}><title>{esc(p["target"])} · {esc((p["ts"] or "")[:10])} · {raw} findings · {len(p["disputes"])} disputes</title></circle>')
+        parts.append(f'<circle cx="{cx:.2f}" cy="70" r="{r:.2f}" fill="{fill}" fill-opacity="0.35"{ring}><title>{esc(p["target"])} · {esc(day(p["ts"]))} · {raw} findings · {len(p["disputes"])} disputes</title></circle>')
         for i, d in enumerate(p["disputes"]):
             c = colors.get(d.get("winner"), "#9ca3af")
             parts.append(f'<rect x="{cx - 2 + i * 5:.2f}" y="{78 + r:.2f}" width="3" height="8" fill="{c}"><title>dispute: {esc(d.get("summary"))} · winner {esc(d.get("winner"))}</title></rect>')
@@ -194,26 +207,26 @@ def section_timeline(data, config, colors):
     for p, x in zip(panels, xs):
         for k, w in enumerate(by_panel.get(p["id"], [])):
             parts.append(f'<line x1="{pad + x:.2f}" y1="40" x2="{pad + x:.2f}" y2="60" stroke="#d97706"><title>watch: {esc(w["kind"])} ({esc(w["status"])})</title></line>')
-    parts.append(f'<text x="{pad}" y="{H - 4}">{esc((panels[0]["ts"] or "")[:10])}</text><text x="{W - pad - 70}" y="{H - 4}">{esc((panels[-1]["ts"] or "")[:10])}</text></svg>')
+    parts.append(f'<text x="{pad}" y="{H - 4}">{esc(day(panels[0]["ts"]))}</text><text x="{W - pad - 70}" y="{H - 4}">{esc(day(panels[-1]["ts"]))}</text></svg>')
     return ('<section id="timeline"><h2>Panel timeline</h2>' + "".join(parts) +
             '<p class="muted">circle area = raw findings · filled = immediate agreement · red ring = disputes · ticks below = disputes in winner colour · dots = seats present · dashed line = model change · amber tick above = watch</p></section>')
 
 
 def section_disputes(data, colors):
     rows = []
-    for p in sorted(data["panels"], key=lambda p: p["ts"] or "", reverse=True):
+    for p in sorted(data["panels"], key=lambda p: ts_key(p["ts"]), reverse=True):
         for d in p["disputes"]:
             props = "<br>".join(f"<b>{esc(s)}</b>: {esc(t)}" for s, t in (d.get("proposals") or {}).items())
-            rows.append(f'<tr><td>{esc((p["ts"] or "")[:10])}</td><td>{esc(p["target"][:40])}</td><td>{esc(d.get("summary"))}</td><td>{esc(d.get("challenger"))}</td><td>{props}</td><td><b>{esc(d.get("winner"))}</b></td><td>{esc(d.get("reason"))}</td></tr>')
+            rows.append(f'<tr><td>{esc(day(p["ts"]))}</td><td>{esc(p["target"][:40])}</td><td>{esc(d.get("summary"))}</td><td>{esc(d.get("challenger"))}</td><td>{props}</td><td><b>{esc(d.get("winner"))}</b></td><td>{esc(d.get("reason"))}</td></tr>')
     body = "".join(rows) or '<tr><td colspan="7" class="muted">no disputes yet</td></tr>'
     return f'<section id="disputes"><h2>Dispute record</h2><table><tr><th>date</th><th>panel</th><th>issue</th><th>challenger</th><th>proposals</th><th>winner</th><th>reason</th></tr>{body}</table></section>'
 
 
 def section_findings(data, colors):
     blocks = []
-    for p in sorted(data["panels"], key=lambda p: p["ts"] or "", reverse=True):
+    for p in sorted(data["panels"], key=lambda p: ts_key(p["ts"]), reverse=True):
         fd = p["findings_detail"]
-        head = f'{esc((p["ts"] or "")[:10])} · {esc(p["target"])} · {esc(p["kind"])} · {esc(", ".join(p["seats"]))}'
+        head = f'{esc(day(p["ts"]))} · {esc(p["target"])} · {esc(p["kind"])} · {esc(", ".join(p["seats"]))}'
         if not fd:
             blocks.append(f'<details><summary>{head} <span class="muted">(no findings_detail recorded)</span></summary></details>')
             continue
@@ -230,10 +243,10 @@ def section_findings(data, colors):
 
 def section_watches(data):
     rows = []
-    for w in sorted(data["watches"], key=lambda w: (w["status"] != "open", w["ts"] or ""), reverse=False):
+    for w in sorted(data["watches"], key=lambda w: (w["status"] != "open", ts_key(w["ts"])), reverse=False):
         color = {"open": "#d97706", "resolved": "#059669", "dismissed": "#6b7280"}[w["status"]]
         note = w["updates"][-1]["note"] if w["updates"] else ""
-        rows.append(f'<tr><td><code>{esc(w["id"])}</code></td><td>{esc((w["ts"] or "")[:10])}</td><td>{esc(w["kind"])}</td><td><span class="pill" style="background:{color}">{esc(w["status"])}</span></td><td>{esc(w["target"][:48])}</td><td>{esc(w["detail"])}{("<br><i>" + esc(note) + "</i>") if note else ""}</td></tr>')
+        rows.append(f'<tr><td><code>{esc(w["id"])}</code></td><td>{esc(day(w["ts"]))}</td><td>{esc(w["kind"])}</td><td><span class="pill" style="background:{color}">{esc(w["status"])}</span></td><td>{esc(w["target"][:48])}</td><td>{esc(w["detail"])}{("<br><i>" + esc(note) + "</i>") if note else ""}</td></tr>')
     body = "".join(rows) or '<tr><td colspan="6" class="muted">no watches yet</td></tr>'
     return f'<section id="watches"><h2>Roster watches</h2><table><tr><th>id</th><th>date</th><th>kind</th><th>status</th><th>target</th><th>detail</th></tr>{body}</table></section>'
 

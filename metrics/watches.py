@@ -17,6 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from store import legacy_watch_id, watch_id  # noqa: E402
+from summary import ts_key  # noqa: E402  one ts rule for every sort
 
 
 def _is_count(v):
@@ -122,7 +123,7 @@ def evaluate(panels, config):
     """Candidate watch events for the whole log; the caller dedupes against existing ids and
     applies should_refire() to redundant-seat candidates."""
     w = config["watches"]
-    panels = sorted(panels, key=lambda p: p.get("ts") or "")
+    panels = sorted(panels, key=lambda p: ts_key(p.get("ts")))
     out = []
     for p in panels:
         for fn in (_bloat, _skim):
