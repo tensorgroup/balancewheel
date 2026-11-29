@@ -1268,7 +1268,7 @@ class SystemProtocol(RunnerCase):
         self.assertEqual(len(argv), 5, argv)
         first = argv[2]  # the fake codex: model, then the first message, then --system
         self.assertTrue(first.startswith("@bw start\n"), first)
-        self.assertIn("Show it to the user in your first reply", first)
+        self.assertIn("do not repeat the summary", first)
         self.assertIn("Take no action on it", first)
         self.assertIn("Quota p: 63% left", first)
         self.assertEqual(len(self.run_lead()), 4)  # read once: the next lead gets no summary

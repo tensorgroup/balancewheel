@@ -13,6 +13,11 @@ not against the prose.
 
 ## [Unreleased]
 
+### Changed (bw start and the lead)
+
+- **A quota line names when each window resets**, in local time: `24% left in the 7-day window (resets Tue 1 Dec 14:00)`. This applies to every plan with a reset time (Claude's 5-hour and 7-day windows, Codex, Orca, the OpenRouter month). A window with no reset time, or one already past, shows no reset.
+- **A new lead does not repeat bw start's summary.** The user already sees the `@bw start` first message, so the lead showed the summary twice. The block now says: "The user already sees this message, so do not repeat the summary. Reply in one short line, then wait for the user. Take no action on it."
+
 ### Changed (docs)
 
 - **The README and `docs/start/` lead with the sentence to give your agent, and name the skill.** The manual steps are in a "Do it by hand" block, with the same commands and outputs. The two paste-in prompts are gone, and the four user skills replace the setup prompt as a contract. `tests/fixtures/old-readme-prompts.md` keeps the old text for the step map test. This text ships after esc 0.2.0, because the `bw-new-project` skill needs esc 0.2.0 or later. The seat token advice changed: keep each token in the OS keychain or a mode-600 file that the shell profile reads, never in the profile itself. The new-project block points to the `bw-new-project` skill. `bw-setup` asks whether to keep `updates.self_update` on, because `bw start` then pulls new code and skills with no review.

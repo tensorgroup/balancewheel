@@ -419,12 +419,25 @@ def describe(snapshot, plan_cfg=None):
             if _finite(spend) and _finite(budget) and budget > 0:
                 used = f"{spend / budget * 100:.0f}%"
         words = WINDOW_WORDS.get(w["name"]) or "{left} left in " + str(w["name"]).replace("{", "\0")
-        parts.append(words.replace("{left}", left).replace("{used}", used).replace("\0", "{"))
+        words = words.replace("{left}", left).replace("{used}", used).replace("\0", "{")
+        reset = _reset_words(w.get("resets_at"))
+        parts.append(f"{words} (resets {reset})" if reset else words)
     if _num(snapshot.get("age_s")):
         src = snapshot.get("source")
         where = SOURCE_WORDS.get(src) or (PROBE_WORDS.get(plan_cfg.get("probe"), "bw's own check") if src == "probe" else None)
         parts.append(f"read {_age_words(snapshot['age_s'])}" + (f" from {where}" if where else ""))
     return " — ".join([" · ".join(parts)] + _notes(snapshot))
+
+
+def _reset_words(at, now=None):
+    """When a window resets, in local time (`Tue 1 Dec 14:00`), or None for no reset or one already past."""
+    if not _finite(at) or at <= (time.time() if now is None else now):
+        return None
+    try:
+        t = time.localtime(at)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return f"{time.strftime('%a', t)} {t.tm_mday} {time.strftime('%b %H:%M', t)}"
 
 
 def _notes(snapshot):

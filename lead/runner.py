@@ -213,8 +213,8 @@ class Session:
         # bw start's summary, once (lead/startview.py): after any handoff, which must stay first.
         summary = startview.take_unread(ctx.state, ctx.project.worktree_key)
         if summary:
-            block = (f"{START_HEADER}\nThis is bw start's summary. Show it to the user in your first reply, then "
-                     f"wait for the user. Take no action on it.\n\n{summary}")
+            block = (f"{START_HEADER}\nThis is bw start's summary. The user already sees this message, so do not "
+                     f"repeat the summary. Reply in one short line, then wait for the user. Take no action on it.\n\n{summary}")
             handoff = f"{handoff}\n\n{block}" if handoff else block
         system_prompt, prompt = split_prompt(handoff, protocol, system)
         argv_prompt = prompt

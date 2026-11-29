@@ -972,7 +972,7 @@ class StartCase(unittest.TestCase):
                                env=dict(self.env, OPENROUTER_API_KEY="sk-or-SYNTHETIC-CANARY"))
         self.assertEqual(code, 0, out)
         self.assertEqual(len(calls), 1)
-        self.assertIn("bw start: quota po: 25% of the monthly budget used · read just now from OpenRouter", out)
+        self.assertIn("bw start: quota po: 25% of the monthly budget used (resets ", out)
         self.assertIn("bw start: quota pp: unknown (bw has no reader for this plan yet)", out)
         self.assertNotIn("SYNTHETIC-CANARY", out)
 
@@ -1201,9 +1201,10 @@ class StartCase(unittest.TestCase):
                                    env=dict(self.env, OPENROUTER_API_KEY="k"))
         rows = out.split("\nQuota\n")[1].split("\n\n")[0].splitlines()
         self.assertTrue(rows[0].startswith("  pp  "), rows)
-        self.assertIn("of the monthly budget used · read just now from OpenRouter", rows[0])
-        self.assertTrue(rows[1].startswith("  pk  unknown (bw has no reader for this plan yet)"), rows)
-        self.assertTrue(rows[2].startswith("      using only"), rows)  # a wrapped row hangs under its text
+        self.assertIn("of the monthly budget used (resets ", rows[0])
+        self.assertTrue(rows[1].startswith("      OpenRouter"), rows)  # the reset time wraps the row
+        self.assertTrue(rows[2].startswith("  pk  unknown (bw has no reader for this plan yet)"), rows)
+        self.assertTrue(rows[3].startswith("      using only"), rows)  # a wrapped row hangs under its text
         for word in ("probe", "Task G", "observed caps", "statusline"):
             self.assertNotIn(word, out)
 

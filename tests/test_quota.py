@@ -1,4 +1,4 @@
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -543,8 +543,19 @@ class Describe(unittest.TestCase):
     def snap(self, windows, source="statusline", age_s=0, **kw):
         return dict({"windows": windows, "source": source, "age_s": age_s, "observed_at": NOW}, **kw)
 
-    def w(self, name, used):
-        return {"name": name, "used_pct": used, "resets_at": NOW + 100}
+    def w(self, name, used, resets_at=None):
+        return {"name": name, "used_pct": used, "resets_at": resets_at}
+
+    def test_a_future_reset_is_shown_in_local_time(self):
+        at = time.time() + 3 * 86400
+        t = time.localtime(at)
+        when = f"{time.strftime('%a', t)} {t.tm_mday} {time.strftime('%b %H:%M', t)}"
+        d = quota.describe(self.snap([self.w("seven_day", 76, at)]))
+        self.assertEqual(d, f"24% left in the 7-day window (resets {when}) · read just now from Claude's status line")
+
+    def test_a_past_or_missing_reset_is_not_shown(self):
+        d = quota.describe(self.snap([self.w("five_hour", 22, time.time() - 60), self.w("seven_day", 37)]))
+        self.assertNotIn("resets", d)
 
     def test_windows_say_what_is_left_and_in_which_window(self):
         d = quota.describe(self.snap([self.w("five_hour", 22), self.w("seven_day", 37)]))
