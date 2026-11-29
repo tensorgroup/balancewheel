@@ -261,8 +261,11 @@ class BwCockpit(unittest.TestCase):
 
     def serve(self, args, env):
         port = int(args[args.index("--port") + 1]) if "--port" in args else None
+        # A test run started in the background (`&`, nohup, some CI wrappers) inherits an ignored SIGINT, and
+        # Python then never turns Ctrl-C into KeyboardInterrupt. The child gets the default back.
         p = subprocess.Popen([sys.executable, self.bw, "cockpit", "--no-open", *args], env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         try:
             line = p.stdout.readline()
             m = re.search(r"http://127\.0\.0\.1:(\d+)/\?t=([A-Za-z0-9_-]+)", line)
