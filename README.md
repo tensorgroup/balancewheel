@@ -58,6 +58,9 @@ signed rule pack. See [Working with OpenEscapement](#working-with-openescapement
 See also: [Capybara Onsen](https://github.com/tensorgroup/capybara-onsen), a companion pane
 for Claude Code. Each of your agents shows up as a capybara soaking in a hot spring, so you
 can see at a glance who is working.
+[Agent Orrery](https://github.com/tensorgroup/agent-orrery) shows the same agents as a
+live 3D solar system in a browser tab. The main agent is the sun, subagents are planets, and
+nested subagents are moons.
 
 ## What a panel looks like
 
