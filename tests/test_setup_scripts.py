@@ -724,5 +724,35 @@ class DeepDryRun(unittest.TestCase):
                     self.assertEqual(self.tree(), before)
 
 
+    def test_backup_refuses_nested_paths(self):   # S2
+        (self.home / "foo" / "bar").mkdir(parents=True)
+        deep = str(self.home)
+        pairs = (("~/foo", "~/foo/bar"), ("~/foo/bar", "~/foo"), ("~/foo", deep + "/foo/bar"),
+                 (deep + "/foo", "~/foo/bar"), ("/bw-nest-foo", "~/bw-nest-foo/bar"))
+        for first, second in pairs:
+            with self.subTest(first=first, second=second):
+                listed = self.listed(first + "\n" + second + "\n")
+                before = self.tree()
+                r = self.run_dry(BACKUP, "--dry-run", "--paths", listed)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(f"backup.sh: refusing {second}: it and {first} nest (one is inside the other)", r.stderr)
+                self.assertNotIn("would copy", r.stderr)
+                self.assertEqual(self.tree(), before)
+
+    def test_backup_allows_paths_that_only_share_a_prefix(self):   # S2: by component, not by text
+        (self.home / "foo").mkdir()
+        (self.home / "foobar").mkdir()
+        for text in ("~/foo\n~/foobar\n", "~/foo\n" + str(self.home) + "/foo\n"):
+            with self.subTest(text=text):
+                r = self.run_dry(BACKUP, "--dry-run", "--paths", self.listed(text))
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_shipped_list_has_no_nesting(self):   # S2: setup/paths.txt plus the default metrics log
+        shutil.copy(REPO / "balancewheel.example.json", self.tmp / "config.json")
+        r = self.run_dry(BACKUP, "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("nest", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

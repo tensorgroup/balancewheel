@@ -17,7 +17,7 @@
 # A symlink is a present path, also when its target is gone: it is copied as a link.
 # Prints the backup directory on stdout. Exit 0 even if nothing existed (the manifest
 # records that), 2 on a listed path that maps into .bw-backup/, has a . or .. component, does not start with ~/ or /,
-# or names the home directory or a folder that contains it, non-zero on a copy failure. Each listed path is normalized first: repeated slashes
+# names the home directory or a folder that contains it, or is inside another listed path, non-zero on a copy failure. Each listed path is normalized first: repeated slashes
 # collapse and trailing slashes go, so ~/dir/ and ~//dir name the same path as ~/dir.
 set -euo pipefail
 
@@ -130,6 +130,7 @@ canon() {
 # overwrite or forge the manifest, the path list, or the clone record. Also refuse two listed paths that are
 # different files but map to one backup path (for example /foo and ~/foo): the second copy would land on the first.
 # Two lines that name the same file (~/foo and the same path written in full) are fine; the copy pass copies once.
+# Also refuse two listed paths where one is inside the other (~/foo and ~/foo/bar).
 # Each record is "rel US expanded path US listed line", one per line (macOS bash 3.2 has no associative arrays).
 us=$'\037'
 rels=$'\n'
@@ -147,6 +148,17 @@ while IFS= read -r line || [ -n "$line" ]; do
   while IFS="$us" read -r r_rel r_full r_line; do
     if [ "$r_rel" = "$rel" ] && [ "$r_full" != "$full" ]; then
       echo "backup.sh: refusing $line: it and $r_line map to the same backup path $rel" >&2; exit 2
+    fi
+    # Nesting, by whole path component: a copy of ~/foo already holds ~/foo/bar, and a second copy would land
+    # inside the first (or a restore of one would replace the other). Checked on the real paths and on the
+    # backup paths, since /foo and ~/foo/bar nest only in the backup.
+    if [ -n "$r_full" ] && [ "$r_full" != "$full" ]; then
+      case "$full/" in "$r_full"/*) nest=1 ;; *) case "$r_full/" in "$full"/*) nest=1 ;; *) nest=0 ;; esac ;; esac
+      case "$rel/" in "$r_rel"/*) nest=1 ;; esac
+      case "$r_rel/" in "$rel"/*) nest=1 ;; esac
+      if [ "$nest" -eq 1 ]; then
+        echo "backup.sh: refusing $line: it and $r_line nest (one is inside the other)" >&2; exit 2
+      fi
     fi
   done <<< "$rels"
   rels="$rels$rel$us$full$us$line"$'\n'
