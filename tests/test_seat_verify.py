@@ -31,9 +31,13 @@ class SeatVerify(unittest.TestCase):
         self.state = os.path.join(self.tmp.name, "state")
         home = os.path.join(self.tmp.name, "home")
         os.makedirs(home)
-        env = mock.patch.dict(os.environ, {"HOME": home})  # agy's hook files live under HOME
+        # agy's hook files live under HOME. The login tokens are never the host's: a seat counts as logged in
+        # only when a test sets its token (a developer's OPENROUTER_API_KEY must not decide which seats run).
+        env = mock.patch.dict(os.environ, {"HOME": home})
         env.start()
         self.addCleanup(env.stop)
+        for token in ("OPENROUTER_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+            os.environ.pop(token, None)
         self.config = load_config(str(EXAMPLE))
         self.config["seats"]["astra2"] = copy.deepcopy(self.config["seats"]["astra"])
 
@@ -1348,7 +1352,8 @@ class SpawnVerify(unittest.TestCase):
             return True, f"{name}: ok"
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(verify, "verify_seat", fake_verify_seat), \
-                mock.patch.object(verify, "write_seats_json"):
+                mock.patch.object(verify, "write_seats_json"), \
+                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-test"}):  # flash has a login
             code = cli.main(["verify", "--changed"], self.config, self.state, run=FAKE, out=out, err=err)
         self.assertEqual(code, 0, err.getvalue())
         self.assertNotIn("astra", done)

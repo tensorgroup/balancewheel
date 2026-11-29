@@ -97,7 +97,7 @@ class SeatRun(unittest.TestCase):
         self.log = os.path.join(root, "metrics.jsonl")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("BW_", "BALANCEWHEEL_"))}
         env.update({"HOME": self.home, "BW_STATE_DIR": self.state, "BALANCEWHEEL_METRICS_LOG": self.log,
-                    "CLAUDE_CODE_OAUTH_TOKEN": "tok-test"})
+                    "CLAUDE_CODE_OAUTH_TOKEN": "tok-test", "OPENROUTER_API_KEY": "or-test"})
         p = mock.patch.dict(os.environ, env, clear=True)
         p.start()
         self.addCleanup(p.stop)
