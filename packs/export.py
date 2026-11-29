@@ -386,12 +386,19 @@ def find_owned(doc):
 def owned_entries(doc, run):
     if run is None:
         return []
-    out = []
+    out, names = [], set()
     for i in range(*run):
         item = doc["catalog"][i]
         for key in ("name", "category", "status", "notes"):
             if key in item and not isinstance(item[key], str):
                 raise PackError(f"catalog entry {i + 1} has \"owner\": \"bw\" and a {key!r} that is not a string")
+        # Two owned entries with one name would fold into one when bw compares the run, and the rewrite would
+        # drop one of them in silence. repr keeps a name from the pack on one line.
+        name = item.get("name", "")
+        if name in names:
+            raise PackError(f'the catalog entries with "owner": "bw" hold the name {name!r} twice; '
+                            "delete one and run bw pack export again")
+        names.add(name)
         # a missing category is a change bw must write, so it is None here, never the default
         out.append({"name": item.get("name", ""), "category": item.get("category"),
                     "status": item.get("status", ""), "notes": item.get("notes", "")})

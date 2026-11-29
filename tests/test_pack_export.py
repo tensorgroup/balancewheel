@@ -467,6 +467,22 @@ class PackTextTests(unittest.TestCase):
                 d = dict(doc, catalog=catalog)
                 export.owned_entries(d, export.find_owned(d))
 
+    def test_an_owned_run_with_one_name_twice_is_refused(self):   # C1
+        doc = json.loads(T)
+        hand, owned, hand2 = doc["catalog"]
+        for name in (owned["name"], "two\nlines"):
+            with self.subTest(name=name):
+                d = dict(doc, catalog=[hand, dict(owned, name=name), dict(owned, name=name, notes="other"), hand2])
+                with self.assertRaises(export.PackError) as cm:
+                    export.owned_entries(d, export.find_owned(d))
+                msg = str(cm.exception)
+                self.assertEqual(msg, f'the catalog entries with "owner": "bw" hold the name {name!r} twice; '
+                                      "delete one and run bw pack export again")
+                self.assertNotIn("\n", msg)
+        text = json.dumps(dict(doc, catalog=[hand, owned, dict(owned), hand2]), indent=2) + "\n"
+        with self.assertRaises(export.PackError):
+            export.rewrite(text, [E1])
+
     def test_an_owned_entry_bw_drops_is_removed_and_named(self):
         new, _, _, old = export.rewrite(T, [E1])
         self.assertNotIn("Placeholder (synthetic)", new)

@@ -68,6 +68,15 @@ class FuzzPackScan(fuzzing.FuzzCase):
             self.fail_with(repr(spec), "an item span does not parse to its item")
         if run is None:
             return
+        names = [doc["catalog"][i].get("name", "") for i in range(*run)]
+        if len(set(names)) != len(names):  # C1: an owned run with one name twice is refused, never spliced
+            try:
+                export.rewrite(text, [E1])
+            except export.PackError as e:
+                if "twice" not in str(e) or "\n" in str(e):
+                    self.fail_with(repr(spec), f"a repeated owned name gave the wrong refusal: {e}")
+                return
+            self.fail_with(repr(spec), "an owned run with one name twice was not refused")
         new, _, new_v, _ = export.rewrite(text, [E1])
         if new_v is None:
             self.fail_with(repr(spec), "a changed run did not bump the version")
