@@ -20,8 +20,8 @@
 # Each restored path replaces what is at the target first (a file, a directory, or a symlink),
 # so a link at the target is never written through. A dangling link in the backup is restored.
 # Each manifest path is normalized first (repeated slashes collapse, trailing slashes go). A path that names the
-# home directory or a folder that contains it, has a . or .. component, or maps into .bw-backup/ stops the
-# restore with exit 2 before any write.
+# home directory or a folder that contains it, has a . or .. component, does not start with ~/ or /, or maps into
+# .bw-backup/ stops the restore with exit 2 before any write.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -110,6 +110,8 @@ canon() {
   case "/$body/" in
     */./*|*/../*) CANON_ERR="a path with a . or .. component"; return 1 ;;
   esac
+  # A relative path (also ~name/x, which expand never reads as a home) would resolve against the cwd.
+  [ -n "$lead" ] || { CANON_ERR="a relative path"; return 1; }
   CANON="$lead$body"
 }
 

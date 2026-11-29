@@ -16,8 +16,8 @@
 #                  (root, commit, dirty); written only for a balancewheel clone with git
 # A symlink is a present path, also when its target is gone: it is copied as a link.
 # Prints the backup directory on stdout. Exit 0 even if nothing existed (the manifest
-# records that), 2 on a listed path that maps into .bw-backup/, has a . or .. component, or names the home
-# directory or a folder that contains it, non-zero on a copy failure. Each listed path is normalized first: repeated slashes
+# records that), 2 on a listed path that maps into .bw-backup/, has a . or .. component, does not start with ~/ or /,
+# or names the home directory or a folder that contains it, non-zero on a copy failure. Each listed path is normalized first: repeated slashes
 # collapse and trailing slashes go, so ~/dir/ and ~//dir name the same path as ~/dir.
 set -euo pipefail
 
@@ -121,6 +121,8 @@ canon() {
   case "/$body/" in
     */./*|*/../*) CANON_ERR="a path with a . or .. component; list the path itself"; return 1 ;;
   esac
+  # A relative path (also ~name/x, which expand never reads as a home) would resolve against the cwd.
+  [ -n "$lead" ] || { CANON_ERR="a relative path; list it from ~/ or /"; return 1; }
   CANON="$lead$body"
 }
 

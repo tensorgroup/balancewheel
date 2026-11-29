@@ -651,5 +651,78 @@ class LinksAfterRestoreTest(Fixture):
         self.assertEqual(os.path.realpath(self.home / ".claude" / "skills" / "alpha"), os.path.realpath(other))
 
 
+
+SAFE_UNSET = ("BW_STATE_DIR", "BALANCEWHEEL_BACKUP_ROOT", "BALANCEWHEEL_LOCAL_PATHS", "BALANCEWHEEL_METRICS_LOG")
+
+
+class DeepDryRun(unittest.TestCase):
+    """The final-fix tests (S1 to S3). Each run is a --dry-run with HOME two levels below the temp dir, the four
+    variables above unset, BALANCEWHEEL_CONFIG in the temp dir, and the cwd inside the temp tree, so even a
+    regression copies and deletes nothing outside it."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="bw-deep-"))
+        self.home = self.tmp / "a" / "b" / "home"
+        self.home.mkdir(parents=True)
+        self.cwd = self.tmp / "cwd"
+        self.cwd.mkdir()
+        self.env = {k: v for k, v in os.environ.items() if k not in SAFE_UNSET}
+        self.env.update(HOME=str(self.home), BALANCEWHEEL_CONFIG=str(self.tmp / "config.json"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_dry(self, script, *args):
+        self.assertIn("--dry-run", args)
+        return subprocess.run(["bash", str(script), *args], env=self.env, capture_output=True, text=True,
+                              cwd=self.cwd)
+
+    def listed(self, text):
+        p = self.tmp / "paths.txt"
+        p.write_text(text)
+        return str(p)
+
+    def tree(self):
+        return sorted(str(p.relative_to(self.tmp)) for p in self.tmp.rglob("*"))
+
+    def fake_backup(self, manifest, paths="~/x\n"):
+        """A backup dir under the default root with this manifest, for a restore --dry-run."""
+        stamp = "20260101T000000Z"
+        meta = self.home / ".balancewheel" / "backups" / stamp / META
+        meta.mkdir(parents=True)
+        (meta / "manifest.txt").write_text(manifest)
+        (meta / "paths.txt").write_text(paths)
+        return stamp
+
+    RELATIVE = ("relfile", "sub/dir", "~name/x", "x~/y")
+
+    def test_backup_refuses_a_relative_path(self):   # S1
+        (self.cwd / "relfile").write_text("cwd data\n")
+        for entry in self.RELATIVE:
+            with self.subTest(entry=entry):
+                listed = self.listed("~/x\n" + entry + "\n")
+                before = self.tree()
+                r = self.run_dry(BACKUP, "--dry-run", "--paths", listed)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(f"backup.sh: refusing {entry}: a relative path; list it from ~/ or /", r.stderr)
+                self.assertNotIn("would copy", r.stderr)
+                self.assertEqual(self.tree(), before)
+
+
+    def test_restore_refuses_a_relative_manifest_path(self):   # S1
+        (self.cwd / "relfile").write_text("cwd data\n")
+        for kind in ("present", "absent"):
+            for entry in self.RELATIVE:
+                with self.subTest(kind=kind, entry=entry):
+                    shutil.rmtree(self.home / ".balancewheel", ignore_errors=True)
+                    stamp = self.fake_backup(f"absent ~/x\n{kind} {entry}\n")
+                    before = self.tree()
+                    r = self.run_dry(RESTORE, "--dry-run", stamp)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn(f"restore.sh: refusing {entry}: a relative path; nothing restored", r.stderr)
+                    self.assertNotIn("would restore", r.stderr)
+                    self.assertEqual(self.tree(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
