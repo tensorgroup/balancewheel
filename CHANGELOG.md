@@ -1,10 +1,10 @@
 # Changelog
 
-**What a version means here.** Balancewheel ships no binary and nothing to install — the
-install is a clone plus the setup prompt in the README. So a version is not a download; it
-is a **contract**: the `metrics/` config and log schemas, the `setup/paths.txt` map, and the
-setup prompt that assembles a panel. Pin one and you can say what your log was written
-against; upgrade and this file says what moved under you.
+**What a version means here.** Balancewheel ships no binary and nothing to install. The
+install is a clone plus the user skills in `skills/`. So a version is not a download. It is a
+**contract**: the `metrics/` config and log schemas, the `setup/paths.txt` map, and the user
+skills that assemble a panel (`skills/`, with the step map in `skills/README.md`). Pin one and
+you can say what your log was written against; upgrade and this file says what moved under you.
 
 Dates are the last commit in the release, not a publication date. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project uses
@@ -12,6 +12,50 @@ Dates are the last commit in the release, not a publication date. Format follows
 not against the prose.
 
 ## [Unreleased]
+
+### Changed (docs)
+
+- **The README and `docs/start/` lead with the sentence to give your agent, and name the skill.** The manual steps are in a "Do it by hand" block, with the same commands and outputs. The two paste-in prompts are gone, and the four user skills replace the setup prompt as a contract. `tests/fixtures/old-readme-prompts.md` keeps the old text for the step map test. This text ships after esc 0.2.0, because the `bw-new-project` skill needs esc 0.2.0 or later. The seat token advice changed: keep each token in the OS keychain or a mode-600 file that the shell profile reads, never in the profile itself. The new-project block points to the `bw-new-project` skill. `bw-setup` asks whether to keep `updates.self_update` on, because `bw start` then pulls new code and skills with no review.
+
+### Changed (pack export)
+
+- **`bw pack export` now edits `pack.json`.** It owns the catalog entries with `"owner": "bw"`. esc 0.2.0 keeps the field and never renders it. The export changes only the `version` value and its own entries, and keeps every other byte. A first export appends bw's entries at the end of the catalog. An export with no seats is refused, also when the config has leads, so the entries stay. The export refuses a pack directory with `pack.yaml`, a BOM, duplicate keys, keys esc does not know at the top level or in a catalog entry, a lone surrogate, owned entries that are not in one run, and a catalog entry that shares a bw entry's name. On the first export only (while no entry has `"owner": "bw"`), it warns about an entry that looks like an old bw entry: one with no owner, or one whose owner is not `bw`. A pack that still has `pack.yaml`: convert it with esc's "Converting from YAML" guide, delete `pack.yaml`, and add `"owner": "bw"` to each entry that sat between the old markers. Release order: esc 0.2.0 ships first. bw does not check the esc version.
+- **`bw pack export` refuses an owned run that holds one name twice**, with one line that quotes the name. Two `"owner": "bw"` entries with the same name folded into one when bw compared the run, so the rewrite dropped one in silence.
+- **The wrong-name and name-collision errors of `bw pack export`** quote the name, so a name with a line break stays on one line.
+
+### Fixed (setup scripts and loaders)
+
+- **`setup/backup.sh` and `setup/restore.sh` normalize every listed path** before any check or write. Repeated slashes collapse and trailing slashes go. A trailing slash made a restore delete through a symlink into its target, outside the home directory. A doubled slash slipped past the reserved `.bw-backup/` check. Both scripts refuse a path that names the home directory or a folder that contains it, with HOME normalized the same way (exit 2). `restore.sh` checks the whole manifest before its safety backup, with the same reserved-name check as `backup.sh`.
+- **Every sort by `ts` uses one rule** (`summary.ts_key`): the summary's disputes, findings, and markers, `metrics/watches.py`, the dashboard, and `bw pack export`. A log that holds a number `ts` beside a string `ts` made the dashboard and the watches raise `TypeError`. The dashboard also shows the date of a number `ts`.
+- **`bw live` never counts a usage row whose `dir` holds a NUL byte** (`lead/live.py`), on Python 3.9 too. 3.9's `os.path.realpath` returns such a path instead of raising, so the row counted as inside the worktree.
+- **An integer over 4300 digits** in the config, a log line, or a `config_diff.py` input is now a one-line error or a skipped-line warning, on every Python version, not a traceback.
+- **`bw setup skills` and `bw setup commands`** print one `cannot write` line and exit 1 when the state directory cannot hold the lock. `bw setup commands` refuses a symlink at `bin/<name>`, also one that points into the clone, as `bw setup skills` does for a skill.
+- **`setup/backup.sh` and `setup/restore.sh` refuse a relative path** (exit 2, before any write). A listed or manifest path must start with `~/` or `/`. Before, `relfile` or `~name/x` resolved against the current directory, so a backup copied from it and a restore could write into it.
+- **`setup/backup.sh` refuses two listed paths where one is inside the other** (exit 2, before any write), such as `~/foo` and `~/foo/bar`. The check goes by whole path component, so `~/foo` and `~/foobar` still pass. Before, the second copy landed inside the first.
+- **`setup/restore.sh` stops with a clear line when its safety backup fails.** It prints `the safety backup of the current state failed, so nothing was restored:` with the reason from `backup.sh`, and exits 1. Before, the failure ended the script with no message. A dry run now takes the same step as `backup.sh --dry-run`, so it shows that failure before a real restore.
+- **`setup/backup.sh` copies a path once** when two list lines name it (for example `~/foo` and the same path written in full). It refuses two different paths that map to one backup path (exit 2, before any write).
+
+### Added (skills)
+
+- **User skills** `bw-setup`, `bw-new-project`, `bw-configure`, and `bw-maintain` in `skills/`, with `skills/README.md` (the step map). The skills carry the setup contract.
+
+- **The user skills after the phase 2 review.** `bw-new-project` snapshots the work tree from the file system (`git ls-files` with the file system monitor and the untracked cache off), never with `git add` or `git status`, so a planted clean filter or fsmonitor hook cannot run and nothing is written to the object store. The first part records modes, `HEAD`, the refs, and the per-worktree git dir. It checks the fresh run before the resumed run starts, refuses a linked worktree of the clone, needs esc 0.2.0 or later (`esc version`), backs up `.escapement`, shows what esc wrote and waits for a yes, and makes the empty first commit only after the step 2 yes. A new pack repo outside the project needs its own yes on the path and the file list. The snapshot stops first when any path holds a newline, because a manifest line cannot hold it. A `find` pass records a FIFO, a socket, or a device in the work tree by type and name. `git init` and the branch wait for their yes. `bw-setup` checks git 2.31, rsync, and gh, drafts and checks the config before it goes live, and checks `bw setup` by its exit code. All four skills decide a seat pass by the exit code, the recorded pass line, and the verified flag, and never print a whole config, a settings file, or a seat transcript. `bw-configure` treats a `cockpit.port` change as a roster change. `bw-maintain` runs `bw start --dry-run` itself, shows the diff stat of the whole update and the full diff of every path except `docs/` and `tests/`, and stops on a new symlink or a mode change under `skills/`.
+
+- **Maintainer skills** `bw-regen-docs`, `bw-privacy-check`, and `bw-test`, in `.claude/skills/` only (for agents that maintain this repo; `bw setup skills` does not link them). The skill lint covers them.
+
+- **`clone.txt` in each backup.** `setup/backup.sh` writes `clone.txt` (root, commit, dirty) when it runs from a balancewheel clone with git. `setup/restore.sh` prints the command that returns the skills to that commit and never changes the checkout. `backup.sh --help` and `restore.sh --help` now print the whole header.
+
+- **`bw setup commands [--check]`** (`lead/setuplinks.py`): links `bw` and `bw-statusline` from the clone into `~/.local/bin`; refuses a file or a link it did not make (a different program named `bw`), a symlinked parent, and a command that leaves the clone; shares the `links.json` record with `bw setup skills`. Replaces the two `ln -sf` lines in the Quick start. `setup/paths.txt` adds `~/.local/bin/bw` and `~/.local/bin/bw-statusline`.
+
+- **`bw setup skills [--check]`** (`lead/setuplinks.py`): one link per skill into `~/.claude/skills` and `~/.agents/skills`; refuses a real directory, a foreign link, a symlinked parent, and a skill that leaves the clone; removes only links it recorded in `state_dir/links.json`. `setup/paths.txt` adds `~/.agents/skills`.
+
+- **`log.py config --warnings` and `--get KEY`, and `metrics/config_diff.py`.** A skill checks a config without printing it: `--warnings` prints only the warnings (the exit code is unchanged), and `--get` prints one path value (`state_dir`, `metrics_log`, `path`, `commands_dir`, `bin_dir`). `config_diff.py OLD NEW` prints the key paths that differ between two configs, never a value. A config can hold a key or a token, and an agent's output is a transcript.
+
+### Added (CI and tests)
+
+- **CI** (`.github/workflows/ci.yml`): the suite on Ubuntu and macOS with Python 3.9 and the newest, a `privacy` job, and a weekly `fuzz-weekly` job (new random seed, `BW_FUZZ_ITERATIONS=5000`) that opens an issue on failure. Pull requests and pushes pin `BW_FUZZ_SEED=20261127`.
+- **Seeded randomized tests** (`tests/test_fuzz_*.py`, `tests/fuzzing.py`) for the store, the config loader, `panel/merge.py`, the guard, and the `pack.json` scan in `packs/export.py`. `BW_FUZZ_SEED` replays a run; `BW_FUZZ_ITERATIONS` (default 300) sets its length.
+- **The privacy check** (`tests/privacy_check.py`): home-path, temp-path, email, log-shape, and private-term rules. Private terms are stored only as SHA-256 digests in `tests/privacy_terms.sha256`; `--hash TERM` makes one. Allow entries in `tests/privacy_allow.txt` are bound to path, rule, and line hash. The home-path rule also catches a home in a URL (`file:///Users/<n>`), the macOS firmlink (`/System/Volumes/Data/Users/<n>`), and a Windows home in any case or JSON-escaped (`C:\\Users\\<n>`). A tracked symlink is scanned by its target text, never followed. Only `tests/fixtures/` is exempt from the log-shape rule. `--hash` refuses a term with any separator, and with `--files` only the scanned paths' allow entries can be stale.
 
 ### Added (schema 3)
 
@@ -456,6 +500,18 @@ not against the prose.
 
 ### Fixed
 
+- **Config errors never print a value** (`metrics/config.py`). An error line names the key path and the rule. Before, many lines printed the value with `!r`, so a token pasted into the wrong field reached the terminal and an agent's output. `backup.sh` also refuses a listed path with a `.` or `..` component.
+- **Security: `setup/restore.sh` never writes through a symlink at the target** (`setup/restore.sh`). It copied onto a link at the target, such as `~/.local/bin/bw`, and so wrote into the clone. It now removes the target entry first, whether a file, a directory, or a link. `backup.sh` and `restore.sh` now count a dangling symlink as present, so they back it up and restore it.
+- **A backup keeps its own files in `.bw-backup/`** (`setup/backup.sh`, `setup/restore.sh`). `manifest.txt`, `paths.txt`, `clone.txt`, and the safety mark were at the top of the backup, where a path from `paths.local.txt` such as `~/clone.txt` could overwrite them. `backup.sh` refuses a listed path that maps into `.bw-backup/`, with exit 2, before it copies anything. `restore.sh` still reads a backup in the old layout.
+- **`bw setup skills` refuses any symlink in a source skill, and a dangling skill link** (`lead/setuplinks.py`). A link inside a skill was allowed while it pointed into the clone, and the files behind a directory link were never checked. A link at `skills/<name>` that points at nothing was skipped in silence. Both setup commands now read and write `links.json` under the state dir's lock.
+- **The config loader reads more broken files as one config error** (`metrics/config.py`, `metrics/store.py`). A file that is not UTF-8, or JSON nested too deep, was a traceback. Each is now one `config error:` line with exit 2. A `budget_usd_month` of `Infinity` loaded before and is now refused. A metrics log line nested too deep is skipped with a warning. The config fuzz also starts from `balancewheel.example.json`.
+- **The privacy check fails on a bad list line** (`tests/privacy_check.py`). A terms line that is not a 64-hex digest, and an allow line that is not `<path>  <rule>  <64-hex hash>`, exit 2. Before, the check skipped them, so a typo turned a private term off. The home-path rule also catches `C:/Users/<n>`. `--files` paths are named relative to the repo root, so `./x` and an absolute path match their allow entries.
+- **The usage map joins a wrapped comment in `setup/paths.txt`** (`docs/usage-map/generate.py`). A path's description was the last line of its comment only.
+- **Security: `eval`, `trap`, and `alias` text that does not lex is a rule ask** (`lead/guard/rules.py`). It was gray before, so a judge could lift it. It is now `ask:bw-env`. A comparison of every decision in the guard tests, the eval set, and the fuzz corpus (seed 20261127, 3000 iterations) found no other change.
+- **Security: a NUL byte in a shell command never weakens the guard's decision** (`lead/guard/rules.py`). Bash drops NUL bytes from script input, so under stdin transport `rm -rf \x00/` runs as `rm -rf /`, and `cat \x00~/.ssh/id_rsa` reads a secret. Before, the lexer saw a different word and the guard allowed both. Now `_shell` judges two readings of a command that holds a NUL: every NUL removed (bash reading a script) and the text up to the first NUL (an argv string). It returns the stronger decision, and never less than `ask` with rule `ask:nul-byte`, source `rule`, which the judge cannot lift. A specific rule of equal rank wins over that floor, and a block stays a block: `cat ~/.ssh/id\x00` gives `block:secret-path`, and `rm -rf \x00/` gives `ask:rm-outside`. This also covers a NUL in a glob word, which made `decide()` raise `ValueError` from `glob` (`ls \x00/*` now gives `ask:nul-byte`). Found by the seeded randomized tests.
+- **The config loader refuses a wrong type in one line** (`metrics/config.py`). A list or object where a name or an enum value belongs (`runtime`, `effort`, `tier`, a plan, lead, or profile name, `autonomy`, a guard or triage mode, `depth`, `router`, and more) raised `TypeError`, and `metrics/log.py config` printed a Traceback. Every such check now tests the type first, so the result is a one-line `ConfigError` and exit 2. A key or seat name with a newline or control character is now shown with `repr` in the message, so an error stays on one line. Found by the seeded randomized tests.
+- **The metrics store skips a record whose fields have the wrong type** (`metrics/store.py`). A panel whose `ts` was an object or list, or a `panel-amend` whose `panel_id` or `panel_ts` was one, made `load()` raise `TypeError`. It now skips that record with one warning, as it does for an unparseable line. A `panel-amend` is tested only on the key its lookup uses: a good `panel_id` attaches whatever its `panel_ts`, and a bad `panel_id` falls back to `panel_ts` with one warning. A number `ts` (epoch seconds from other setups) is still kept. A panel whose `disputes` is a true number or boolean (`5` made `list()` raise) is skipped the same way. A false value (`0`, `""`, `{}`, `false`) still reads as no disputes, and a string or object reads as no disputes with one warning, where before it split into characters or keys. A panel_run with a list or object `panel_id` now warns too. The same holds for a watch, watch-update, session, or panel_run event whose id is a list or object. Found by the seeded randomized tests.
+- **The config loader refuses a duplicate key** (`metrics/config.py`). A config with the same key twice in one object (top level or nested) loaded before, with the last value winning in silence. It now fails with `duplicate key '<name>'`, and `metrics/log.py config` exits 2. Remove the repeated key to load again.
 - **The attack scripts import bw's own code, never the caller's directory** (`lead/verify.py`,
   `tests/attack/guard_attack.sh`, `tests/attack/lead_containment.sh`, `tests/attack/seat_readonly.sh`). Security
   fix. `python3 -m` puts the current directory before `PYTHONPATH`, so an attack script started from a directory
@@ -510,7 +566,6 @@ not against the prose.
   list, so the first prompt follows a `--`. Claude Code has no containment key of its own, but the pi and Kimi
   containment keys and the guard keys include a hash of `lead/runtimes.py`, so those runtimes re-run their attack
   tests once.
-
 - **`bw pack export` reads more real packs and refuses more broken ones** (`packs/export.py`, `bin/bw`).
   A policy with `<` and `>` passes (`x<y and z>w`, `List<String>`); only a whole token such as
   `<seat policy>` or `TODO` is a placeholder. A ts may be a number in one log and a string in another. A

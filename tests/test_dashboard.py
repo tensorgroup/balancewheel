@@ -1,4 +1,5 @@
-import json, os, sys, tempfile, unittest
+import io, json, os, sys, tempfile, unittest
+from contextlib import redirect_stdout
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -122,9 +123,15 @@ class Render(unittest.TestCase):
             os.environ["BALANCEWHEEL_METRICS_LOG"] = str(FX / "modern.jsonl")
             os.environ["BALANCEWHEEL_CONFIG"] = str(FX / "config.json")
             try:
-                self.assertTrue(Path(dashboard.main(["--out", "d.html"])).exists())
+                self.assertTrue(Path(quiet_main(["--out", "d.html"])).exists())
             finally:
                 del os.environ["BALANCEWHEEL_METRICS_LOG"]; del os.environ["BALANCEWHEEL_CONFIG"]; os.chdir(cwd)
+
+
+def quiet_main(argv):
+    """dashboard.main prints the path it wrote; keep it out of the test output."""
+    with redirect_stdout(io.StringIO()):
+        return dashboard.main(argv)
 
 
 class Main(unittest.TestCase):
@@ -133,7 +140,7 @@ class Main(unittest.TestCase):
             os.environ["BALANCEWHEEL_METRICS_LOG"] = str(FX / "modern.jsonl")
             os.environ["BALANCEWHEEL_CONFIG"] = str(FX / "config.json")
             try:
-                out = dashboard.main(["--state-dir", tmp])
+                out = quiet_main(["--state-dir", tmp])
             finally:
                 del os.environ["BALANCEWHEEL_METRICS_LOG"]; del os.environ["BALANCEWHEEL_CONFIG"]
             self.assertTrue(Path(out).exists())
@@ -145,7 +152,7 @@ class Main(unittest.TestCase):
             os.environ["BALANCEWHEEL_METRICS_LOG"] = str(FX / "modern.jsonl")
             os.environ["BALANCEWHEEL_CONFIG"] = str(FX / "config.json")
             try:
-                out = dashboard.main(["--state-dir", tmp])
+                out = quiet_main(["--state-dir", tmp])
             finally:
                 del os.environ["BALANCEWHEEL_METRICS_LOG"]; del os.environ["BALANCEWHEEL_CONFIG"]
             html = Path(out).read_text()

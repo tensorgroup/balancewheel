@@ -21,6 +21,25 @@ commands, launchd sync, local dashboard). Goals of this phase:
   subscription route that exists only from a given pi version) to learn where the
   abstraction seams actually are.
 
+Codex seat: a reviewed repo's `.agents/skills` can load into a Codex seat (2026-11-27).
+Codex reads `.agents/skills` in a repo. `CODEX_PROJECT_CODE` in `seats/adapters.py` does not list
+that path, so a repo that has it is not refused. The fix adds `.agents/skills` to
+`CODEX_PROJECT_CODE`, or covers it with an ignore flag. Either way the fix changes every Codex seat
+key. It needs a fresh `bw seat verify` and an attack proof on a fresh session and on a resumed
+session. Maintainer skills in this repo stay in `.claude/skills/` until this is done.
+
+User-level skills reach blind seats too (2026-11-28). Codex and pi seats run with the real HOME.
+`bw setup skills` fills `~/.agents/skills` with the user skills, so those skills can load into a
+blind Codex seat. A pi seat passes `--no-skills`. The attack proof must still show that a pi seat
+loads neither `~/.agents/skills` nor a repo's `.agents/skills`, because `PI_PROJECT_CODE` in
+`seats/adapters.py` does not list `.agents/skills` either. The fix for both runtimes changes their
+seat keys, so it needs the same fresh verification as the Codex fix above.
+
+Signed tags (deferred, 2026-11-27). Balancewheel publishes no binaries, and users install by
+`git clone`. When the repo tags releases, sign each tag with an SSH key. The `bw-setup` skill then
+runs `git verify-tag` before it links `bw`. The source is "What does not apply, and why" in the
+[skill-first setup spec](superpowers/specs/2026-11-27-skill-first-setup-design.md#what-does-not-apply-and-why).
+
 ## Extraction criteria (all must hold before code lands here)
 
 1. Design unchanged for ~a month of real use.
@@ -31,11 +50,11 @@ commands, launchd sync, local dashboard). Goals of this phase:
 3. Clean-room rewrite: no personal paths, secrets layout, private sources, or
    employer/project references. Migration of existing files is forbidden (privacy
    firewall).
-4. A second user (not the author) has run the setup from README alone.
+4. A second user (not the author) has run the setup from the README and the skills alone.
 
 ## Planned shape
 
-As of 2026-11-24 every directory below has landed (see the amendments). The list stays as the
+As of 2026-11-27 every directory below has landed (see the amendments). The list stays as the
 record of what each one owns.
 
 - `seats/` — a Python runner behind `bw seat`: headless argv per runtime, the brief,
@@ -48,13 +67,13 @@ record of what each one owns.
 - `setup/` — *(landed 2026-09-16, ahead of the gate: it is install hygiene, not the
   seat implementation)* the list of home-directory paths a setup touches, and the
   backup/restore scripts around it.
-- `packs/` — the export of one marked catalog block in esc's `model-seats` pack (the governance
+- `packs/` — the export of the catalog entries marked `"owner": "bw"` in esc's `model-seats` pack (the governance
   hand-off: balancewheel generates and justifies policy; esc distributes it). The first
   pack, `model-seats`, shipped in esc's `examples/packs/` on 2026-09-16, written by hand
   from this repo's seat policy: duties per seat, the substance bar, wall-clock
   caps, mandatory logging, and a re-promotion criterion for any seat demoted on evidence, with the models behind
   the seats a dated catalog roster (the 2026-08-25 draft that named stealth ids was
-  superseded). `packs/` is the export of one marked catalog block (`bw pack export`, landed 2026-11-22); the
+  superseded). `packs/` is the export of the bw-owned catalog entries (`bw pack export`, landed 2026-11-22); the
   changelog bullet is printed for the user to paste, because esc owns its changelog. A pack that also carries the
   panel protocol as a skill makes the user-level copy redundant in governed repos; esc
   already reports that overlap as an informational duplicate.
@@ -79,7 +98,7 @@ is synthetic. Criterion 4 still gates the first tagged release that calls the ex
 
 The "Planned shape" bullets above changed in the same commit. `seats/` is a Python runner behind
 `bw seat`, not a wrapper generator. `panel/` is templates plus the mechanics code. `packs/` is the
-export of one marked catalog block.
+export of the bw-owned catalog entries.
 
 ## Non-goals
 

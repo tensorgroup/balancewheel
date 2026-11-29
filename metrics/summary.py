@@ -11,7 +11,7 @@ VERDICTS = ("confirmed", "partial", "refuted")
 
 
 def _panels(data):
-    return sorted(data["panels"], key=lambda p: p["ts"] or "")
+    return sorted(data["panels"], key=lambda p: ts_key(p.get("ts")))  # bw pack export reaches it with mixed ts
 
 
 def _num(v):
@@ -90,13 +90,13 @@ def disputes(data):
     return [{"ts": p["ts"], "panel_id": p["id"], "target": p["target"], "summary": d.get("summary"),
              "challenger": d.get("challenger"), "proposals": d.get("proposals") or {}, "winner": d.get("winner"),
              "reason": d.get("reason")}
-            for p in sorted(data["panels"], key=lambda p: p["ts"] or "", reverse=True) for d in p["disputes"]]
+            for p in sorted(data["panels"], key=lambda p: ts_key(p["ts"]), reverse=True) for d in p["disputes"]]
 
 
 def findings(data):
     return [{"panel_id": p["id"], "ts": p["ts"], "target": p["target"], "kind": p["kind"], "seats": list(p["seats"]),
              "rows": [f for f in p["findings_detail"] if isinstance(f, dict)] if isinstance(p["findings_detail"], list) else []}
-            for p in sorted(data["panels"], key=lambda p: p["ts"] or "", reverse=True)]
+            for p in sorted(data["panels"], key=lambda p: ts_key(p["ts"]), reverse=True)]
 
 
 def markers(data):
@@ -113,7 +113,7 @@ def markers(data):
             to = e.get("to")
             out.append({"ts": e.get("ts"), "kind": "lead", "project": e.get("project"),
                         "lead": to.get("lead") if isinstance(to, dict) else None, "reason": e.get("reason")})
-    return sorted(out, key=lambda m: m["ts"] or "")
+    return sorted(out, key=lambda m: ts_key(m["ts"]))
 
 
 def watches(data):
@@ -128,6 +128,15 @@ def _parse(ts):
         except (TypeError, ValueError):
             pass
     return None
+
+
+def ts_key(ts):
+    """A ts in one comparable form: epoch seconds for a number or a store timestamp, 0 for anything else.
+    Logs from other setups may hold either, and a str never compares with an int. Every sort by ts uses it."""
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        return float(ts)
+    t = _parse(ts)
+    return t.timestamp() if t else 0.0
 
 
 def _minutes(s):

@@ -1,4 +1,4 @@
-"""export.py — owns the `model-seats` catalog block: the entries bw writes between the pack's markers.
+"""export.py: owns the catalog entries marked `"owner": "bw"` in the `model-seats` pack.json.
 
 Pure functions over the resolved config and `store.load()` output. An entry is `{name, status, notes}`.
 Numbers count only the panels where the seat ran its current model. Entries carry no target, finding
@@ -9,11 +9,13 @@ import json
 import os
 import re
 import tempfile
+from typing import List, NamedTuple, Optional, Tuple
 
 from lead import handoff
 from lead import paths  # noqa: F401  (puts metrics/ on sys.path)
 from lead import quota
 from seats import verify
+from config import json_int  # noqa: E402  (a parameter named config shadows the module everywhere else)
 import store  # noqa: E402
 import summary  # noqa: E402
 
@@ -30,7 +32,7 @@ def exported_seats(config):
 
 def model_panels(panels, seat, model):
     """Every panel, sorted by `ts`, where the seat ran `model`. A model that returns keeps its earlier panels."""
-    return sorted((p for p in panels if p["seats"].get(seat) == model), key=lambda p: p["ts"] or "")
+    return sorted((p for p in panels if p["seats"].get(seat) == model), key=lambda p: summary.ts_key(p.get("ts")))
 
 
 def _first_lead_runtime(config):
@@ -150,6 +152,8 @@ def entries(config, data, state):
     """Seat entries, then lead entries. A name two entries share gets a distinguisher; one that still
     collides is refused, because `bump_kind` and `bullet` key by name."""
     seats = exported_seats(config)
+    if not seats:  # lead entries alone are no model-seats export
+        raise PackError("no enabled seats in a profile checkpoint or the reserved tier; nothing written")
     _check_policies(config, seats)
     items = []
     for s in seats:
@@ -168,148 +172,309 @@ def entries(config, data, state):
         if e["name"] in owner:
             first = seat or owner[e["name"]]
             hint = f"set seats.{first}.title on one" if first else "give the leads different plans or models"
-            raise PackError(f"two catalog entries would be named {e['name']}; {hint}")
+            raise PackError(f"two catalog entries would be named {e['name']!r}; {hint}")
         owner[e["name"]] = seat
         out.append(e)
     return out
 
 
-# ---- the pack text: markers, render, version bump, bullet -------------------------------------
+# ---- the pack manifest: owned entries, version bump, bullet ----
 
-MARK_BEGIN = "# bw:catalog:begin"
-MARK_END = "# bw:catalog:end"
 PACK_NAME = "model-seats"
-MARKER_HELP = (f"The pack has no bw catalog block. Put `{MARK_BEGIN}` and `{MARK_END}` "
-               "around the catalog entries bw will own.")
+PACK_FILE = "pack.json"
+OLD_PACK_FILE = "pack.yaml"
+ESC_MIN_VERSION = "0.2.0"
+OWNER = "bw"
+CATEGORY = "model-seat"
+# esc's key sets (internal/pack/pack.go): the manifest's top level and one catalog entry
+TOP_KEYS = ("schema", "name", "version", "description", "notes", "rules", "skills", "mcp", "catalog", "constraints",
+            "update_check", "reporting", "custom_targets")
+ENTRY_KEYS = ("name", "category", "status", "notes", "owner")
+_SURROGATE = re.compile("[\ud800-\udfff]")
+_SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_STALE_CATEGORIES = ("model-seat", "lead")
 
-_BEGIN = re.compile(r"^([ \t]*)" + re.escape(MARK_BEGIN) + r"[ \t]*\r?$", re.M)
-_END = re.compile(r"^[ \t]*" + re.escape(MARK_END) + r"[ \t]*\r?$", re.M)
-_CATALOG = re.compile(r"^catalog:([^\r\n]*)", re.M)
-_TOP_KEY = re.compile(r"^[^\s#-][^:\r\n]*:", re.M)  # a top-level mapping key: column 0, not a comment or item
-_NAME = re.compile(r"^name:[ \t]*(.*?)[ \t]*\r?$", re.M)
-_VERSION_LINE = re.compile(r"^version:", re.M)
-_VERSION = re.compile(r"^version:[ \t]*([\"']?)(\d+)\.(\d+)\.(\d+)\1(?:[ \t]+#.*)?[ \t]*\r?$", re.M)
-_ITEM = re.compile(r"^- name:[ \t]*(.*)$")
-_FIELD = re.compile(r"^(category|status|notes):[ \t]*(.*)$")
+
+def _pairs(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise PackError(f"pack.json has the key {key!r} twice in one object; esc refuses duplicate keys")
+        out[key] = value
+    return out
 
 
-def pack_name(text):
-    m = _NAME.search(text)
-    if not m:
+def _constant(literal):
+    raise PackError(f"pack.json holds {literal}, which is not JSON; esc refuses it")
+
+
+def _int(digits):
+    try:
+        return json_int(digits)
+    except ValueError as e:
+        raise PackError(f"pack.json holds {e}; bw cannot read it") from None
+
+
+def _check_surrogates(doc):
+    """Every key and string, with an explicit stack: a deep document must not recurse."""
+    stack = [doc]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            for k, v in value.items():
+                stack.append(k)
+                stack.append(v)
+        elif isinstance(value, list):
+            stack.extend(value)
+        elif isinstance(value, str) and _SURROGATE.search(value):
+            raise PackError("pack.json holds a lone surrogate escape (\\ud800 to \\udfff); "
+                            "esc reads it as U+FFFD, so fix the text")
+
+
+def _check_keys(obj, known, where):
+    folded = {k.casefold(): k for k in known}
+    for key in obj:
+        if key in known:
+            continue
+        match = folded.get(key.casefold())
+        if match is not None:
+            raise PackError(f"pack.json has the key {key!r} {where}, a case variant of {match!r}; esc refuses it")
+        raise PackError(f"pack.json has the key {key!r} {where}, which esc does not know; esc would refuse the pack")
+
+
+def load_pack(text):
+    """Validation only: the result is never written back."""
+    try:
+        doc = json.loads(text, object_pairs_hook=_pairs, parse_constant=_constant, parse_int=_int)
+    except json.JSONDecodeError as e:
+        raise PackError(f"pack.json is not valid JSON (line {e.lineno}, column {e.colno}): {e.msg}") from None
+    except RecursionError:
+        raise PackError("pack.json is nested too deep") from None
+    except ValueError as e:
+        raise PackError(f"pack.json could not be read: {e}") from None
+    if not isinstance(doc, dict):
+        raise PackError("pack.json must hold one JSON object")
+    _check_surrogates(doc)
+    _check_keys(doc, TOP_KEYS, "at the top level")
+    catalog = doc.get("catalog")
+    if isinstance(catalog, list):
+        for i, item in enumerate(catalog):
+            if isinstance(item, dict):
+                _check_keys(item, ENTRY_KEYS, f"in catalog entry {i + 1}")
+    return doc
+
+
+class Spans(NamedTuple):
+    version: Tuple[int, int]
+    catalog: Optional[Tuple[int, int]]
+    items: List[Tuple[int, int]]
+
+
+_SCAN_DISAGREES = "internal error: the pack.json scan disagrees with the JSON parser; nothing written"
+_WS = " \t\r\n"
+_LITERAL_END = ",]}" + _WS
+
+
+def _string_end(text, i):
+    """One past the closing quote of the string that opens at `text[i]`."""
+    j = i + 1
+    while True:
+        k = text.find('"', j)
+        if k < 0:
+            raise PackError(_SCAN_DISAGREES)
+        slashes = 0
+        while text[k - 1 - slashes] == "\\":
+            slashes += 1
+        if slashes % 2 == 0:
+            return k + 1
+        j = k + 1
+
+
+def scan(text):
+    """The spans of the top-level `version` value, the top-level `catalog` array, and each of its items.
+    Precondition: `load_pack(text)` succeeded. One pass with an explicit stack; offsets are str indices."""
+    # a frame: [kind, start, expect_key, key]; kind is "{" or "["
+    stack, top_keys = [], []
+    version = catalog = None
+    items = []
+    n, i = len(text), 0
+
+    def done(start, end):
+        nonlocal version, catalog
+        if len(stack) == 1 and stack[0][0] == "{":
+            if stack[0][3] == "version":
+                version = (start, end)
+            elif stack[0][3] == "catalog":
+                catalog = (start, end)
+        elif len(stack) == 2 and stack[0][0] == "{" and stack[0][3] == "catalog" and stack[1][0] == "[":
+            items.append((start, end))
+
+    while i < n:
+        c = text[i]
+        if c in _WS or c == ":":
+            i += 1
+        elif c == ",":
+            if stack and stack[-1][0] == "{":
+                stack[-1][2] = True
+            i += 1
+        elif c in "{[":
+            stack.append([c, i, c == "{", None])
+            i += 1
+        elif c in "}]":
+            if not stack:
+                raise PackError(_SCAN_DISAGREES)
+            start = stack.pop()[1]
+            i += 1
+            done(start, i)
+        elif c == '"':
+            j = _string_end(text, i)
+            if stack and stack[-1][0] == "{" and stack[-1][2]:
+                key = json.loads(text[i:j])
+                stack[-1][2], stack[-1][3] = False, key
+                if len(stack) == 1:
+                    top_keys.append(key)
+            else:
+                done(i, j)
+            i = j
+        else:
+            j = i
+            while j < n and text[j] not in _LITERAL_END:
+                j += 1
+            done(i, j)
+            i = j
+    if stack or top_keys != list(load_pack(text)) or version is None:
+        raise PackError(_SCAN_DISAGREES)
+    return Spans(version, catalog, items)
+
+
+def pack_name(doc):
+    name = doc.get("name")
+    return name if isinstance(name, str) else None
+
+
+def find_version(doc):
+    if "version" not in doc:
+        raise PackError("The pack needs exactly one top-level `version` key.")
+    v = doc["version"]
+    if not isinstance(v, str) or not _SEMVER.fullmatch(v):
+        raise PackError("The pack `version` is not in the form X.Y.Z.")
+    return tuple(int(p) for p in v.split("."))
+
+
+def _catalog(doc):
+    if "catalog" not in doc:
+        raise PackError('The pack has no top-level "catalog" array. Add "catalog": [] and run bw pack export again.')
+    catalog = doc["catalog"]
+    if not isinstance(catalog, list):
+        raise PackError("The pack `catalog` is not a list.")
+    for i, item in enumerate(catalog):
+        if not isinstance(item, dict):
+            raise PackError(f"catalog entry {i + 1} is not an object")
+    return catalog
+
+
+def find_owned(doc):
+    """The slice `start:end` of `doc["catalog"]` that bw owns, or None when no entry is owned."""
+    owned = [i for i, item in enumerate(_catalog(doc)) if item.get("owner") == OWNER]
+    if not owned:
         return None
-    value = m.group(1)
-    quoted = re.match(r"([\"'])(.*?)\1(?:[ \t]+#.*)?$", value)
-    if quoted:
-        return quoted.group(2)
-    return re.split(r"[ \t]+#", value, maxsplit=1)[0].strip()
+    if owned[-1] - owned[0] + 1 != len(owned):
+        raise PackError('The catalog entries with "owner": "bw" are not next to each other. Keep them in one run.')
+    return owned[0], owned[-1] + 1
 
 
-def find_block(text):
-    """(start, end, indent): the offsets strictly between the begin line and the end line."""
-    begins, ends = list(_BEGIN.finditer(text)), list(_END.finditer(text))
-    if not begins or not ends:
-        raise PackError(MARKER_HELP)
-    if len(begins) > 1 or len(ends) > 1:
-        raise PackError(f"The pack has more than one `{MARK_BEGIN}` or `{MARK_END}` line. Keep one of each.")
-    begin, end = begins[0], ends[0]
-    if end.start() < begin.start():
-        raise PackError(f"`{MARK_END}` comes before `{MARK_BEGIN}`. Swap the two lines.")
-    catalog = _CATALOG.search(text)
-    if not catalog or catalog.start() > begin.start():
-        raise PackError(f"No top-level `catalog:` line comes before `{MARK_BEGIN}`. Put the markers inside `catalog:`.")
-    if re.split(r"[ \t]+#", catalog.group(1), maxsplit=1)[0].strip():
-        raise PackError("The `catalog:` line has a value on the same line. Put the catalog entries on the lines below it.")
-    if _TOP_KEY.search(text, catalog.end(), begin.start()):
-        raise PackError(f"A top-level key comes between `catalog:` and `{MARK_BEGIN}`. Put the markers inside `catalog:`.")
-    start = begin.end() + (1 if text[begin.end():begin.end() + 1] == "\n" else 0)
-    return start, end.start(), begin.group(1)
+def owned_entries(doc, run):
+    if run is None:
+        return []
+    out, names = [], set()
+    for i in range(*run):
+        item = doc["catalog"][i]
+        for key in ("name", "category", "status", "notes"):
+            if key in item and not isinstance(item[key], str):
+                raise PackError(f"catalog entry {i + 1} has \"owner\": \"bw\" and a {key!r} that is not a string")
+        # Two owned entries with one name would fold into one when bw compares the run, and the rewrite would
+        # drop one of them in silence. repr keeps a name from the pack on one line.
+        name = item.get("name", "")
+        if name in names:
+            raise PackError(f'the catalog entries with "owner": "bw" hold the name {name!r} twice; '
+                            "delete one and run bw pack export again")
+        names.add(name)
+        # a missing category is a change bw must write, so it is None here, never the default
+        out.append({"name": item.get("name", ""), "category": item.get("category"),
+                    "status": item.get("status", ""), "notes": item.get("notes", "")})
+    return out
 
 
-def find_version(text):
-    """(start, end, (X, Y, Z)): the offsets of the version number only."""
-    if len(_VERSION_LINE.findall(text)) != 1:
-        raise PackError("The pack needs exactly one top-level `version:` line.")
-    m = _VERSION.search(text)
-    if not m:
-        raise PackError("The pack `version:` line is not in the form X.Y.Z.")
-    return m.start(2), m.end(4), tuple(int(m.group(i)) for i in (2, 3, 4))
+def stale_names(doc):
+    """Ruling P7: hand entries that look like bw entries from before pack.json."""
+    catalog = doc.get("catalog")
+    if not isinstance(catalog, list):
+        return []
+    return [item["name"] for item in catalog if isinstance(item, dict) and "owner" not in item and _looks_like_bw(item)]
 
 
-def _newline(text, block_start):
-    return "\r\n" if text[max(block_start - 2, 0):block_start] == "\r\n" else "\n"
+def _looks_like_bw(item):
+    return (item.get("category") in _STALE_CATEGORIES and isinstance(item.get("name"), str)
+            and "(reference roster, " in item["name"])
 
 
-def _quoted(value):
-    """A one-line YAML double-quoted scalar: raw UTF-8, with the YAML line breaks escaped."""
-    text = json.dumps(value, ensure_ascii=False)
-    # YAML line breaks, DEL, and the C1 controls are not printable in YAML 1.2: escape them
-    return re.sub("[\u007f-\u009f\u2028\u2029]", lambda m: "\\u%04x" % ord(m.group()), text)
+def stale_warnings(doc):
+    """Ruling P7 and final P6: one warning per hand entry that looks like a bw entry, in catalog order. An entry
+    with an owner that is not bw (such as "balancewheel") gets its own warning: bw does not own it."""
+    catalog = doc.get("catalog")
+    if not isinstance(catalog, list):
+        return []
+    out = []
+    for item in catalog:
+        if not isinstance(item, dict) or not _looks_like_bw(item):
+            continue
+        if "owner" not in item:
+            out.append(stale_warning(item["name"]))
+        elif item["owner"] != OWNER:
+            out.append(foreign_warning(item["name"], item["owner"]))
+    return out
 
 
-def render(entries, indent, newline):
+# Names and owners come from the pack, which anyone can edit: repr keeps each message on one line.
+def stale_warning(name):
+    return (f'catalog entry {name!r} has no "owner": "bw" but looks like a bw entry from before pack.json; '
+            'mark it "owner": "bw" or delete it')
+
+
+def foreign_warning(name, owner):
+    return (f"catalog entry {name!r} looks like a bw entry, but its owner {owner!r} is not bw; bw does not own "
+            'this entry; set "owner": "bw" or rename it')
+
+
+def _json_str(s):
+    """One JSON string token, escaped as Go's encoder escapes it (raw UTF-8, U+2028 and U+2029 escaped)."""
+    return json.dumps(s, ensure_ascii=False).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def entry_object(e):
+    return {"name": e["name"], "category": CATEGORY, "status": e["status"], "notes": e["notes"], "owner": OWNER}
+
+
+def render_run(entries, indent, newline):
+    inner = indent + "  "
     out = []
     for e in entries:
-        out.append(f"{indent}- name: {_quoted(e['name'])}")
-        out.append(f"{indent}  category: model-seat")
-        out.append(f"{indent}  status: {e['status']}")
-        out.append(f"{indent}  notes: {_quoted(e['notes'])}")
-    return "".join(line + newline for line in out)
+        fields = [f"{inner}{_json_str(k)}: {_json_str(v)}" for k, v in entry_object(e).items()]
+        out.append("{" + newline + ("," + newline).join(fields) + newline + indent + "}")
+    return ("," + newline + indent).join(out)
 
 
-def _bad_line(n):
-    return PackError(f"line {n} inside the bw:catalog markers is not a one-line catalog field; "
-                     "bw owns this block — move hand-written entries outside the markers")
-
-
-_DQ = re.compile(r'("(?:[^"\\]|\\.)*")(?:[ \t]+#.*)?[ \t]*$')
-_SQ = re.compile(r"'((?:[^']|'')*)'(?:[ \t]+#.*)?[ \t]*$")
-
-
-def _value(raw, n):
-    """One scalar: double-quoted, single-quoted ('' is a quote), or plain; a trailing ` # comment` goes."""
-    if raw.startswith('"'):
-        m = _DQ.match(raw)
-        try:
-            return json.loads(m.group(1) if m else raw)
-        except json.JSONDecodeError:
-            raise _bad_line(n) from None
-    if raw.startswith("'"):
-        m = _SQ.match(raw)
-        if not m:
-            raise _bad_line(n)
-        return m.group(1).replace("''", "'")
-    if raw[:1] in ("|", ">"):
-        raise _bad_line(n)
-    return re.split(r"[ \t]+#", raw, maxsplit=1)[0].strip()
-
-
-def parse_block(block, first_line=1):
-    """The entries in the current block. `first_line` is the file line number of the block's first line."""
-    found, current = [], None
-    for i, line in enumerate(block.split("\n")):
-        n = first_line + i
-        s = line.rstrip("\r").strip()
-        if not s or s.startswith("#"):
-            continue
-        item, field = _ITEM.match(s), _FIELD.match(s)
-        if item:
-            current = {"name": _value(item.group(1), n), "status": "", "notes": ""}
-            found.append(current)
-        elif field and current is not None:
-            if field.group(1) != "category":
-                current[field.group(1)] = _value(field.group(2), n)
-        else:
-            raise _bad_line(n)
-    return found
+def _norm(e):
+    return e["name"], e.get("category", CATEGORY), e["status"], e["notes"]
 
 
 def bump_kind(old, new):
-    if old == new:
+    if [_norm(e) for e in old] == [_norm(e) for e in new]:
         return None
     if {e["name"] for e in old} != {e["name"] for e in new}:
         return "minor"
-    status = {e["name"]: e["status"] for e in old}
-    return "minor" if any(status[e["name"]] != e["status"] for e in new) else "patch"
+    before = {e["name"]: _norm(e) for e in old}
+    return "minor" if any(before[e["name"]][1:3] != _norm(e)[1:3] for e in new) else "patch"
 
 
 def next_version(version, kind):
@@ -317,21 +482,78 @@ def next_version(version, kind):
     return f"{major}.{minor + 1}.0" if kind == "minor" else f"{major}.{minor}.{patch + 1}"
 
 
+def _check_utf8(entries, text=None):
+    for e in entries:
+        for value in ([e["name"], e["notes"]] if text is None else [e["name"], e["status"], e["notes"]]):
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise PackError(f"the config text for catalog entry {ascii(e['name'])} holds a lone surrogate; "
+                                "fix the seat or lead text in the config") from None
+    if text is not None:
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            name = entries[0]["name"] if entries else ""
+            raise PackError(f"the config text for catalog entry {ascii(name)} holds a lone surrogate; "
+                            "fix the seat or lead text in the config") from None
+
+
+def _indent_at(text, pos):
+    """The whitespace between the line start and `pos`, or "" when other text comes first on the line."""
+    prefix = text[text.rfind("\n", 0, pos) + 1:pos]
+    return "" if prefix.strip(" \t") else prefix
+
+
+def _line_indent(text, pos):
+    line = text[text.rfind("\n", 0, pos) + 1:pos]
+    return line[:len(line) - len(line.lstrip(" \t"))]
+
+
 def rewrite(text, entries):
     """(new_text, old_version, new_version, old_entries). `new_version` is None when nothing changed."""
-    start, end, indent = find_block(text)
-    vstart, vend, version = find_version(text)
+    if not entries:
+        raise PackError("no seats or leads to export; nothing written")
+    _check_utf8(entries)
+    doc = load_pack(text)
+    version = find_version(doc)
     old_version = ".".join(str(p) for p in version)
-    if start <= vstart < end:
-        raise PackError("The `version:` line lies inside the bw:catalog markers. Move it outside.")
-    old = parse_block(text[start:end], first_line=text.count("\n", 0, start) + 1)
+    run = find_owned(doc)
+    old = owned_entries(doc, run)
+    inside = range(*run) if run else range(0)
+    names = {e["name"] for e in entries}
+    for i, item in enumerate(doc["catalog"]):
+        if i in inside or not isinstance(item.get("name"), str) or item["name"] not in names:
+            continue
+        if "owner" not in item:
+            raise PackError(f'a catalog entry without "owner": "bw" is also named {item["name"]!r}; '
+                            'mark it "owner": "bw" or rename it')
+        raise PackError(f'a catalog entry owned by {item["owner"]!r} is also named {item["name"]!r}; '
+                        "give the bw seat a title (seats.<id>.title) or rename that entry")
     kind = bump_kind(old, entries)
     if kind is None:
         return text, old_version, None, old
     new_version = next_version(version, kind)
-    spans = [(start, end, render(entries, indent, _newline(text, start))), (vstart, vend, new_version)]
-    for a, b, replacement in sorted(spans, reverse=True):
+    spans = scan(text)
+    if spans.catalog is None or len(spans.items) != len(doc["catalog"]):
+        raise PackError(_SCAN_DISAGREES)
+    # a file with any CRLF line ending gets a CRLF run, wherever the catalog sits in it
+    newline = "\r\n" if text.count("\r\n") else "\n"
+    edits = [(spans.version[0], spans.version[1], json.dumps(new_version))]
+    if run:
+        start, end = spans.items[run[0]][0], spans.items[run[1] - 1][1]
+        edits.append((start, end, render_run(entries, _indent_at(text, start), newline)))
+    elif spans.items:
+        indent = _indent_at(text, spans.items[0][0])
+        at = spans.items[-1][1]
+        edits.append((at, at, "," + newline + indent + render_run(entries, indent, newline)))
+    else:
+        k = _line_indent(text, spans.catalog[0])
+        body = newline + k + "  " + render_run(entries, k + "  ", newline) + newline + k
+        edits.append((spans.catalog[0] + 1, spans.catalog[1] - 1, body))
+    for a, b, replacement in sorted(edits, reverse=True):
         text = text[:a] + replacement + text[b:]
+    _check_utf8(entries, text)
     return text, old_version, new_version, old
 
 
@@ -347,6 +569,9 @@ def bullet(old_version, new_version, old, new, today):
         parts.append(f"removed {quote(removed)}")
     both = [n for n in after if n in before]
     for n in both:
+        was, now = before[n].get("category", CATEGORY), after[n].get("category", CATEGORY)
+        if was != now:
+            parts.append(f'"{n}": category set to {now}' if was is None else f'"{n}": category {was} to {now}')
         if before[n]["status"] != after[n]["status"]:
             parts.append(f'"{n}": {before[n]["status"]} to {after[n]["status"]}')
     refreshed = sum(1 for n in both if before[n]["notes"] != after[n]["notes"])
@@ -383,7 +608,7 @@ def _read_pack(path):
 def _check_git(pack_dir, git_rc):
     timeout = f"git timed out in {pack_dir}; try again"
     unreadable = f"git config in {pack_dir} could not be read; git not run"
-    rc, _, _ = git_rc(pack_dir, "ls-files", "--error-unmatch", "--", "pack.yaml")
+    rc, _, _ = git_rc(pack_dir, "ls-files", "--error-unmatch", "--", PACK_FILE)
     if rc == 124:
         raise PackError(timeout)
     if rc == 125:
@@ -391,24 +616,35 @@ def _check_git(pack_dir, git_rc):
     if rc != 0:
         rc2, _, _ = git_rc(pack_dir, "rev-parse", "--git-dir")
         if rc2 != 0:
-            raise PackError(f"{pack_dir} is not a git checkout; bw writes pack.yaml only where git can show the change")
-        raise PackError("pack.yaml is not tracked by git (untracked or ignored); commit it first")
-    rc, out, _ = git_rc(pack_dir, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", "pack.yaml")
+            raise PackError(f"{pack_dir} is not a git checkout; bw writes {PACK_FILE} only where git can show the change")
+        raise PackError(f"{PACK_FILE} is not tracked by git (untracked or ignored); commit it first")
+    rc, out, _ = git_rc(pack_dir, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", PACK_FILE)
     if rc == 124:
         raise PackError(timeout)
     if rc == 125:
         raise PackError(unreadable)
     if rc != 0:
-        raise PackError(f"git status failed in {pack_dir}; pack.yaml not written")
+        raise PackError(f"git status failed in {pack_dir}; {PACK_FILE} not written")
     if out.strip():
-        raise PackError("pack.yaml has uncommitted changes; commit or discard them first")
+        raise PackError(f"{PACK_FILE} has uncommitted changes; commit or discard them first")
 
 
 def export(config, data, pack_dir, state, dry_run=False, today=None, git_rc=None):
-    """Rewrite the marked catalog block and the version of `<pack_dir>/pack.yaml`. See the plan for the order."""
+    """Rewrite bw's owned catalog entries and the version of `<pack_dir>/pack.json`. See the plan for the order."""
     git_rc = git_rc or handoff._git_rc
     today = today or store.now_ts()[:10]
-    path = os.path.join(pack_dir, "pack.yaml")
+    old_path = os.path.join(pack_dir, OLD_PACK_FILE)
+    try:
+        os.lstat(old_path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise PackError(f"could not check for {old_path}: {e.strerror}") from None
+    else:
+        raise PackError(f"{old_path} is the old esc manifest. bw writes {PACK_FILE}, which esc {ESC_MIN_VERSION} and "
+                        "later read. Convert the pack with esc's guide (docs/reference.md, \"Converting from YAML\"), "
+                        f"delete {OLD_PACK_FILE}, and run bw pack export again.")
+    path = os.path.join(pack_dir, PACK_FILE)
     try:
         st = os.lstat(path)
     except OSError:
@@ -425,20 +661,23 @@ def export(config, data, pack_dir, state, dry_run=False, today=None, git_rc=None
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise PackError(f"{path} is not valid UTF-8") from None
-    bom = "\ufeff" if text.startswith("\ufeff") else ""  # kept on write; the parse reads past it
-    text = text[len(bom):]
-    name = pack_name(text)
+    if text.startswith("\ufeff"):
+        raise PackError(f"{path} starts with a byte order mark, which esc does not read; remove it")
+    doc = load_pack(text)
+    name = pack_name(doc)
     if name != PACK_NAME:
-        raise PackError(f"{path}: name is {name}, not {PACK_NAME}")
+        raise PackError(f"{path}: name is {name!r}, not {PACK_NAME}")
     _check_git(pack_dir, git_rc)
     new_entries = entries(config, data, state)
     new_text, old_version, new_version, old = rewrite(text, new_entries)
+    # P7: only before bw owns a run; after that, hand roster entries are the user's
+    warnings = stale_warnings(doc) if find_owned(doc) is None else []
     result = {"path": path, "changed": False, "old_version": old_version, "new_version": None,
-              "diff": "", "bullet": None, "bullet_path": None}
+              "diff": "", "bullet": None, "bullet_path": None, "warnings": warnings}
     if new_version is None:
         return result
     diff = "".join(difflib.unified_diff(text.splitlines(True), new_text.splitlines(True),
-                                        "a/pack.yaml", "b/pack.yaml"))
+                                        "a/pack.json", "b/pack.json"))
     text_bullet = bullet(old_version, new_version, old, new_entries, today)
     result.update(changed=True, new_version=new_version, diff=diff, bullet=text_bullet)
     if dry_run:
@@ -452,10 +691,10 @@ def export(config, data, pack_dir, state, dry_run=False, today=None, git_rc=None
         try:
             again = _read_pack(path)
         except OSError:
-            raise PackError("pack.yaml changed during the export; run it again") from None
+            raise PackError(f"{PACK_FILE} changed during the export; run it again") from None
         if again != raw:
-            raise PackError("pack.yaml changed during the export; run it again")
-        _write_text_atomic(path, (bom + new_text).encode("utf-8"), mode=st.st_mode & 0o7777)
+            raise PackError(f"{PACK_FILE} changed during the export; run it again")
+        _write_text_atomic(path, new_text.encode("utf-8"), mode=st.st_mode & 0o7777)
     except BaseException:
         try:
             os.unlink(bullet_path)

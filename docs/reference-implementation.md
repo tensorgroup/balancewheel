@@ -36,7 +36,8 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 2026-11-24: one more known limit of the lead guard rules (`eval`, `trap`, and `alias` text); updated
 2026-11-27 when the metered pi seat moved from GLM 5.3 Flash (seat "ox") to DeepSeek V4.1 Flash
 (seat "flash"; see the pi section); updated 2026-11-27 again when the astra seat moved to
-`gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers); updated 2026-11-27 a third time: the step map names the kimi config, seed, and login modules, and the kimi login file's shape is recorded (key and claim names only).*
+`gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers); updated 2026-11-27 a third time: the step map names the kimi config, seed, and login modules, and the kimi login file's shape is recorded (key and claim names only); updated
+2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME).*
 
 ## The cast
 
@@ -139,6 +140,22 @@ Two rules that follow. Never put a Node image's own `bin` directory on PATH to f
 searching them defeats the pinning; probe the manager's shim directory only. And after any
 pi upgrade, check the installed model catalog rather than the docs: 0.74 stopped at the
 previous model generation.
+
+**Run pi under a scratch HOME with `VOLTA_HOME` set.** A Volta shim finds its tools under `$HOME`.
+To run pi with a different `HOME`, set `VOLTA_HOME` to the real Volta directory first. Expand `~`
+before `HOME` changes. For example, this check shows which skills pi loads from a scratch home
+(a real run on 2026-11-27, with the login from `OPENROUTER_API_KEY`):
+
+```sh
+s=$(mktemp -d)
+HOME="$s" BW_STATE_DIR="$s/state" bin/bw setup skills
+vh=~/.volta; cd "$s" && VOLTA_HOME="$vh" HOME="$s" pi -p "List the names of the skills you can use. Print only the names."
+```
+
+The check spends a little quota. For Codex, set `CODEX_HOME` to the real Codex directory in the same way:
+`ch=~/.codex; cd "$s" && CODEX_HOME="$ch" HOME="$s" codex exec --skip-git-repo-check "List the names of the skills you can use. Print only the names."`.
+This Codex check is valid only when `$CODEX_HOME/skills` holds no `bw-*` skill. Codex also reads the
+skills under `CODEX_HOME`, so a bw skill there shows in the list even when the scratch home has none.
 
 **History.** The seat began as OpenRouter's stealth `ox-alpha` preview (served as GLM-5.3
 Flash), ran GLM 5.3 Flash until 2026-09-26, and was replaced by DeepSeek V4.1 Flash
@@ -824,8 +841,9 @@ cannot lift it. These cases stay outside the rules:
   decides.
 - A change to `IFS` splits a later unquoted expansion in a different way. The command is gray.
 - The rules do not parse a heredoc body. The command is gray.
-- `eval`, `trap`, and `alias` text that does not lex, or that is split across several operands, stays
-  gray. The rules do not join the parts.
+- `eval`, `trap`, and `alias` text that is split across several operands stays gray. The rules do
+  not join the parts. Text that does not lex is a rule ask (`ask:bw-env`), so the judge cannot lift
+  it.
 - One command can plant a symlink (`cp -P`, or `mv` of a link) and then write through it. The
   rules judge the path before the link exists, so they can allow that write. The sandbox still
   limits where the write lands.

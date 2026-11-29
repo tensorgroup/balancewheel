@@ -7,9 +7,12 @@
 <meta name="description" content="Balancewheel step by step: a review panel you can watch, the quick start with real output, and the scoreboard.">
 <!-- docs/start/index.html — the interactive getting-started guide. Hand-written, self-contained, no network.
      Written 2026-11-24; updated 2026-11-27 (the dry run's live pane line; the seat-login step names
-     `bw seat login kimi`, a one-time login on a terminal, after the two shell-profile exports).
+     `bw seat login kimi`, a one-time login on a terminal, after the token step).
      Terminal output on this page is copied from real runs of bw on the example config;
-     the panel, the timeline, and the scoreboard are illustrations with synthetic data. -->
+     the panel, the timeline, and the scoreboard are illustrations with synthetic data.
+     Updated 2026-11-28: the Quick start leads with the sentence to give your agent; the manual steps moved into a "Do it by hand" panel.
+     The tokens go in the OS keychain or a mode-600 file that the shell profile reads; the dry run output
+     was recaptured after the merge of main (the quota column fits the longest plan name). -->
 <style>
 :root {
   --bg: #f6f5f2; --ground: #ecebe6; --surface: #ffffff; --ink: #16150b; --ink-2: #4b4a42; --ink-3: #85837a;
@@ -150,6 +153,17 @@ h2 { font-size: clamp(22px, 3vw, 28px); letter-spacing: -.015em; margin: 0 0 6px
 .summary.show { display: block; }
 
 /* quick start */
+.ask { color: var(--ink); margin: 0 0 16px; max-width: 760px; }
+details.byhand > summary {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 7px 16px; font-size: 14px; font-weight: 600;
+}
+details.byhand > summary::-webkit-details-marker { display: none; }
+details.byhand > summary::before { content: "\25B8"; color: var(--ink-3); }
+details.byhand[open] > summary::before { content: "\25BE"; }
+details.byhand > summary:hover { border-color: var(--accent); }
+details.byhand > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+details.byhand[open] > summary { margin-bottom: 18px; }
 .qs { display: grid; grid-template-columns: 260px 1fr; gap: 18px; }
 @media (max-width: 860px) { .qs { grid-template-columns: 1fr; } }
 .qs ol { list-style: none; margin: 0; padding: 8px; counter-reset: s; }
@@ -308,11 +322,16 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
   <section id="quickstart" aria-labelledby="t-qs">
     <div class="kicker">About 15 minutes</div>
     <h2 id="t-qs">Quick start, with what you should see</h2>
-    <p class="sub">Every output below is copied from a real run on the example config. Paths are shortened, and long outputs are cut. The steps assume macOS. You need Python 3.9+, git, and one vendor CLI you are logged in to.</p>
-    <div class="qs">
-      <div class="card"><ol id="qslist" aria-label="Quick start steps"></ol></div>
-      <div class="card pane" id="qspane" aria-live="polite"></div>
-    </div>
+    <p class="ask"><b>Ask your agent:</b> "Set up balancewheel from github.com/tensorgroup/balancewheel." Your agent follows the <code>bw-setup</code> skill. It backs up your files, waits for your yes before it writes, and verifies each seat by attack.</p>
+    <details class="byhand">
+      <summary>Do it by hand</summary>
+
+      <p class="sub">Every output below is copied from a real run on the example config. Paths are shortened, and long outputs are cut. The steps assume macOS. You need Python 3.9+, git 2.31 or later, rsync, gh, and one vendor CLI you are logged in to.</p>
+      <div class="qs">
+        <div class="card"><ol id="qslist" aria-label="Quick start steps"></ol></div>
+        <div class="card pane" id="qspane" aria-live="polite"></div>
+      </div>
+    </details>
   </section>
 
   <!-- ROTATION -->
@@ -495,8 +514,8 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
   /* ── QUICK START ──────────────────────────────────────────────── */
   const qs = [
     { t: 'Get bw', why: 'Clone it to a place that no lead edits, and link the command.',
-      cmd: 'mkdir -p ~/.local/bin\ngit clone https://github.com/tensorgroup/balancewheel ~/.local/share/balancewheel\nln -sf ~/.local/share/balancewheel/bin/bw ~/.local/bin/bw\nln -sf ~/.local/share/balancewheel/bin/bw-statusline ~/.local/bin/bw-statusline',
-      out: [['dim', "Cloning into '~/.local/share/balancewheel'..."]],
+      cmd: 'git clone https://github.com/tensorgroup/balancewheel ~/.local/share/balancewheel\n~/.local/share/balancewheel/bin/bw setup commands',
+      out: [['dim', "Cloning into '~/.local/share/balancewheel'..."], ['', 'bw setup commands: linked ~/.local/bin/bw -> ~/.local/share/balancewheel/bin/bw\nbw setup commands: linked ~/.local/bin/bw-statusline -> ~/.local/share/balancewheel/bin/bw-statusline\nbw setup commands: source ~/.local/share/balancewheel/bin']],
       means: '<b>Shell does not find <code>bw</code>?</b> Run <code>export PATH="$HOME/.local/bin:$PATH"</code>, and add it to your shell profile. Why a separate clone? A lead can edit its own worktree. If <code>bw</code> ran from there, the lead could change the guard of its next session.' },
     { t: 'Make a config', why: 'Start from the example. Then check it.',
       cmd: 'mkdir -p ~/.config/balancewheel\ncp ~/.local/share/balancewheel/balancewheel.example.json ~/.config/balancewheel/config.json\npython3 ~/.local/share/balancewheel/metrics/log.py config',
@@ -510,15 +529,15 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
       cmd: 'bw seat list',
       out: [['', 'astra  codex  gpt-6.2-astra  plan=chatgpt-plan  fallback=gem  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\nopus  claude-code  claude-opus-5-5  plan=claude-plan  fallback=-  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\n…']],
       means: '<b>verified=no</b> means the seat never runs in a panel. The next step fixes that.' },
-    { t: 'Prove the seats are read-only', why: 'Log each seat in first. A Claude seat needs CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token); a pi seat needs OPENROUTER_API_KEY. Put them in your shell profile. Then log the kimi seat in once, on a terminal: bw seat login kimi. Then attack-test: each seat is told to write a file, on a new and a resumed session. The write must fail.',
+    { t: 'Prove the seats are read-only', why: 'Log each seat in first. A Claude seat needs CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token); a pi seat needs OPENROUTER_API_KEY. Keep each token in the OS keychain or in a mode-600 file that your shell profile reads. Then log the kimi seat in once, on a terminal: bw seat login kimi. Then attack-test: each seat is told to write a file, on a new and a resumed session. The write must fail.',
       cmd: 'bw seat verify\nbw seat list',
       out: [['dim', '… the attack runs for each seat …\n'], ['ok', 'bw: recorded a seat pass for codex on …'], ['', '\nastra  codex  gpt-6.2-astra  plan=chatgpt-plan  …  '], ['ok', 'verified=yes'], ['', '  capped=no']],
       means: '<b>It spends a little model quota.</b> A seat that is capped or not logged in shows <code>seat &lt;id&gt;: pending — &lt;reason&gt;</code>. That is not a failure. Run it again after a CLI upgrade.' },
     { t: 'Open a project (dry run)', why: 'Use the path of one of your git repositories. See what bw start would do. Nothing runs and nothing is written. This is an excerpt: read every "would update" line in yours.',
       cmd: 'bw start --dry-run ~/code/my-project',
-      out: [['', 'bw start · ~/code/my-project\n  dry run (profile product): nothing is run or written\n\nUpdates\n  · would update bw: git -C ~/.local/share/balancewheel pull --ff-only --quiet (only\n    when its checkout has no local changes)\n  · would update claude: claude update · lock runtime-claude-code · installer claude\n\nQuota\n  · would read quota for plan claude-plan\n  claude-plan  unknown (Claude\'s status line has not reported yet) — no quota reading\n               yet; rotation is using only the limits it has already seen\n\nLead\n'], ['ok', '  ✓ claude (first in the profile\'s lead order)'], ['', '\n  · would ensure the live pane plugin\n  · would run: open -a Terminal /Users/you/.local/state/balancewheel/start/98bf2f5e3750.command\n\nAlso\n  · would check seats in the background']],
+      out: [['', 'bw start · ~/code/my-project\n  dry run (profile product): nothing is run or written\n\nUpdates\n  · would update bw: git -C ~/.local/share/balancewheel pull --ff-only --quiet (only\n    when its checkout has no local changes)\n  · would update claude: claude update · lock runtime-claude-code · installer claude\n\nQuota\n  · would read quota for plan claude-plan\n  claude-plan   unknown (Claude\'s status line has not reported yet) — no quota reading\n                yet; rotation is using only the limits it has already seen\n\nLead\n'], ['ok', '  ✓ claude (first in the profile\'s lead order)'], ['', '\n  · would ensure the live pane plugin\n  · would run: open -a Terminal /Users/you/.local/state/balancewheel/start/98bf2f5e3750.command\n\nAlso\n  · would check seats in the background']],
       means: '<b>✓ claude (first in the profile\'s lead order)</b> means the first lead in the profile\'s order would start. <b>would ensure the live pane plugin</b>: before a Claude Code lead starts, bw installs or updates the live pane from its own checkout (<code>bw setup claude-pane</code> does it for plain <code>claude</code>). A <b>✓</b> is a pass, a <b>✗</b> a failure, a <b>·</b> information, and a <b>…</b> a wait. While a slow step runs, <b>… still waiting on: &lt;part&gt; (&lt;time&gt;)</b> repeats every 15 s.' },
-    { t: 'Open it for real', why: 'Update the tools, re-check containment, read quota, and open the lead in a new macOS Terminal tab.',
+    { t: 'Open it for real', why: 'Update bw itself and the tools, re-check containment, read quota, and open the lead in a new macOS Terminal tab.',
       cmd: 'bw start ~/code/my-project',
       out: [['', 'bw start · ~/code/my-project\n\nUpdates\n  … bw: checking ~/.local/share/balancewheel for a new version (git pull --ff-only)\n'], ['ok', '  ✓ bw: 5258f7f, current'], ['', '\n  … updating claude. This can take a minute.\n'], ['ok', '  ✓ claude: 2.4.1, current'], ['', '\n\nQuota\n  claude-plan   unknown (Claude\'s status line has not reported yet) — no quota reading\n                yet; rotation is using only the limits it has already seen\n  chatgpt-plan  unknown (bw has no reader for this plan yet)\n\nLead\n'], ['ok', '  ✓ claude (first in the profile\'s lead order)\n  ✓ opened a Terminal tab for ~/code/my-project'], ['', '\n\nAlso\n  · seats: checking in the background. Log: ~/.local/state/balancewheel/seats/verify-log.txt\n  · cockpit: run `bw cockpit` to see all of this in a browser\n  · cc-switch: ok\n  · registry: ~/.local/state/balancewheel/registry.json']],
       means: '<b>Try a first review:</b> tell the lead "Review my uncommitted changes with a review panel, and check each finding against the code." Run <code>bw start</code> inside the project with no path and the lead starts in this same terminal, after the same steps (with a path to another project, it opens a new tab, as above). Plain <code>bw</code> starts the lead here with no updates and no checks. The version numbers here are an example.' },

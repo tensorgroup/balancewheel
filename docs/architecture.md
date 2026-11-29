@@ -27,7 +27,8 @@ Updated 2026-11-23: `bw panel` runs the mechanical half of the panel protocol; t
 the judgment (see "The panel protocol"). Updated again 2026-11-23 after the review fixes: a
 worktree has up to three open panels and one running job, and bw fails work that no job holds.
 Updated 2026-11-24: `packs/` is shipped, not planned. Updated 2026-11-27: seat B is
-"flash" (DeepSeek V4.1 Flash), which replaced the GLM seat "ox".*
+"flash" (DeepSeek V4.1 Flash), which replaced the GLM seat "ox".
+Updated 2026-11-28: `packs/` edits the bw-owned entries of `pack.json`.*
 
 ## The problem
 
@@ -302,7 +303,7 @@ pack, rendered into a repo's instruction files and versioned like any other poli
 change. esc's `examples/packs/model-seats` is this policy generalized: seats named by
 role, the substance bar, mandatory logging, evidence-cited demotion with re-promotion
 criteria, and the models behind the seats as a dated catalog roster rather than a rule.
-`packs/` (`bw pack export`) is the export step that regenerates its catalog block from the log. The seam between the
+`packs/` (`bw pack export`) is the export step that regenerates its bw catalog entries from the log. The seam between the
 two is scope, not files: balancewheel configures the user's own agent under the home
 directory, esc governs the repo, and a pack rule wins over a moderator rule in the repo
 it is synced into (the README's "Working with OpenEscapement" section).

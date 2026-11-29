@@ -443,7 +443,8 @@ _CODE_DEPTH = 3
 def _code_sets_bw(text, depth):
     """True if shell text that eval, trap, or alias runs later may change a protected name: an
     expansion inside an assignment name (${p}W_X=), arithmetic on a bare name, or any segment of
-    it that _bw_env flags. Nesting past _CODE_DEPTH is an ask; text that does not lex is not."""
+    it that _bw_env flags. Nesting past _CODE_DEPTH is an ask, and so is text that does not lex: the
+    rules cannot read it, so a judge must not be able to lift it (fail closed)."""
     if depth >= _CODE_DEPTH:
         return True
     if _BUILT_NAME.search(text) or ("((" in text and _BW_IN.search(text)):
@@ -451,7 +452,7 @@ def _code_sets_bw(text, depth):
     try:
         segs, _ = _split(lex(text, "/"))
     except ValueError:
-        return False
+        return True
     return any(s.words and _bw_env(s.words, depth + 1) for s in segs)
 
 
@@ -910,6 +911,19 @@ _INTERP = re.compile(r"(ba|z)?sh|python[0-9.]*|node|perl|ruby")
 
 
 def _shell(call, env):
+    cmd = call.command or ""
+    if "\x00" not in cmd:
+        return _shell_judge(call, env)
+    # Bash drops NUL bytes from script input (`rm -rf \x00/` runs as `rm -rf /`), and an argv string ends at
+    # the first NUL. Judge both readings and keep the strongest; the floor is a rule ask, never weaker, and a
+    # specific rule of equal rank wins over it. A block stays a block: a human can approve an ask, never a block.
+    floor = ask("ask:nul-byte", "the command holds a NUL byte, which bash drops; the guard cannot judge what runs")
+    best = max((_shell_judge(call._replace(command=c), env) for c in (cmd.replace("\x00", ""), cmd.split("\x00", 1)[0])),
+               key=_rank)
+    return best if _rank(best) >= _rank(floor) else floor
+
+
+def _shell_judge(call, env):
     try:
         toks = lex(call.command or "", env.ctx.home)
     except ValueError as e:

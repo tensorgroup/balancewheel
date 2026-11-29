@@ -135,7 +135,8 @@ def _inside(d, root: str, cache: dict) -> bool:
     """True when `d` is an absolute path whose real path is `root` (a real path) or inside it, with no folder
     between them that holds a `.git` entry (a nested repo or worktree, such as `<root>/.worktrees/x`, is not
     this worktree). Never raises; one answer per `d` in `cache`."""
-    if not isinstance(d, str) or not os.path.isabs(d):
+    # A NUL byte is refused here: Python 3.9's realpath returns such a path instead of raising ValueError.
+    if not isinstance(d, str) or "\x00" in d or not os.path.isabs(d):
         return False
     if d not in cache:
         ok = False

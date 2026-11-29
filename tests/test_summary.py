@@ -160,5 +160,54 @@ class RunnerToSummary(RunnerCase):
         self.assertEqual((row["runtime"], row["model"], row["sessions"], row["overrides"]), ("pi", "b", 1, 1))
 
 
+
+class MixedTs(unittest.TestCase):
+    """C2: a log from another setup can hold a number ts beside a string ts. Every sort by ts uses
+    summary.ts_key, so none of them compares a str with an int."""
+
+    NEW = 1793836800  # 2026-11-05, newer than the string ts below
+
+    def data(self):
+        d = {"confirmed": 0, "refuted": 0, "partial": 0, "unique": 0, "total": 0}
+        dispute = {"summary": "s", "challenger": "alpha", "proposals": {}, "winner": "alpha", "reason": "r"}
+        return load([
+            dict(panel("old", "2026-11-03T00:00:00Z", [], findings={"alpha": dict(d), "beta": dict(d)}),
+                 disputes=[dispute]),
+            dict(panel("new", self.NEW, [], findings={"alpha": dict(d), "beta": dict(d)}), disputes=[dispute]),
+            dict(type="watch", id="w-old", ts="2026-11-03T00:00:00Z", kind="panel-bloat", target="a"),
+            dict(type="watch", id="w-new", ts=self.NEW, kind="panel-bloat", target="b"),
+            dict(type="session", session_id="s1", phase="start", ts=self.NEW, project="p", lead="l"),
+            dict(type="session", session_id="s2", phase="start", ts="2026-11-03T00:00:00Z", project="p", lead="l"),
+        ])
+
+    def test_summary_sorts(self):
+        data = self.data()
+        self.assertEqual([r["panel_id"] for r in summary.disputes(data)], ["new", "old"])
+        self.assertEqual([r["panel_id"] for r in summary.findings(data)], ["new", "old"])
+        self.assertEqual([m["ts"] for m in summary.markers(data)], ["2026-11-03T00:00:00Z", self.NEW])
+
+    def test_watches_sort(self):
+        import watches
+        data = self.data()
+        watches.evaluate(data["panels"], CONFIG)  # raised TypeError on a mixed log
+
+    def test_dashboard_sorts(self):
+        import dashboard
+        html = dashboard.render(self.data(), CONFIG, None)
+        self.assertLess(html.index("tnew"), html.index("told"))  # newest panel first in the findings list
+
+    def test_export_sort(self):
+        from packs import export
+        panels = [dict(p, seats={"alpha": "m"}) for p in self.data()["panels"]]
+        self.assertEqual([p["id"] for p in export.model_panels(panels, "alpha", "m")], ["old", "new"])
+
+    def test_one_rule(self):
+        import dashboard, watches
+        from packs import export
+        self.assertIs(watches.ts_key, summary.ts_key)
+        self.assertIs(dashboard.ts_key, summary.ts_key)
+        self.assertIs(export.summary.ts_key, summary.ts_key)
+
+
 if __name__ == "__main__":
     unittest.main()

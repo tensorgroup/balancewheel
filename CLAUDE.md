@@ -18,6 +18,13 @@ Python 3.9+ standard library only; no packages to install. Run the tests from th
 
     python3 -m unittest discover -s tests -v
 
+The suite includes seeded randomized tests (`tests/test_fuzz_*.py`). `BW_FUZZ_SEED=<n>` replays a
+run and `BW_FUZZ_ITERATIONS=<n>` sets its length (default 300). CI pins the seed to 20261127 on
+pull requests and runs a weekly job with a new seed and 5000 iterations. Run
+`python3 tests/privacy_check.py` before a commit; it keeps private terms only as SHA-256 digests
+(`--hash TERM` makes one). Maintainer skills for the docs, the privacy check, and the tests are in
+`.claude/skills/`; `skills/` holds the user skills.
+
 `metrics/` holds the config loader, the JSONL store (the only reader/appender), the roster
 watches, the logger CLI, the dashboard generator, and `summary.py` (the pure seat and lead
 numbers the dashboard and the cockpit share). `lead/` holds leads and rotation:
@@ -52,7 +59,7 @@ Sibling project: [OpenEscapement](https://github.com/tensorgroup/openescapement)
 (esc). Division of labor: balancewheel is the collaboration pattern that *generates and
 justifies* seat policy; esc *ships* policy into a repo as a signed rule pack. The two
 live at different levels. They write the same file in one place only: `bw pack export --to <dir>`
-rewrites the marked catalog block and the `version:` line of esc's `model-seats` `pack.yaml`,
+rewrites the catalog entries marked `"owner": "bw"` and the `version` of esc's `model-seats` `pack.json`,
 and only when the user runs it. Otherwise balancewheel's setup writes only
 under the user's home directory (`setup/paths.txt`, plus its state dir and backups); esc
 writes agent-readable files only in a repo and keeps just a pack cache and portal data
@@ -64,7 +71,8 @@ OpenEscapement" section owns the install order and the reconcile rule.
 ## The docs and what each one owns
 
 - `README.md` — the pitch, the six core ideas, an outline of how it works, the plan,
-  a paste-in setup prompt for a new user's own agent, and the use/maintain outline. It
+  the sentence to give your agent for each task, with the manual steps in a collapsed block,
+  and the use/maintain outline. It
   is the entry point a second person builds from; details stay in `docs/`.
 - `docs/leads.md` — the full `bw` reference (leads and rotation, the guard, `bw start`, quota,
   triage, the inbox, the cockpit, first-run steps and seat logins). The README keeps only the
@@ -95,7 +103,7 @@ OpenEscapement" section owns the install order and the reconcile rule.
   commit the result. Update `infra.js` in the same commit when a journey or a planned item
   changes or ships.
 - `CHANGELOG.md` — what each tagged version pins and what moved between versions. A version
-  here is a contract (config and log schemas, `setup/paths.txt`, the setup prompt), not a
+  here is a contract (config and log schemas, `setup/paths.txt`, the user skills), not a
   download: there is nothing to install, so semver applies to those interfaces, not to the
   prose. Add to `[Unreleased]` in the same commit as any change that moves one of them.
 - `docs/handoffs/YYYY-MM-DD-topic.md` — a session record: what changed and why, the
@@ -151,4 +159,4 @@ learn from.
 
 All four extraction criteria in `docs/roadmap.md` must hold: design stable ~a month,
 no preview model id in any interface, clean-room rewrite, and a second user has run the
-setup from the README alone. Until then, contributions are to the docs.
+setup from the README and the skills alone. Until then, contributions are to the docs.

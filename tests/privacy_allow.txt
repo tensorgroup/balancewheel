@@ -1,0 +1,65 @@
+# <path>  <rule>  <sha256 of the stripped line>  # reason
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  cedbb1c2e1342aa87d767b46091221351243f073a39e04bcc860e57480ec954d  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  e5163c6712c4633cc2696c1f926fee0698a42547bc4d97cee211388dbf8cc4a5  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  93702a34ec1096c84e7212f5fa80efdf4993fb95b5db542c7739ecf3d98e4adf  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  2dedfb1648ee8913256f4b5934658f471d87488096cd905d578e0bb25c1d6272  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  dc07295b5f5969091d34e3a8b2a6c85b0bbd813552159105af8aa1e063b60871  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  982695a7daf4f1ae8e66cd37a05e4d08d25cd34485d5f9bf1d06d152b70591ed  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  2820f564331f9989f2c771412d9a54dbf38d695582a86ca441b14de9da10ad5a  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  2e6447d638db21aa72d38b34a279eeed0dfcc9b28fe3f41b35526ebe5a4f46f3  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-09-03-plan-1-config-and-metrics.md  log-shape  321d80c867a64b1a3fc3e4799560c90bd6d8270e072d477dd3a560c299020431  # synthetic usage and amend records with placeholder seat names
+docs/superpowers/plans/2026-11-22-plan-5-seats.md  home-path  b32a1f15cbb9524768ecf5984258d9cb36ee5e6521cd1b6bfd5909ba78e6273e  # grep pattern in a verification step, not a path
+docs/superpowers/plans/2026-11-22-plan-6-panel.md  home-path  b32a1f15cbb9524768ecf5984258d9cb36ee5e6521cd1b6bfd5909ba78e6273e  # grep pattern in a verification step, not a path
+docs/superpowers/specs/2026-10-24-profiles-lead-rotation-cockpit-design.md  temp-path  d8988dee441d9e3d12826c281eb4c8516fe677daaa217d8b5c8e773fbb57f8d5  # placeholder temp path with angle-bracket parts
+lead/guard/judge.py  home-path  4be4ece29db48f6b6d2e4895561d93cc795cebdc93c72aaf3078e4cb6a1e565d  # prefix-match example using a synthetic name and a longer name
+tests/test_guard_judge.py  home-path  3f1c5c0e78df47aacd8d1340bd84ca3de02e99a376b8248dc96beeea5eccde4b  # synthetic non-ASCII home names
+tests/test_guard_judge.py  home-path  b185c53b43a4a2d5382c219415491bed67a51025f8871a87d068b32e328a1246  # synthetic non-ASCII home names
+tests/test_guard_judge.py  home-path  fe171498fb64efcaf42605071ad3322950c6a0583d9dce93f69bc502c9b0a8c0  # synthetic non-ASCII home names
+tests/test_guard_judge.py  home-path  f5755e34a5ed7f0fa69a6427bd4ac82cf5fd738e8fa47f6f57b31dee2dfaa59f  # synthetic non-ASCII home names
+tests/test_guard_judge.py  home-path  7e4204e0b440ae6500064c8c0bcd08580c0060a8ccd552bc4b317f9d8b55507d  # synthetic non-ASCII home names
+tests/test_guard_lexer.py  home-path  5f7359b8beebcd9c327f47617d7d7dbdae7814ef4de08b14034f74b6de964458  # synthetic short home name
+tests/test_guard_lexer.py  home-path  ff934948dc2b61fc9ca17ef8d227340eafc6d5c509e0015a590bca0fb71cc4e4  # synthetic short home name
+tests/test_guard_lexer.py  home-path  d48a376b8ffcec568071090971251d3509d1752d9f646ce8d332982baa7db3ab  # synthetic short home name
+tests/test_triage.py  email  f825360a491f8a7193a9d819d60ac41e84cf3075295e62a4ca408e35cecfba95  # short synthetic address for a scrub test
+tests/test_triage.py  email  83fdc9695acdfe662b4c7acccb332c47fbc42d076307aff07b043601a56cf717  # short synthetic address for a scrub test
+tests/test_triage.py  email  57bd286291fafe55875261db9c1291dc42af388c1a0261dfbcca0fc38ccbc52e  # short synthetic address for a scrub test
+tests/test_triage.py  email  69b109ac46301de83605109d48e23b03540f107c3e31b9f318714642a8a9bde7  # short synthetic address for a scrub test
+tests/test_cockpit_views.py  log-shape  c1f7ee2a4234bbd33cf93af574746b8aecc6f740030a907ee6e710650691f966  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  7aaf0298bc93ef9f0da477bd6aee39f5408f4bd55e0ed0910bbe2e7e0e7c3eb3  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  56f9a4b961c35a0bcc440b367229c05abfb239e3ab869e573bbba9d309d10941  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  8e5033ed11dcc41b8594e59221178b26b5c299f14e6b821515f2e2c05c42422b  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  10baa3ed541702f7d2fbb597c5d8dfa5b187248c15155d86614728095abba457  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_cockpit_views.py  log-shape  5b432956c5b63636053c000a39603068e854b5989574b5a466fd9b4a93553a4b  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_pack_export.py  log-shape  5d93471f67f4178c0193a51741cd9942fdc30f0f0ad3ef9dbe7ad00d3e580f37  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  f13f40be401eaafd12d8dec464fa23ba56831f8b2b6c3b8dc6d32ff6ee1a92ad  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  d1c82bc01dd32f9f760d9bbf71db2e3bfd2a1dfd68969f63bfec936df7e82082  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  e7da24b1305e9d5f9ef2c75f5ae5f50855f9272f394c7bfc095e6a4ef14a386a  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  0c7ec858a84b47743f769a17d075afe0a18e9ab48c5a53cd24f8ffe4c49249da  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  c2d13a2726c5d182d31e756ea5fb24c55e7c9f289345ec91d2dc3d4a05582fba  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_store.py  log-shape  23b39493b53952187ca422ca3168d149cc9b85b4a78992dfea60df76f4d444ba  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_summary.py  log-shape  c2a1c9c0e21418c186a413d79166cca18f344bacdb96af8b04c3edf0c3479f7c  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_summary.py  log-shape  845b4232b8fc907bd3805b6439e99458197798ec25f4274a93470b6d0e129fe6  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_summary.py  log-shape  34b9719826986ad902f6857e42eb20ef8aa26178b6d66ea14fbd86d2f88acf89  # synthetic event literal in a unit test; placeholder seat, model, and id values
+tests/test_summary.py  log-shape  6ae253e58a07f85c3f42443df15b6b2d935f0e8bb72eefd02466359eb3a613ce  # synthetic event literal in a unit test; placeholder seat, model, and id values
+docs/start/index.html  home-path  69860451e6a9300fbf7bb543a9b682186f77ea7bcee4b0594337c50bd02a88a7  # documented placeholder home name "you" in the dry run excerpt
+README.md  home-path  a694447d538b4268f035fc20c75a8bc8eb19f7508522f5f8ddf230634c15a919  # documented placeholder home name "you" in the dry run excerpt
+tests/test_live.py  log-shape  b148f713777d6f35728199a62d1bcc75836f735d06fda57d580199d7dc29c331  # synthetic usage literal in a unit test; placeholder seat and numbers
+tests/test_seat_live.py  home-path  0e2aea43c1518895d7fa1ab8fc95b334be57271e4a5018f7feeac578cb4eeacd  # synthetic one-letter home name in a session path test
+tests/test_startout.py  home-path  0a60979926495f68e1c8aed00c3bab4f98c9083bf5ea000595d1974c21c46d57  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  1a26bb557ef4b10ed2acb67336365b949b58d51c9043b9e33685d4f7b132ac42  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  1b00dc90737a940af0b2575ddd12acc7e396dfa4bcd7ca78db6159a2fc4ae568  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  35cd17ea16c0ba5e4751902da7ea9cb602c2c48273fc1caac913bb2be6e899cb  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  46dafbcd85e443a3b48d336e35097594fcbd9c3a8d60dac32bd682d2715e11ba  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  5383c43957be75f8447761db3988297c34404379abe1a762023c5383412824f2  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  5475cceb87972ea801de7a244613793176222d461bed0820502ed79393777a95  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  6a40eaa789ab9dd7f5038d58a1904ca886630cc4a1664613b0c7b78efe08599d  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  7249fc429eba1a1bb8e850714aadf1570ab4ddf63be2306302bb3698b031e802  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  74f3d062a5aa1fb69cd6b4ade54da8c92795e5e15ddffb5fa22042ce90bb7d2f  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  86a6c47e572bac81d4cb66102650affcd578819fb208e5a5c8ad14911794658c  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  9459ddf622da1099cc22458266581adb6644238d6597a4c1b839f76f4f30f14e  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  a10871665093b4b3baeb4da6e3ca113cf0dafb1e361c76690019b1699194492c  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  a40c9061c3e79c628ce5c6a102310705ae2342ba5573b78da7e6b25ed7c842eb  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  cdd6e4e71011e9be633099533cb74918f8ee453499ff2645bce979671aaf695c  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  d67d978ee4a4671b43dfe00da7063b547705bd046721f2a801611e8580010789  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  e2c0e0b9f2b28cd7a1ff89a6eb330c0a79f52c72fbc6dc5555be707fe0745e26  # synthetic one-letter home name in an output renderer test
+tests/test_startout.py  home-path  fb716be800d822a38b09095d3d75bdff867bf1d89b00d7faeedaa6f8d52d3ffc  # synthetic one-letter home name in an output renderer test

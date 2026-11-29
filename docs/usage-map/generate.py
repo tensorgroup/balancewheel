@@ -244,14 +244,25 @@ def config_keys():
     return groups
 
 
-def home_paths():
-    items, section = [], "Paths"
-    for line in (ROOT / "setup" / "paths.txt").read_text(encoding="utf-8").splitlines():
+def home_paths(text=None):
+    """One item per path in setup/paths.txt. A path's description is the whole comment block above it: a
+    comment that wraps over several lines is joined, not cut to its last line."""
+    if text is None:
+        text = (ROOT / "setup" / "paths.txt").read_text(encoding="utf-8")
+    items, section, block, in_block = [], "Paths", [], False
+    for line in text.splitlines():
         s = line.strip()
-        if not s:
-            continue
         if s.startswith("#"):
-            section = s.lstrip("# ").strip()
+            if not in_block:
+                block, in_block = [], True
+            part = s.lstrip("#").strip()
+            if part:
+                block.append(part)
+            continue
+        if in_block and block:
+            section = " ".join(block)
+        in_block = False
+        if not s:
             continue
         items.append({"id": f"path:{s}", "name": s.split("/")[-1] or s, "title": s, "tone": "path", "kindLabel": "Home path setup touches",
                       "detail": s, "desc": section, "file": "setup/paths.txt"})

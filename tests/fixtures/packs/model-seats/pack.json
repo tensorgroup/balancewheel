@@ -1,0 +1,41 @@
+{
+  "schema": 2,
+  "name": "model-seats",
+  "version": "0.1.0",
+  "description": "A synthetic pack for tests.",
+  "rules": [
+    "rules/synthetic.md"
+  ],
+  "mcp": {
+    "servers": {
+      "synthetic": {
+        "command": "true",
+        "args": [],
+        "timeout": 1.5,
+        "retries": 1e3,
+        "offset": -0
+      }
+    }
+  },
+  "catalog": [
+    {
+      "name": "Moderator seat (synthetic)",
+      "category": "seat-role",
+      "status": "preferred",
+      "notes": "A synthetic hand entry."
+    },
+    {
+      "name": "Placeholder (synthetic)",
+      "category": "model-seat",
+      "status": "review-required",
+      "notes": "A synthetic bw entry.",
+      "owner": "bw"
+    },
+    {
+      "name": "A synthetic banned pattern",
+      "category": "pattern",
+      "status": "banned",
+      "notes": "A synthetic hand entry."
+    }
+  ]
+}

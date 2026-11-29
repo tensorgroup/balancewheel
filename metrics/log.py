@@ -2,6 +2,9 @@
 """log.py — the metrics logger CLI. Every write to the log goes through here or store.append.
 
   log.py config [--json]              resolved config (JSON)
+  log.py config --warnings            only the config's warnings, one per line (exit code unchanged)
+  log.py config --get KEY             one top-level path value: state_dir, metrics_log, path, commands_dir,
+                                      or bin_dir
   log.py usage --seat S --mode M --dir D --duration N --ok B [--model M] [--reason R]
              [--tokens-in N] [--tokens-out N] [--cost-usd X] [--session-id ID]
   log.py panel [--force] < record.json
@@ -288,7 +291,22 @@ def run_check(path, config, only_panel=None, out=None):
     return new, open_count
 
 
+# The keys `config --get` prints: paths, never a value that can hold a secret.
+GET_KEYS = ("state_dir", "metrics_log", "path", "commands_dir", "bin_dir")
+
+
 def cmd_config(args, config):
+    # A skill checks a config with --warnings or --get: the full output can hold a key or a token, and an
+    # agent's output is a transcript.
+    if args.warnings:
+        warnings = config.get("warnings", [])
+        print(f"config ok: {len(warnings)} warning(s)")
+        for w in warnings:
+            print(f"warning: {w}")
+        return
+    if args.get is not None:
+        print(config[args.get])
+        return
     print(json.dumps(config, indent=None if args.json else 2))
 
 
@@ -449,7 +467,12 @@ def cmd_amend(args, config):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="log.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("config"); c.add_argument("--json", action="store_true")
+    c = sub.add_parser("config")
+    shown = c.add_mutually_exclusive_group()
+    shown.add_argument("--json", action="store_true")
+    shown.add_argument("--warnings", action="store_true", help="print only the warnings, never the config")
+    shown.add_argument("--get", choices=GET_KEYS, metavar="KEY",
+                       help="print one path value (%(choices)s), never the rest of the config")
     u = sub.add_parser("usage")
     u.add_argument("--seat", required=True); u.add_argument("--mode", required=True, choices=["new", "resume"])
     u.add_argument("--dir", required=True); u.add_argument("--duration", type=int, required=True)

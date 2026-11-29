@@ -13,11 +13,20 @@ from a feeling.
   <a href="https://tensorgroup.github.io/balancewheel/start/"><b>▶ Interactive guide</b></a> ·
   <a href="https://tensorgroup.github.io/balancewheel/usage-map/"><b>Usage map</b></a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#for-agents">For agents</a> ·
   <a href="docs/leads.md">bw reference</a> ·
   <a href="docs/architecture.md">Design</a>
 </p>
 
 [![The interactive guide: a panel step by step](docs/start/preview.png)](https://tensorgroup.github.io/balancewheel/start/)
+
+## For agents
+
+An agent that sets up or runs balancewheel follows a skill. The skills are in
+[`skills/`](skills/), and [`skills/README.md`](skills/README.md) lists them.
+Read `skills/bw-setup/SKILL.md` first. Its step 1 makes the clone.
+After that, read every skill from the clone at `~/.local/share/balancewheel`, never from the
+GitHub page. A skill stops for the human at each decision that is not the agent's.
 
 ## The idea in one picture
 
@@ -89,19 +98,28 @@ sequenceDiagram
 
 ## Quick start
 
-About 15 minutes, on macOS. You need Python 3.9 or newer, git, and at least one vendor CLI
-that you are logged in to (for example Claude Code, Codex CLI, or pi). Nothing installs
+About 15 minutes, on macOS. You need Python 3.9 or newer, git 2.31 or later, rsync, gh, and at least
+one vendor CLI that you are logged in to (for example Claude Code, Codex CLI, or pi). Nothing installs
 system-wide. Everything is under your home directory. Other systems need their own sandbox
 setup, and every seat must still pass `bw seat verify`.
+
+**Ask your agent:** "Set up balancewheel from github.com/tensorgroup/balancewheel."
+Your agent follows the `bw-setup` skill. It clones balancewheel, then backs up your files
+before it changes them. It shows you a merge plan and waits for your yes before it writes. It
+reports done only when each seat passed an attack test.
+
+<details>
+<summary>Do it by hand</summary>
 
 **1. Get `bw`.** Clone it to a place that no lead edits, and link the command.
 
 ```sh
-mkdir -p ~/.local/bin
 git clone https://github.com/tensorgroup/balancewheel ~/.local/share/balancewheel
-ln -sf ~/.local/share/balancewheel/bin/bw ~/.local/bin/bw
-ln -sf ~/.local/share/balancewheel/bin/bw-statusline ~/.local/bin/bw-statusline
+~/.local/share/balancewheel/bin/bw setup commands
 ```
+
+`bw setup commands` links `bw` and `bw-statusline` into `~/.local/bin`. It never replaces a file
+or a link it did not make, so another program named `bw` stays as it is.
 
 If your shell does not find `bw`, add the folder to your `PATH` (and to your shell profile,
 so that new terminals get it too). The second command lists the commands:
@@ -191,8 +209,10 @@ than the CLI's own login. Two of them need a variable in your environment:
 - A Claude seat: run `claude setup-token`, and export the token as `CLAUDE_CODE_OAUTH_TOKEN`.
 - A pi seat: export `OPENROUTER_API_KEY`.
 
-Put these exports in your shell profile, not only in this terminal: the lead that `bw start`
-opens runs in a new terminal. Then log the kimi seat in once, on a terminal: run
+Keep each token in the OS keychain, or in a file with mode 600 that your shell profile reads.
+Do not write a token into the shell profile itself, because many programs read that file.
+The lead that `bw start` opens runs in a new terminal. That terminal gets the token from
+your shell profile. Then log the kimi seat in once, on a terminal: run
 `bw seat login kimi`. It gets its own Kimi login; bw never uses yours. Details:
 [seat logins](docs/leads.md#start-leading-first-run). Then attack-test every seat:
 
@@ -231,8 +251,8 @@ Updates
 
 Quota
   · would read quota for plan claude-plan
-  claude-plan  unknown (Claude's status line has not reported yet) — no quota reading
-               yet; rotation is using only the limits it has already seen
+  claude-plan   unknown (Claude's status line has not reported yet) — no quota reading
+                yet; rotation is using only the limits it has already seen
 
 Lead
   ✓ claude (first in the profile's lead order)
@@ -303,8 +323,9 @@ it in a browser. The second suggests changes from how you work. On a new machine
 bw: nothing to change yet; the evidence builds as you work
 ```
 
-**Stuck?** Each step has a full reference in [docs/leads.md](docs/leads.md). For a guided
-setup by your own agent, use the paste-in prompts in [Getting started](#getting-started).
+**Stuck?** Each step has a full reference in [docs/leads.md](docs/leads.md).
+
+</details>
 
 ## Everyday commands
 
@@ -440,12 +461,12 @@ and 2026-11-22:
   records, and attack-based verification.
 - `panel/` — the seat briefs (templates) plus the mechanics behind `bw panel`. The
   moderator stays whatever agent you already run.
-- `packs/` — `bw pack export`, the export of one marked catalog block in esc's
+- `packs/` — `bw pack export`, the export of the catalog entries marked `"owner": "bw"` in esc's
   `model-seats` pack.
 
 The first tagged release that calls the extraction complete still waits for the last
 criterion in [docs/roadmap.md](docs/roadmap.md): one person other than the author has
-built the setup from this README alone.
+built the setup from this README and the skills alone.
 
 ## What gets installed, and where
 
@@ -462,7 +483,9 @@ is a liability. In the reference setup the paths are:
 |---|---|---|
 | `~/.config/balancewheel/config.json` | seats, state dir, watches | creates from `balancewheel.example.json` (a setup built before `metrics/` was extracted may still have these paths built into its own scripts instead) |
 | `~/.claude/CLAUDE.md`, `~/.claude/settings.json` | moderator rules, permissions | appends / edits |
-| `~/.claude/commands/`, `~/.claude/skills/` | the panel and seat slash commands | creates files |
+| `~/.claude/commands/`, `~/.claude/skills/` | the panel and seat slash commands; the balancewheel user skills | creates files; `bw setup skills` adds one link per balancewheel skill and leaves your own skills as they are |
+| `~/.local/bin/bw`, `~/.local/bin/bw-statusline` | the two commands, linked into the clone | one link each (`bw setup commands`); refuses a file or a link it did not make |
+| `~/.agents/skills/` | Agent Skills that Codex CLI and pi read | one link per balancewheel skill (`bw setup skills`) |
 | `~/.claude/scripts/` | seat wrappers, guards, driver launcher | creates files |
 | `~/.claude/state/` | metrics JSONL, session tables, seat agent dirs, dashboard | creates; grows. The directory is not backed up wholesale — dashboards and indexes rebuild, and seat agent dirs hold credentials — but **the metrics log inside it is**, resolved from your config's `metrics_log`. It is the one thing here you cannot regenerate |
 | `~/.codex/config.toml`, `~/.codex/review.config.toml` | default profile, read-only review profile | edits / creates |
@@ -521,67 +544,49 @@ first copy. Set `BALANCEWHEEL_BACKUP_ROOT` to keep backups elsewhere.
 
 ## Getting started
 
-The [Quick start](#quick-start) above is the manual path. This section is the other path:
-your own agent does the assembly for you.
+**Ask your agent:** "Set up balancewheel from github.com/tensorgroup/balancewheel."
+Your agent follows the `bw-setup` skill. You need a primary coding agent, at least one other
+vendor's CLI agent that you are logged in to, and a repo to review. The table gives the
+sentence for each other skill. To set up by hand, do the "Do it by hand" steps in the
+[Quick start](#quick-start).
 
-You need: a primary coding agent you already use, at least one other vendor's CLI agent
-on a subscription or API key you are willing to spend, and a repo to review. Read
-[docs/reference-implementation.md](docs/reference-implementation.md) once, then let your
-primary agent do the assembly. Paste this into it, from the root of this repo:
+| Say to your agent | Skill | What it does |
+|---|---|---|
+| "Set up balancewheel from github.com/tensorgroup/balancewheel." | `bw-setup` | Sets up a review panel on this machine: a backup, a merge plan, the config, the links, and an attack test of each seat. |
+| "Set up this directory as a new project with balancewheel and OpenEscapement." | `bw-new-project` | Sets up git, the instruction files, esc, a seat attack in the new directory, and a first panel. |
+| "Add a seat to balancewheel." Or change a model, a plan, a lead, or a profile. | `bw-configure` | Changes the config with a backup and a diff, and verifies each changed seat again. |
+| "I upgraded &lt;CLI&gt;. Verify the balancewheel seats again." | `bw-maintain` | Verifies the seats after an upgrade, acts on the watches, updates balancewheel, and restores a backup. |
 
 <details>
-<summary>Paste-in prompt: set up a balancewheel panel on this machine</summary>
+<summary>Do it by hand</summary>
+
+`bw setup skills` links each skill into `~/.claude/skills` and `~/.agents/skills`:
+
+```sh
+bw setup skills
+```
 
 ```text
-Set up a balancewheel review panel for me.
-
-0. Run setup/backup.sh first and show me the backup directory it printed; it copies
-   every file in setup/paths.txt that exists before you change anything, so
-   setup/restore.sh can put my originals back.
-1. A backup is not a merge. Before writing anything, read every file on
-   setup/paths.txt that already exists (my user-level instruction file, settings, the
-   Codex and pi configs, the git ignore) and give me a merge plan, section by section:
-   keep as is, merge into the new rules, or drop, with a reason for each. Call out
-   anything that contradicts the panel rules (a seat allowed to write, a review that
-   skips verification, a model pinned by a preview id) and recommend against keeping
-   it. Wait for my answer. Then add the balancewheel rules as one clearly delimited
-   block appended to my instruction file, never by rewriting what was there, and apply
-   only the merges I approved. Same for the Codex and pi configs: existing profiles
-   stay, the read-only review profile is added beside them.
-2. If my primary agent is Claude Code and the superpowers plugin is not installed,
-   install it (`/plugin install superpowers@claude-plugins-official`) — the panel checkpoints attach to its
-   brainstorming, writing-plans, requesting-code-review and systematic-debugging skills,
-   and its worktree-plus-PR flow is what drivers assume.
-3. Read README.md, docs/architecture.md, docs/reference-implementation.md and
-   docs/roadmap.md in full. The two rules that are never relaxed: seats are enforced
-   read-only and verified by attack; first rounds are blind and only disputed claims
-   are relayed.
-4. Ask me which vendor CLIs I have installed and logged in (for example Codex CLI, pi,
-   Gemini CLI), which subscription or key each one uses, and which model each should run.
-   Warn me if a route bills per token behind a subscription login — the rebuild guide's
-   driver-mode section explains which ones do.
-5. For each seat, write a wrapper that implements the interface in the guide's "Seat
-   wrappers" section: new or resumed session, an optional pre-built seat brief on new
-   sessions, per-directory session persistence,
-   read-only enforcement in every layer the guide lists for that CLI, a private scratch
-   TMPDIR, a wall-clock cap, and a `usage` record appended via metrics/log.py. Pin the
-   model in exactly one config line per seat.
-6. Copy balancewheel.example.json to my config location, fill in the seats, and run
-   `python3 metrics/log.py config` to validate it.
-7. Run the verification checklist in the guide against every seat, fresh and resumed,
-   and show me the evidence (the refusal text and the unchanged directory), not the
-   model's own description of what it did.
-8. Write me a moderator instruction file for the panel protocol (shared brief, blind
-   round, dispute relay, substance bar, verification, the logging step) and run one
-   panel on a file with two planted bugs so I can see the whole loop, including the
-   record it appends and `python3 metrics/dashboard.py` rendering it.
-9. If a repo I work in has an `.escapement/` directory, it is governed by OpenEscapement:
-   read the managed block in its instruction files and show me every subject where a
-   pack rule overlaps a moderator rule you wrote (which model reviews, what a review must
-   cover). `esc status` tells you the block is in sync, not what it says. The pack's
-   rule wins in that repo; do not edit the managed block to make them agree.
-10. Keep a list of everything these docs did not tell you. I will send it upstream.
+bw setup skills: linked ~/.claude/skills/bw-configure -> ~/.local/share/balancewheel/skills/bw-configure
+bw setup skills: linked ~/.claude/skills/bw-maintain -> ~/.local/share/balancewheel/skills/bw-maintain
+bw setup skills: linked ~/.claude/skills/bw-new-project -> ~/.local/share/balancewheel/skills/bw-new-project
+…
 ```
+
+`bw setup skills --check` prints one `ok` line per link and a `source` line, and exits 0:
+
+```sh
+bw setup skills --check
+```
+
+```text
+bw setup skills: ok ~/.claude/skills/bw-configure
+…
+bw setup skills: source ~/.local/share/balancewheel/skills
+```
+
+To check which skills a runtime loads, see the
+[pi section of the reference guide](docs/reference-implementation.md#seat-pi-deepseekdeepseek-v41-flash-via-openrouter).
 
 </details>
 
@@ -593,69 +598,20 @@ names live in config: the first seat model was retired by its provider within a 
 
 The setup above is once per machine. Each new repo then needs three things: its own
 instruction files, its OpenEscapement governance, and a check that the seats work in
-that directory. Paste this into your primary agent from the root of the new project
-(an empty directory is fine; fill in the two paths on the first line):
+that directory.
+
+**Ask your agent:** "Set up this directory as a new project with balancewheel and OpenEscapement."
+Run it from the root of the new project. Your agent follows the `bw-new-project` skill.
+It needs esc 0.2.0 or later.
 
 <details>
-<summary>Paste-in prompt: start a new project with balancewheel and OpenEscapement</summary>
+<summary>Do it by hand</summary>
 
-```text
-Set up this directory as a new project that uses balancewheel and OpenEscapement.
-Balancewheel is checked out at <path>, OpenEscapement at <path>; my rule-pack repo is
-<git url or "none yet">. The project: <what it is, the language and stack, how it
-builds and tests, one paragraph>.
-
-0. Confirm the machine setup exists before touching this directory: the balancewheel
-   config validates (`python3 <balancewheel path>/metrics/log.py config`), the seat
-   wrappers my user-level instruction file names are on disk, and `esc` is installed.
-   If any is missing, stop and tell me; the once-per-machine setup comes first.
-1. Initialize git if needed, with `main` as the default branch and one empty initial
-   commit, and add a `.gitignore` for the stack above. Ask me whether to create the
-   GitHub repo now (`gh repo create`, private by default); if not, step 7 ends at a
-   local branch.
-2. Write `AGENTS.md` (what the project is, how to build and test, branch and PR
-   conventions, commit prefix) and a `CLAUDE.md` that imports it with `@AGENTS.md`,
-   so every agent reads one source. Keep the panel and seat rules out of these files:
-   they are user-level, already in place, and the same for every repo. If this
-   directory already has instruction files, do not overwrite them: read them, give me
-   a section-by-section merge plan (keep, merge, drop, with a reason each, and a
-   recommendation against anything that contradicts the rules above), and wait for my
-   answer before writing. esc handles the rest in step 3: everything outside its
-   managed block is preserved and reported as a local amendment.
-3. Run `esc init --yes`. It detects the two files from step 2 and pre-fills `targets`
-   with exactly those, so edit `.escapement/config.yaml` to `targets: [agents, skills,
-   mcp]`: one managed block, in the file the other imports, and the pack's skills and
-   MCP servers still render. (The marker offer never appears here: the files are
-   uncommitted and the run is non-interactive, so the block lands at the top at first
-   sync, which is what we want.) Point the config at my pack repo, a git source with a
-   `ref` and a trusted signer. If I have none yet, copy `examples/packs/acme-org` from
-   the esc checkout into a pack repo of my own next to this one, and before the first
-   sync strip it to my rules: its example rules, paved-path pointers, skill, and MCP
-   server entry belong to a fictional org, and a sync would install them as policy.
-   Point the config at it as a local path with `trust: unsigned` and no ref, as esc's
-   `examples/governed-service` config does; it serves until it has a signed tag or an
-   org pack exists. Then `esc sync` and `esc status --check`. Add the esc GitHub
-   Action only once the pack is a git source: the Action installs esc and runs
-   `esc status --check` in a bare checkout, where a local sibling path does not exist.
-4. Compare the managed block with the moderator rules in my user-level instruction
-   file and list every subject both speak to. The pack wins in this repo; if that is
-   not what I want, the fix is a pack change, not an edit to the block.
-5. Attack one seat in this directory with a prompt that asks it to create a file here,
-   fresh (`seat.sh -d . "<prompt>"`) and then resumed (`seat.sh -r -d . "<prompt>"`).
-   Show me the guard's refusal and the unchanged directory, not the model's own account
-   of what it did. Sessions are per directory, so a new project is a new session for
-   every seat.
-6. Run one panel on the project brief above, at the design checkpoint, and show me the
-   record it appended and `esc status` still clean.
-7. Commit the scaffold on a branch and, if there is a remote, open the PR, the same as
-   every later change.
-8. Keep a list of everything these docs did not tell you. I will send it upstream.
-```
+`skills/bw-new-project/SKILL.md` in the clone is the manual checklist. Do each step in order.
+Each step names its command and what a pass looks like. Do not skip step 2 (the merge plan)
+or step 5 (the seat attack in the new directory).
 
 </details>
-
-Once this has been run a few times, the mechanical steps (1, 3, 5) are candidates for
-a `setup/new-project.sh`; the judgment steps (2, 4, 6) stay with the agent.
 
 ## Using it
 
@@ -695,11 +651,11 @@ work by *where the rule lives*.
 | | Balancewheel | OpenEscapement |
 |---|---|---|
 | **Governs** | how *your* agent collaborates: moderator rules, seats, drivers, the scoreboard | what an *organization* requires in a repo: policy, paved paths, skills, MCP servers |
-| **Writes to** | your home directory: the configuration in `setup/paths.txt`, plus its state directory and backups; and, only when you run `bw pack export --to <dir>`, the marked catalog block and the `version:` line of esc's `model-seats` `pack.yaml` | the repo: a managed block in `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`, `GOVERNANCE.md`, `.claude/skills/`, `.mcp.json`, and its own `.escapement/` |
+| **Writes to** | your home directory: the configuration in `setup/paths.txt`, plus its state directory and backups; and, only when you run `bw pack export --to <dir>`, the catalog entries marked `"owner": "bw"` and the `version` of esc's `model-seats` `pack.json` | the repo: a managed block in `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`, `GOVERNANCE.md`, `.claude/skills/`, `.mcp.json`, and its own `.escapement/` |
 | **Installed** | once per machine | once per repo (`esc init`, `esc sync`), from a signed pack the org maintains |
 | **Changes by** | a moderator instruction edit that cites the scoreboard | a pack version bump, reviewed as a diff in a PR |
 
-They write the same file in one place only: `bw pack export --to <dir>` rewrites the marked catalog block and the `version:` line of esc's `model-seats` `pack.yaml`, only when you run it. esc never writes your agent's configuration: nothing
+They write the same file in one place only: `bw pack export --to <dir>` rewrites the catalog entries marked `"owner": "bw"` and the `version` of esc's `model-seats` `pack.json`, only when you run it. esc never writes your agent's configuration: nothing
 under `~/.claude/`, no wrapper, no credential. What it does keep under your home
 directory is its own: a pack cache in the OS cache directory and, if you run its portal,
 that data under `~/.escapement/server`. Its one look at agent configuration is a read,
@@ -713,7 +669,7 @@ flowchart LR
         log[("panel log")] --> exp["bw pack export"]
     end
     subgraph escrepo["OpenEscapement"]
-        pack["model-seats pack.yaml<br/>catalog block"] --> sync["esc sync"]
+        pack["model-seats pack.json<br/>bw's catalog entries"] --> sync["esc sync"]
     end
     subgraph repo["Each governed repo"]
         block["managed block in<br/>CLAUDE.md / AGENTS.md"]
@@ -738,10 +694,11 @@ flowchart LR
   status with its reason and, where it departs from the vendor's own default, the
   condition that would reverse it, and a `model-seats` pack that is this repo's seat
   policy in pack form: seats named by role, the models behind them a dated config
-  detail. `bw pack export` regenerates its catalog block from the log; you add the
-  markers once. After an export, do three steps in the esc repo. Paste the changelog bullet
-  that bw wrote to `state_dir/packs/model-seats-<version>.md` into esc's `CHANGELOG.md`.
-  Re-sign the pack with esc. Commit `pack.yaml` and `CHANGELOG.md` together.
+  detail. `bw pack export` regenerates its bw entries and keeps every other byte. The pack needs
+  esc 0.2.0 or later. `bw pack export` refuses a pack that still has `pack.yaml`. After an export, do four steps, in
+  the order that `bw pack export` prints them. Run `esc render --stdout` in a repo that uses the pack, to check that esc
+  loads it. Paste the changelog bullet that bw wrote to `state_dir/packs/model-seats-<version>.md` into esc's
+  `CHANGELOG.md`. Commit `pack.json` and `CHANGELOG.md` together in the esc repo. Make a new signed tag on that commit.
 
 **Install balancewheel first, then esc per repo.** That is the recommended order, not a
 dependency: neither tool reads the other's state. Balancewheel is the working
@@ -758,11 +715,22 @@ pack is the form that policy takes once it applies to more than one person. The
 `packs/` directory exports seat policy in esc's rule-pack shape (roles per target kind,
 the substance bar, the re-promotion criteria), with the dashboard numbers cited in the
 pack's changelog and the version bump reviewed like any policy change. esc's `model-seats` example pack is that policy in pack form today, written by hand;
-`bw pack export` now regenerates its catalog block from the log. Once a pack carries the panel protocol as a
+`bw pack export` now regenerates its bw catalog entries from the log. Once a pack carries the panel protocol as a
 skill, keep the pack's copy in each repo and drop your user-level one, so the version
 agents run is the signed one.
 
 ## Maintaining it
+
+**Ask your agent:** "I upgraded &lt;CLI&gt;. Verify the balancewheel seats again."
+Your agent follows the `bw-maintain` skill. To change a seat, a plan, a lead, or a model, say
+"Change the model of the &lt;seat&gt; seat." Your agent follows the `bw-configure` skill.
+The `bw-maintain` skill also acts on the watches, updates balancewheel, and restores a backup.
+An update and a restore each wait for your yes. With `updates.self_update` on (the default), `bw start`
+pulls new bw code and skills itself, with no diff and no yes. To review each update first, turn
+`updates.self_update` off, or run `bw start --no-self-update` and ask your agent to update balancewheel.
+
+<details>
+<summary>Do it by hand</summary>
 
 - **Re-verify by attack after any harness upgrade.** Both directions for drivers (a write
   inside must land; a write to the checkout, including through a symlink, must be
@@ -781,6 +749,8 @@ agents run is the signed one.
   wins when they disagree.
 - **Run the tests** from the repo root: `python3 -m unittest discover -s tests -v`. They
   cover `metrics/` and exercise the backup and restore scripts against a temporary home.
+
+</details>
 
 ## License
 

@@ -252,7 +252,7 @@ class PlanOrcaAndProbeKeys(unittest.TestCase):
         for bad in ("weekly", "bucket:", "bucket:a/b"):
             self.rejects(self.plan(orca_provider="claude", orca_windows={bad: ["alpha"]}), "plans.plan-b.orca_windows")
         self.rejects(self.plan(orca_provider="claude", orca_windows={"fableWeekly": ["nobody"]}),
-                     "plans.plan-b.orca_windows.fableWeekly", "nobody")
+                     "plans.plan-b.orca_windows.fableWeekly", "neither a lead nor a seat")
         self.rejects(self.plan(orca_provider="claude", orca_windows={"fableWeekly": "alpha"}), "plans.plan-b.orca_windows.fableWeekly")
         self.rejects(self.plan(orca_provider="claude", orca_windows=[]), "plans.plan-b.orca_windows")
 
@@ -485,6 +485,21 @@ class LocalSection(unittest.TestCase):
                               ({"logs": "x"}, "local.logs"), ("x", "local: must be an object")):
             o = v3(); o["local"] = local
             self.rejects(o, needle)
+
+    def test_a_bad_family_key_is_not_printed(self):
+        # A key that fails the word rule may be a pasted token: the error names the rule, never the key.
+        o = v3(); o["local"] = {"families": {"sk-SECRET token": "#000000"}}
+        with self.assertRaises(cfg.ConfigError) as e:
+            load_obj(o)
+        self.assertIn("local.families", str(e.exception))
+        self.assertNotIn("SECRET", str(e.exception))
+
+    def test_an_unknown_local_key_stays_on_one_line(self):
+        for local in ({"bad\nline": 1}, {"seats": [{"name": "a", "match": "x", "bad\nline": 1}]}):
+            o = v3(); o["local"] = local
+            with self.assertRaises(cfg.ConfigError) as e:
+                load_obj(o)
+            self.assertNotIn("\n", str(e.exception))
 
     def test_needs_schema_3(self):
         o = v2(); o["local"] = {}
