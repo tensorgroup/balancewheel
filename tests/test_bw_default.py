@@ -91,8 +91,23 @@ class DefaultCommand(Case):
 
     def test_every_documented_subcommand_is_known(self):
         import re
-        documented = set(re.findall(r"^  bw ([a-z-]+)", self.bw.__doc__, re.M))
+        documented = set(re.findall(r"^  bw ([a-z-]+)", self.bw.USAGE_DOC, re.M))
         self.assertEqual(documented, set(self.bw.COMMANDS))
+
+    def test_usage_doc_is_the_source_docstring_on_every_python(self):
+        """3.13 strips a docstring's common indent; `bw --help` must still show the source text."""
+        import ast
+        raw = ast.get_docstring(ast.parse((ROOT / "bin" / "bw").read_text(encoding="utf-8")), clean=False)
+        self.assertEqual(self.bw.USAGE_DOC, raw)
+        self.assertIn("\n  bw panel <checkpoint>", self.bw.USAGE_DOC)
+
+    def test_help_shows_the_indented_usage(self):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), self.assertRaises(SystemExit) as e:
+            self.bw.main(["--help"])
+        self.assertEqual(e.exception.code, 0)
+        self.assertIn("\n  bw seat verify [<id>...] [--all]", out.getvalue())
+        self.assertIn("\n  bw lead [--use <lead> | --auto]", out.getvalue())
 
     def test_run_skips_the_config_exit(self):
         self.cfg.write_text("{ broken")

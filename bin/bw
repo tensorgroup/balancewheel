@@ -96,6 +96,20 @@ DECIDED_SEEN = "triage-seen.json"  # when `bw inbox --all` last showed the decid
 START_STALE_S = 86400  # tools not updated by bw start for this long get a one-line nudge
 
 
+def _usage_doc(doc):
+    """Python 3.13 strips the common leading indent from a docstring, which moves every usage line two
+    columns left. Put the indent back, so `bw --help` reads the same on 3.9 and on 3.13 and later."""
+    if doc is None:  # python -OO
+        return None
+    head, sep, body = doc.partition("\n\n")
+    if not sep or body.startswith("  "):
+        return doc
+    return head + sep + "\n".join("  " + line if line else line for line in body.split("\n"))
+
+
+USAGE_DOC = _usage_doc(__doc__)
+
+
 def _toplevel(cwd):
     r = proc.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], 5)
     return r.out.strip() if r.rc == 0 and r.out.strip() else None
@@ -541,7 +555,7 @@ def cmd_live(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="bw", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="bw", description=USAGE_DOC, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     ld = sub.add_parser("lead")
     g = ld.add_mutually_exclusive_group()

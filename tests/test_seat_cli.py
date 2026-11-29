@@ -321,8 +321,8 @@ class Cli(unittest.TestCase):
     def test_bw_dispatch(self):
         bw = load_module("bw_seat_cli", ROOT / "bin" / "bw")
         self.assertIn("seat", bw.COMMANDS)
-        self.assertIn("  bw seat <id>", bw.__doc__)
-        self.assertIn("  bw seat list", bw.__doc__)
+        self.assertIn("  bw seat <id>", bw.USAGE_DOC)
+        self.assertIn("  bw seat list", bw.USAGE_DOC)
         self.assertEqual(bw.default_argv(["seat", "x", "p"], "/")[0], ["seat", "x", "p"])
         with mock.patch.object(bw, "load_config", return_value=self.config), \
                 mock.patch.object(bw.seat_cli, "main", return_value=7) as m:
@@ -431,7 +431,7 @@ class Cli(unittest.TestCase):
 
     def test_bw_doc_lists_verify(self):
         bw = load_module("bw_seat_cli_verify", ROOT / "bin" / "bw")
-        self.assertIn("  bw seat verify [<id>...] [--all]", bw.__doc__)
+        self.assertIn("  bw seat verify [<id>...] [--all]", bw.USAGE_DOC)
 
 
 if __name__ == "__main__":

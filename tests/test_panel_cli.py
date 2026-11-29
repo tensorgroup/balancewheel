@@ -359,7 +359,7 @@ class CliTest(unittest.TestCase):
         bw = importlib.util.module_from_spec(spec)
         loader.exec_module(bw)
         self.assertIn("panel", bw.COMMANDS)
-        self.assertIn("  bw panel <checkpoint>", bw.__doc__)
+        self.assertIn("  bw panel <checkpoint>", bw.USAGE_DOC)
         with mock.patch.object(bw.panel_cli, "main", return_value=7) as m, \
                 mock.patch.object(bw, "load_config", return_value=self.CFG):
             self.assertEqual(bw.main(["panel", "status", "--x"]), 7)
