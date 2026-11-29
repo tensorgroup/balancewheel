@@ -489,7 +489,8 @@ def _validate_local(obj, seats):
     families = given.get("families", {})
     _expect(isinstance(families, dict), "local.families: must be an object")
     for word, color in families.items():
-        _expect(FAMILY_WORD.fullmatch(word), f"local.families: {word!r} must match {FAMILY_WORD.pattern}")
+        _expect(isinstance(word, str) and FAMILY_WORD.fullmatch(word),
+                f"local.families: each key must match {FAMILY_WORD.pattern}")
         _expect(isinstance(color, str) and COLOR.fullmatch(color), f"local.families.{word}: must be #rrggbb")
     return {"seats": out, "logs": [_abs(p) for p in logs], "run_max_s": run_max_s, "families": dict(families)}
 

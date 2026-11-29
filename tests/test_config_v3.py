@@ -486,6 +486,14 @@ class LocalSection(unittest.TestCase):
             o = v3(); o["local"] = local
             self.rejects(o, needle)
 
+    def test_a_bad_family_key_is_not_printed(self):
+        # A key that fails the word rule may be a pasted token: the error names the rule, never the key.
+        o = v3(); o["local"] = {"families": {"sk-SECRET token": "#000000"}}
+        with self.assertRaises(cfg.ConfigError) as e:
+            load_obj(o)
+        self.assertIn("local.families", str(e.exception))
+        self.assertNotIn("SECRET", str(e.exception))
+
     def test_needs_schema_3(self):
         o = v2(); o["local"] = {}
         self.rejects(o, "local: unknown key (needs schema_version 3)")
