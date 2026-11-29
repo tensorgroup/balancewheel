@@ -29,6 +29,7 @@ not against the prose.
 - **`bw setup skills` and `bw setup commands`** print one `cannot write` line and exit 1 when the state directory cannot hold the lock. `bw setup commands` refuses a symlink at `bin/<name>`, also one that points into the clone, as `bw setup skills` does for a skill.
 - **`setup/backup.sh` and `setup/restore.sh` refuse a relative path** (exit 2, before any write). A listed or manifest path must start with `~/` or `/`. Before, `relfile` or `~name/x` resolved against the current directory, so a backup copied from it and a restore could write into it.
 - **`setup/backup.sh` refuses two listed paths where one is inside the other** (exit 2, before any write), such as `~/foo` and `~/foo/bar`. The check goes by whole path component, so `~/foo` and `~/foobar` still pass. Before, the second copy landed inside the first.
+- **`setup/restore.sh` stops with a clear line when its safety backup fails.** It prints `the safety backup of the current state failed, so nothing was restored:` with the reason from `backup.sh`, and exits 1. Before, the failure ended the script with no message. A dry run now takes the same step as `backup.sh --dry-run`, so it shows that failure before a real restore.
 - **`setup/backup.sh` copies a path once** when two list lines name it (for example `~/foo` and the same path written in full). It refuses two different paths that map to one backup path (exit 2, before any write).
 
 ### Added (skills)

@@ -8,9 +8,11 @@
 #   setup/restore.sh --dry-run [T]  print what would be restored, change nothing
 #
 # A restore is itself reversible: before touching anything it takes a fresh backup of the
-# current state with setup/backup.sh and prints where it went. Only paths the manifest
-# marks "present" are restored; a path that did not exist when the backup was taken is
-# left as it is now and reported, so you can delete it by hand for a full rollback.
+# current state with setup/backup.sh and prints where it went. When that safety backup fails,
+# it prints why and exits 1 with nothing restored; a dry run tries the same step and reports
+# the same failure. Only paths the manifest marks "present" are restored; a path that did not
+# exist when the backup was taken is left as it is now and reported, so you can delete it by
+# hand for a full rollback.
 # Restoring a directory replaces the current directory wholesale.
 # If the backup holds clone.txt, the restore also says which commit of the balancewheel
 # clone the skills came from and prints the command that returns the clone to it. It never
@@ -130,10 +132,28 @@ while IFS= read -r line || [ -n "$line" ]; do
   esac
 done < "$meta/manifest.txt"
 
-if [ "$dry_run" -eq 0 ]; then
-  safety="$(BALANCEWHEEL_BACKUP_ROOT="$root" "$here/backup.sh" --paths "$meta/paths.txt" 2>/dev/null)"
+# The safety backup. A dry run takes the same step as backup.sh --dry-run, so a list the safety backup would
+# refuse shows before a real restore. On a failure nothing is restored: without the safety copy there is no undo.
+safety_err="$(mktemp "${TMPDIR:-/tmp}/bw-safety.XXXXXX")"
+trap 'rm -f "$safety_err"' EXIT
+safety_failed() {
+  if [ "$dry_run" -eq 1 ]; then
+    echo "restore.sh: dry run: the safety backup of the current state would fail, so a restore would stop here and change nothing:" >&2
+  else
+    echo "restore.sh: the safety backup of the current state failed, so nothing was restored:" >&2
+  fi
+  sed 's/^/  /' "$safety_err" >&2
+  exit 1
+}
+if [ "$dry_run" -eq 1 ]; then
+  BALANCEWHEEL_BACKUP_ROOT="$root" "$here/backup.sh" --dry-run --paths "$meta/paths.txt" >/dev/null 2>"$safety_err" \
+    || safety_failed
+else
+  safety="$(BALANCEWHEEL_BACKUP_ROOT="$root" "$here/backup.sh" --paths "$meta/paths.txt" 2>"$safety_err")" \
+    || safety_failed
+  [ -n "$safety" ] && [ -d "$safety/.bw-backup" ] || { echo "backup.sh printed no backup directory" > "$safety_err"; safety_failed; }
   # Mark it so a later bare restore skips it rather than restoring this damaged state back.
-  [ -d "$safety/.bw-backup" ] && : > "$safety/.bw-backup/safety"
+  : > "$safety/.bw-backup/safety"
   echo "safety backup of the current state: $safety" >&2
   # backup.sh suffixes a stamp whose second is already taken, so this can never land in
   # $src and overwrite the copy being restored. It used to: backup, damage and restore

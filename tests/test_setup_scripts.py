@@ -754,5 +754,30 @@ class DeepDryRun(unittest.TestCase):
         self.assertNotIn("nest", r.stderr)
 
 
+    def test_restore_stops_when_the_safety_backup_fails(self):   # S3
+        # The dry run takes the same safety-backup step as a real run (as backup.sh --dry-run), so a failure there
+        # shows before a real restore. The manifest holds only absent lines: a regression has nothing to restore.
+        stamp = self.fake_backup("absent ~/x\n", paths="~/x\nrelfile\n")
+        before = self.tree()
+        r = self.run_dry(RESTORE, "--dry-run", stamp)
+        self.assertNotEqual(r.returncode, 0, r.stderr)
+        self.assertIn("restore.sh: dry run: the safety backup of the current state would fail, so a restore would "
+                      "stop here and change nothing:", r.stderr)
+        self.assertIn("backup.sh: refusing relfile: a relative path", r.stderr)
+        self.assertNotIn("would restore", r.stderr)
+        self.assertEqual(self.tree(), before)
+
+    def test_restore_dry_run_passes_when_the_safety_backup_would_work(self):   # S3
+        (self.home / "x").write_text("now\n")
+        stamp = self.fake_backup("present ~/x\n")
+        (self.home / ".balancewheel" / "backups" / stamp / "x").write_text("then\n")
+        before = self.tree()
+        r = self.run_dry(RESTORE, "--dry-run", stamp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("would restore", r.stderr)
+        self.assertNotIn("would copy", r.stderr, "the safety step's own dry-run lines stay hidden")
+        self.assertEqual(self.tree(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
