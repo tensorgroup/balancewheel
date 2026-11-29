@@ -103,7 +103,7 @@ Run `~/.local/share/balancewheel/bin/bw setup commands`. It must exit 0 and prin
 
 ## 8. Verify every seat
 
-Tell the human the two login steps from the README Quick start step 4. A Claude seat needs a token from `claude setup-token`, exported as `CLAUDE_CODE_OAUTH_TOKEN`. A pi seat needs `OPENROUTER_API_KEY` exported. The token never goes into the chat or into a command line. Tell the human to keep each token in the OS keychain, or in a file with mode 600 that the shell profile reads. A token written into the shell profile itself is easier to leak, because many programs read that file.
+Tell the human the login steps from the README Quick start step 4. A Claude seat needs a token from `claude setup-token`, exported as `CLAUDE_CODE_OAUTH_TOKEN`. A pi seat needs `OPENROUTER_API_KEY` exported. A kimi seat needs its own login: the human runs `bw seat login kimi` once, on a terminal. That login never uses the human's own Kimi login. The token never goes into the chat or into a command line. Tell the human to keep each token in the OS keychain, or in a file with mode 600 that the shell profile reads. A token written into the shell profile itself is easier to leak, because many programs read that file.
 
 Your shell started before the human stored the tokens, so it does not have them. Tell the human to restart the agent session after storing them. After the restart, start again at this step.
 

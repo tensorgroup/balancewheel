@@ -19,7 +19,7 @@ line, and a stale "not in v0" note on acting. Updated 2026-11-27: the pane's spe
 read grants for `bw run` under nono, `bwPath`, and `local.logs` in `bw improve` and `bw pack export`.
 Updated 2026-11-27: first-run step 2 is `bw setup skills` (links the user skills); the later steps moved
 down by one. Updated 2026-11-28: the `bw pack export` line names `pack.json` and the entries marked
-`"owner": "bw"`.*
+`"owner": "bw"`; the Claude seat token goes in the OS keychain or a mode-600 file, not the shell profile.*
 
 The **lead** is the agent you work in for a project; it is also the moderator of every
 panel it convenes. One plan usually runs out first, so a project's **profile** (config
@@ -585,9 +585,10 @@ once for each bw-contained lead runtime.
    `bw seat list` shows the state of each seat. Each seat has its own login step:
    - **Claude seat.** The keychain login does not carry over to the seat's private home. Run
      `claude setup-token` once. Export `CLAUDE_CODE_OAUTH_TOKEN` in the shell that runs `bw`.
-     Without it, the Claude seat is absent with a "no login" reason. Put the export in your
-     shell profile: the Terminal tab that `bw start` opens does not get variables you exported
-     only by hand.
+     Without it, the Claude seat is absent with a "no login" reason. Keep the token in the OS
+     keychain, or in a file with mode 600 that your shell profile reads. Do not write the token
+     into the shell profile itself, because many programs read that file. The Terminal tab that
+     `bw start` opens does not get variables you exported only by hand.
    - **Codex seat.** It uses the real `~/.codex/auth.json`. The sandbox grants read and write
      on that one file only.
    - **agy seat.** It keeps the real home, because its login does not carry over. Only its own

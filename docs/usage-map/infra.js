@@ -4,6 +4,7 @@
 // Updated 2026-11-27: the live pane (shipped): bw run, bw live, and the Claude Code plugin; a journey for a wrapped local seat.
 // Updated 2026-11-27: the setup journey logs the seats in (bw seat login kimi) before it attack-tests them.
 // Updated 2026-11-28: the install journey starts with the agent sentence; the pack journey ends with a signed tag.
+// Updated 2026-11-28: the seat login step keeps each token in the OS keychain or a mode-600 file.
 // It holds what the code cannot show: who takes part, where things live, and the journeys.
 // Generated parts (bw commands, modules, the example roster, config keys, home paths) come
 // from docs/usage-map/generate.py → data.generated.js. Ids prefixed cmd:, mod:, seat:, lead:,
@@ -321,7 +322,7 @@ window.USAGE_MAP_INFRA = {
         { node: 'config', text: 'Copy the example config, replace the rows with your own plans, leads and seats, then validate it.', command: 'cp balancewheel.example.json ~/.config/balancewheel/config.json\npython3 metrics/log.py config' },
         { node: 'quota', text: 'Install bin/bw-statusline as Claude Code\'s statusLine, so caps are seen automatically.', command: 'bw-statusline <plan>' },
         { node: 'attack', text: 'Attack-test the sandbox and the guard on each runtime that needs them. A lead runs only after a recorded pass.', command: 'bw sandbox verify pi\nbw guard verify pi' },
-        { node: 'seatcmd', text: 'Log the seats in. Export CLAUDE_CODE_OAUTH_TOKEN (a Claude seat) and OPENROUTER_API_KEY (a pi seat) in your shell profile. A kimi seat gets its own Kimi login, once, on a terminal.', command: 'bw seat login kimi' },
+        { node: 'seatcmd', text: 'Log the seats in. Export CLAUDE_CODE_OAUTH_TOKEN (a Claude seat) and OPENROUTER_API_KEY (a pi seat), each kept in the OS keychain or a mode-600 file that your shell profile reads. A kimi seat gets its own Kimi login, once, on a terminal.', command: 'bw seat login kimi' },
         { node: 'seatverify', text: 'Attack-test every reachable seat. A seat runs in a panel only after a recorded pass.', command: 'bw seat verify\nbw seat list' },
         { node: 'triagehook', text: 'Optionally let the decision model settle questions with a strong recommendation.', command: 'bw triage install claude' },
         { node: 'registry', text: 'Check what the config wires together.', command: 'bw registry --print' },

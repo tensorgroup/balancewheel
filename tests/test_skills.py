@@ -28,7 +28,7 @@ CLONE = "~/.local/share/balancewheel/"
 USER_SKILLS = ("bw-setup", "bw-new-project", "bw-configure", "bw-maintain")
 MAINTAINER_SKILLS = ("bw-privacy-check", "bw-regen-docs", "bw-test")
 
-EXPLICIT = {("bw", "seat"): {"list", "verify"}, ("bw", "panel"): {"ask", "log", "amend", "status"}}
+EXPLICIT = {("bw", "seat"): {"list", "verify", "login"}, ("bw", "panel"): {"ask", "log", "amend", "status"}}
 
 KEEP_CHAIN = "If the existing command already runs bw-statusline, keep its `BW_STATUSLINE_CHAIN` value."
 CHAIN_NEW = "Otherwise, if a `statusLine` command exists, put it in `BW_STATUSLINE_CHAIN` in front of the new command."
@@ -1290,6 +1290,17 @@ def heading_slugs(text: str) -> set:
     return slugs
 
 
+PROFILE_ADVICE_RE = re.compile(r"\bin\s+(?:your|the)\s+shell\s+profile\b", re.I)
+
+
+def profile_token_advice(text: str) -> list:
+    """Each place in `text` that says to put something "in your shell profile" (or "in the shell profile").
+    In these docs that phrase is only ever token advice for an export; the PATH line says "to your shell profile",
+    and the safe advice says a mode-600 file "that your shell profile reads"."""
+    flat = re.sub(r"\s+", " ", text)
+    return [flat[max(0, m.start() - 60):m.end()] for m in PROFILE_ADVICE_RE.finditer(flat)]
+
+
 LINK_RE = re.compile(r"\]\(([^)\s]+)\)|\b(?:href|src)=\"([^\"]+)\"")
 
 
@@ -2189,7 +2200,30 @@ class SkillLint(unittest.TestCase):
                      "OS keychain", "mode 600"):
             with self.subTest(want=want):
                 self.assertIn(want, section)
-        self.assertNotIn("Put these in your shell profile", section)
+        self.assertEqual(profile_token_advice(section), [])
+
+    def test_profile_token_advice_rule(self):
+        cases = {
+            "main's old README text": ("Put these exports in your shell profile, not only in this terminal.", 1),
+            "a pronoun for the tokens": ("A pi seat needs OPENROUTER_API_KEY. Put them in your shell profile.", 1),
+            "an export split over two lines": ("Put the export in your\n   shell profile: the tab", 1),
+            "the shell profile, not yours": ("Export the token in the shell profile.", 1),
+            "the PATH line": ("add the folder to your `PATH` (and to your shell profile, so", 0),
+            "the mode-600 advice": ("in a file with mode 600 that your shell profile reads", 0),
+            "the warning": ("Do not write a token into the shell profile itself", 0),
+        }
+        for name, (text, n) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(len(profile_token_advice(text)), n)
+
+    def test_no_doc_tells_you_to_keep_a_token_in_the_shell_profile(self):
+        # Every user-facing doc: a token goes in the OS keychain or a mode-600 file, never the shell profile itself.
+        paths = [README, os.path.join(ROOT, "docs", "leads.md"), os.path.join(ROOT, "docs", "start", "index.html"),
+                 os.path.join(ROOT, "docs", "usage-map", "infra.js"), os.path.join(ROOT, "docs", "reference-implementation.md"),
+                 os.path.join(ROOT, "skills", "README.md")] + sorted(glob.glob(os.path.join(ROOT, "skills", "*", "SKILL.md")))
+        for path in paths:
+            with self.subTest(path=os.path.relpath(path, ROOT)):
+                self.assertEqual(profile_token_advice(read(path)), [])
 
 
 if __name__ == "__main__":

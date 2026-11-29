@@ -248,8 +248,8 @@ Updates
 
 Quota
   · would read quota for plan claude-plan
-  claude-plan  unknown (Claude's status line has not reported yet) — no quota reading
-               yet; rotation is using only the limits it has already seen
+  claude-plan   unknown (Claude's status line has not reported yet) — no quota reading
+                yet; rotation is using only the limits it has already seen
 
 Lead
   ✓ claude (first in the profile's lead order)
