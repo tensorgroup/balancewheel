@@ -437,7 +437,6 @@ class PackTextTests(unittest.TestCase):
 
     def test_bad_text_is_a_one_line_refusal(self):   # P3
         cases = {"surrogate in file": T.replace("A synthetic bw entry.", "\\ud800"),
-                 "deep": T.replace('"args": []', '"args": ' + "[" * 100000 + "]" * 100000),
                  "long int": T.replace('"retries": 1e3', '"retries": ' + "9" * 5000),
                  "nan": T.replace('"timeout": 1.5', '"timeout": NaN')}
         for label, bad in cases.items():
@@ -448,6 +447,21 @@ class PackTextTests(unittest.TestCase):
                 self.assertIn("more than 4300 digits", str(e.exception))
         with self.assertRaises(export.PackError):
             export.rewrite(T, [dict(E1, notes="bad \ud800")])
+
+    def test_deep_nesting_is_a_one_line_refusal_or_handled(self):   # P3
+        deep = T.replace('"args": []', '"args": ' + "[" * 100000 + "]" * 100000)
+        try:
+            export.rewrite(deep, [E1])
+        except export.PackError as e:   # python before 3.15: the parser gives up with RecursionError
+            self.assertNotIn("\n", str(e))
+        # any other exception, a RecursionError most of all, fails the test: the explicit stacks in
+        # `_check_surrogates` and `scan` must hold at any depth the parser accepts
+
+    def test_parser_recursion_error_is_a_one_line_refusal(self):   # P3, whatever the Python version
+        with mock.patch.object(export.json, "loads", side_effect=RecursionError), \
+                self.assertRaises(export.PackError) as e:
+            export.rewrite(T, [E1])
+        self.assertEqual(str(e.exception), "pack.json is nested too deep")
 
     def test_bad_version_refused(self):   # P6
         doc = json.loads(T)
