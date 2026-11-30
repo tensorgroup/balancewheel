@@ -4,6 +4,13 @@ What it prints (sections on a terminal, `bw start: ` lines elsewhere) is `lead/s
   1. resolve the project; refuse when bw's own real path or its config file lies inside the
      target worktree or its common git dir (`projects.refuse_inside`, shared with `bw lead`: a
      lead could edit the next `bw lead`, or the update/version commands bw runs unsandboxed);
+  1a. when the target's lead lock is held and a person runs bw start at a terminal (stdin and stdout
+     terminals, in the foreground, no `BW_SESSION`), ask once (after bw's own update, before the slow
+     steps): Enter makes a task worktree from the local default branch (`lead.taskworktree.make`, the
+     target's pin copied) and every later step runs on it; a number resumes an idle task worktree; `c`,
+     any other answer, or end of input runs the checks and opens no lead. Then remove the merged task
+     worktrees of the repo (`taskworktree.sweep`; not the target, the original target, or the current
+     directory's worktree); its lines print under Also;
   2. update every tool in parallel (`lead.updates`), unless --no-update;
   2a. first, refresh quota for every plan the profile touches (`lead.probes`: OpenRouter's key, one Orca
      read when a plan maps Orca; agy awaits its shape) and decide the lead at the "start" moment; the
@@ -43,8 +50,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import bgchecks, selfupdate, startview
-from . import ccswitch, checks, orca, probes, proc, quota, registry, rotation, runner, updates, verify as verifymod
+from . import bgchecks, handoff, selfupdate, startview
+from . import ccswitch, checks, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
 from .status import orca_checks
 from .locks import NON_RUNTIME_TOOLS, runtime_tools, tool_runtime
 from .paths import ROOT, read_json, write_json_atomic
@@ -310,12 +317,108 @@ def _foreground(stream, tcgetpgrp=os.tcgetpgrp, getpgrp=os.getpgrp):
         return False
 
 
+def _cwd_worktree(config, run, cwd):
+    """The worktree of the current directory (`cwd`, default os.getcwd()), or None outside a repository."""
+    try:
+        return resolve_project(cwd or os.getcwd(), config, run).worktree
+    except (ValueError, OSError):
+        return None
+
+
 def _in_this_worktree(config, project, run, cwd):
     """Whether the current directory is in the target's worktree (a path inside it counts)."""
+    return _cwd_worktree(config, run, cwd) == project.worktree
+
+
+def _offerable(out, stdin, env, foreground):
+    """Whether bw start may offer a task worktree: a person at a terminal (stdin and stdout), bw start in
+    the foreground, and not a lead (`BW_SESSION`)."""
+    return _terminal(out) and _terminal(stdin) and bool(foreground(stdin)) and "BW_SESSION" not in (env or {})
+
+
+def _prompt_line(rep, text, mark=INFO):
+    """A line of the task worktree prompt. It prints before any section opens, so it takes no section
+    heading: on a terminal it is indented like a section line (with `~`), elsewhere a `bw start: ` line."""
+    if rep.tty:
+        rep.out.write((f"  {mark} " if mark else "    ") + rep.tilde(text) + "\n")
+        rep.out.flush()
+    else:
+        rep.say(f"  {text}" if not mark else text)
+
+
+def _default_short(project, run):
+    """(the default branch's short name, None), or (None, why no task worktree can be made from it)."""
+    ref = taskworktree.default_ref(project.main_worktree, run)
+    if ref is None:
+        return None, taskworktree.NO_DEFAULT
+    short = ref[len(taskworktree.REMOTE_PREFIX):]
+    if taskworktree.default_local(project.main_worktree, run) is None:
+        return None, f"no local {short} branch; run git branch {short} origin/{short}"
+    return short, None
+
+
+def _choose(rep, project, idle, short, why, stdin, lock_path):
+    """Print the holder line and the menu, read one line. -> ("new", None), ("resume", entry), or ("checks", None)."""
+    _prompt_line(rep, runner.holder_line(project.worktree, lock_path))
+    _prompt_line(rep, f"[Enter] start a second task in a new worktree (from {short})" if short
+                 else f"[Enter] just run the checks (no new task worktree: {why})", None)
+    numbered = {}
+    for n, e in enumerate(idle, start=2):
+        numbered[str(n)] = e
+        commits = "?" if e.get("commits") is None else e["commits"]
+        _prompt_line(rep, f"{f'[{n}]':<8}resume {e['id']} ({commits} commits, no lead)", None)
+    _prompt_line(rep, "[c]     just run the checks", None)
     try:
-        return resolve_project(cwd or os.getcwd(), config, run).worktree == project.worktree
-    except (ValueError, OSError):
-        return False
+        answer = stdin.readline()
+    except (OSError, ValueError):  # a closed or unreadable stdin is the end of input
+        answer = ""
+    if answer == "":  # end of input is never Enter: no lead the user did not ask for
+        return "checks", None
+    answer = answer.strip()
+    if answer == "" and short:
+        return "new", None
+    if answer in numbered:
+        return "resume", numbered[answer]
+    return "checks", None
+
+
+def _second_task(config, state, project, run, rep, stdin, offerable, now, bw):
+    """The one question on a worktree whose lead lock is held. -> (project, mode, code): mode "free" (the
+    lock is free), "held" (held, no offer: `_workspace` prints the holder line), "checks" (the user chose
+    the checks only), "new" or "resume" (project is the task worktree). `code` is set only on a failure."""
+    if not _lead_running(state, project):
+        return project, "free", None
+    if not offerable:
+        return project, "held", None
+    short, why = _default_short(project, run)
+    idle = taskworktree.idle(state, project, run)
+    lock_path = os.path.join(state, "locks", f"{project.worktree_key}.lock")
+    mode, entry = _choose(rep, project, idle, short, why, stdin, lock_path)
+    if mode == "checks":
+        _prompt_line(rep, "not opening another")
+        return project, "checks", None
+    try:
+        if mode == "new":
+            entry = taskworktree.make(state, project, run, now, config)
+        new = resolve_project(entry["path"], config, run)
+    except (taskworktree.TaskWorktreeError, ValueError, OSError) as e:
+        _prompt_line(rep, str(e) if isinstance(e, taskworktree.TaskWorktreeError)
+                     else f"could not open the task worktree ({type(e).__name__})", BAD)
+        return project, mode, 1
+    refusal = refuse_inside(new, bw, config.get("path"))
+    if refusal:
+        rep.say(refusal)
+        return project, mode, 2
+    if mode == "new":
+        pin = runner.read_pin(state, project.worktree_key)
+        if pin:
+            runner.write_pin(state, new.worktree_key, pin)
+        _prompt_line(rep, f"task worktree: {new.worktree} (branch {entry['branch']}, from {short} {entry['base'][:7]})", OK)
+        taskworktree.log_event(config, {"phase": "made", "id": entry["id"]})
+    else:
+        _prompt_line(rep, f"resuming task worktree {new.worktree}")
+        taskworktree.log_event(config, {"phase": "resumed", "id": entry["id"]})
+    return new, mode, None
 
 
 def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=False, verify=True, update=True,
@@ -357,19 +460,32 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     tools = orca.active_tools(config)
     plans = rotation.plans_touched(config, profile, runner.read_pin(state, project.worktree_key))
     stdin = stdin or sys.stdin
+    # `here` is decided on the target the user named: after a swap to a task worktree it stays as it was.
     here = (not tab and _terminal(out) and _terminal(stdin) and foreground(stdin) and _in_this_worktree(config, project, run, cwd))
+    offerable = _offerable(out, stdin, env, foreground)
     restarted = env.get(selfupdate.RESTARTED_ENV)
     env = {k: v for k, v in env.items() if k != selfupdate.RESTARTED_ENV}  # never passed on to a lead
     os.environ.pop(selfupdate.RESTARTED_ENV, None)  # a lead's environment is built from os.environ too
     bw_root = os.path.dirname(os.path.dirname(bw))
     if dry_run:
         return _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, run, now, update, verify,
-                        bw, env, rep, here, bw_root if self_update else None)
+                        bw, env, rep, here, bw_root if self_update else None, offerable=offerable)
     if not restarted:  # a restarted bw start goes on under the header its first run printed
         rep.header(project.worktree)
     if update and self_update and (config.get("updates") or {}).get("self_update", True):
         if _self_update(rep, bw_root, run, env, restarted, restart):
             return 0  # only when the restart hook returns (a test); a real restart does not come back
+
+    # 1a. a lead runs here: the one question (a task worktree, a resume, or the checks only), then the sweep
+    target = project
+    project, mode, code = _second_task(config, state, project, run, rep, stdin, offerable, now, bw)
+    if code is not None:
+        return code
+    if project is not target:  # the pin was copied first: plans_touched reads the new key's pin
+        profile = (config.get("profiles") or {}).get(project.profile) or {}
+        plans = rotation.plans_touched(config, profile, runner.read_pin(state, project.worktree_key))
+    skip = {project.worktree, target.worktree, _cwd_worktree(config, run, cwd)} - {None}
+    swept = taskworktree.sweep(state, project, run, now, config, skip)
 
     # The lead first (option A, 2026-11-28): quota and the decision come before the checks, so only the
     # chosen lead's own runtime is checked in front; every other lead runtime is checked in the
@@ -473,8 +589,9 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     orca_version = (orca_entry.get("after") if isinstance(orca_entry, dict) else None) or (orca.app_version() if orca.in_use(config) else None)
     if decision.lead:
         startview.write_summary(state, project.worktree_key,
-                                _summary_lines(decision, quota_rows, results if update else {}, verify_items, back, verify),
-                                unread=not _lead_running(state, project))
+                                _summary_lines(decision, quota_rows, results if update else {}, verify_items, back, verify,
+                                               task=taskworktree.is_task(state, project, run)),
+                                unread=mode != "checks" and not _lead_running(state, project))
     write_json_atomic(os.path.join(state, "start.json"),
                       {"ts": started, "project": project.worktree, "tools": results,
                        "verify": [i._asdict() for i in verify_items], "orca_version": orca_version})
@@ -498,7 +615,8 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
             rep.bad("Also", f"guard review offer: failed to run ({type(e).__name__})")
 
     # 6. the workspace
-    code, launch = _workspace(state, project, run, bw, env, rep, orca.canvas(config), decision, here, chdir, execve)
+    code, launch = _workspace(state, project, run, bw, env, rep, orca.canvas(config), decision, here, chdir, execve,
+                              open_lead=mode != "checks")
     rep.end("Lead")
 
     # 7. the seats, in the background (a tab is already open by now; with the lead to start here, the check
@@ -507,6 +625,8 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     _background(state, project, back, env, rep)
 
     # 8. pointers and checks
+    for line in swept:
+        rep.line("Also", line)
     rep.line("Also", "cockpit: run `bw cockpit` to see all of this in a browser")
     orca_lines = checks.marked("orca", orca_checks(state, run)) if orca.in_use(config) else []
     for state_, text in orca_lines + checks.marked("cc-switch", ccswitch.check_settings()):
@@ -639,9 +759,16 @@ def _refresh_and_decide(config, state, project, profile, plans, run, fetch, env,
     return _quota_and_lead(config, state, project, profile, plans, now, rep)
 
 
-def _summary_lines(decision, quota_rows, results, items, back, verify):
-    """What the lead's start.md says: bw's own words, names, numbers, and paths only."""
+TASK_LINE = ("This is a bw task worktree on branch {branch}. bw removes it after the branch is merged into the "
+             "default branch. Commit and push your work. Do not switch branches or detach HEAD here.")
+
+
+def _summary_lines(decision, quota_rows, results, items, back, verify, task=None):
+    """What the lead's start.md says: bw's own words, names, numbers, and paths only. `task`: the record
+    entry when the worktree is a bw task worktree."""
     lines = [f"Lead: {decision.lead} ({decision.reason})"]
+    if task:
+        lines.append(TASK_LINE.format(branch=task["branch"]))
     lines += [f"Quota {name}: {text}" for name, text in quota_rows.summary]
     lines += [f"Update {tool}: {entry.get('result')}" for tool, entry in sorted(results.items())
               if isinstance(entry, dict) and entry.get("result")]
@@ -728,8 +855,13 @@ def _start_here(project, bw, env, rep, chdir, execve):
     return launch
 
 
-def _workspace(state, project, run, bw, env, rep, canvas, decision, here=False, chdir=os.chdir, execve=os.execve):
-    """Open the worktree. -> (exit code, the launch step when the lead starts in this terminal, else None)."""
+def _workspace(state, project, run, bw, env, rep, canvas, decision, here=False, chdir=os.chdir, execve=os.execve,
+               open_lead=True):
+    """Open the worktree. -> (exit code, the launch step when the lead starts in this terminal, else None).
+    `open_lead` False (the user chose the checks only): nothing opens and nothing prints, even when the
+    lead that held the lock has ended meanwhile."""
+    if not open_lead:
+        return 0, None
     lock = runner.Lock(state, project.worktree_key)
     try:
         if not lock.acquire():
@@ -798,8 +930,27 @@ def _self_update(rep, root, run, env, restarted, restart):
     return False
 
 
+def _dry_offer(state, project, run, now):
+    """The dry run's lines for a held target: the task worktree bw would offer, and the idle ones. Read-only:
+    the lock probe opens no file that is not there, and nothing is made."""
+    short, why = _default_short(project, run)
+    lines = []
+    if short:
+        sha = run(["git", "-C", project.main_worktree, *handoff.SAFE, "rev-parse", "-q", "--verify",
+                   f"refs/heads/{short}^{{commit}}"], taskworktree.GIT_TIMEOUT, env=handoff._env())
+        tid = taskworktree.new_id(now, lambda t: False)
+        folder = taskworktree.task_folder(project.main_worktree, tid)
+        lines.append((f"would offer a second task: {shlex.join(['git', 'worktree', 'add', '-b', 'bw/' + tid, folder, sha.out.strip()])}", True))
+    else:
+        lines.append((f"would offer no new task worktree: {why}", False))
+    for e in taskworktree.idle(state, project, run):
+        commits = "?" if e.get("commits") is None else e["commits"]
+        lines.append((f"would offer to resume {e['id']} ({commits} commits, no lead)", False))
+    return lines
+
+
 def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, run, now, update, verify, bw, env, rep,
-             here=False, bw_root=None):
+             here=False, bw_root=None, offerable=False):
     rep.header(project.worktree, dry_profile=project.profile)
     if update and bw_root and (config.get("updates") or {}).get("self_update", True):
         rep.line("Updates", f"would update bw: {shlex.join(selfupdate.pull_argv(bw_root))} (only when its checkout "
@@ -820,6 +971,9 @@ def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, r
                  + (" (--no-verify: a changed key stays pending)" if kinds and not verify else "")
                  + (" in the background (not the lead's runtime)" if bg else ""))
     later.replay(rep)
+    if offerable and not taskworktree.lock_free(state, project.worktree_key):
+        for text, raw in _dry_offer(state, project, run, now):
+            rep.line("Lead", text, raw=raw)
     _announce(rep, decision)
     _pane_line(rep, config, decision.lead)
     cmd = _lead_command(bw, env)

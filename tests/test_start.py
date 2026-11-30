@@ -14,7 +14,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from lead import containment, probes, proc, progress, runner, sandbox, start, status  # noqa: E402
+from lead import containment, probes, proc, progress, runner, sandbox, start, startview, status  # noqa: E402
+from lead import taskworktree as tw  # noqa: E402
+from lead.projects import resolve_project, worktree_key  # noqa: E402
 from lead.proc import Result  # noqa: E402
 from lead.runtimes import ADAPTERS  # noqa: E402
 from seats import verify as seat_verify  # noqa: E402
@@ -46,7 +48,10 @@ class FakeRun:
     def __call__(self, argv, timeout, cwd=None, env=None, stdin=None):
         argv = list(argv)
         t0 = time.monotonic()
-        res = self.answer(argv)
+        if argv[0] == "git" and env is not None:  # bw's own git env (lead/handoff._env), as proc.run gets it
+            res = proc.run(argv, 30, env=env)
+        else:
+            res = self.answer(argv)
         with self.lock:
             self.calls.append((argv, t0, time.monotonic()))
         return res
@@ -101,7 +106,9 @@ class Tty(io.StringIO):
         return self.tty
 
 
-class StartCase(unittest.TestCase):
+class StartBase(unittest.TestCase):
+    """The config, the repo, and the patches every bw start test needs; no tests of its own."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(os.path.realpath(self.tmp.name))
@@ -161,6 +168,8 @@ class StartCase(unittest.TestCase):
         with open(os.path.join(self.state, "start.json")) as f:
             return json.load(f)
 
+
+class StartCase(StartBase):
     # --- workspace ------------------------------------------------------------------------
 
     def test_terminal_canvas_ignores_a_running_orca(self):
@@ -1251,7 +1260,7 @@ class StartCase(unittest.TestCase):
                                  stdout=subprocess.PIPE, text=True)
         self.addCleanup(child.kill)
         self.assertEqual(child.stdout.readline().strip(), "ready")
-        code, out = self.tty_start(FakeRun(), verify=False, update=False)
+        code, out = self.tty_start(FakeRun(), verify=False, update=False, stdin=Tty(tty=False))  # never the real stdin
         self.assertEqual(code, 0, out)
         self.assertIn("not opening another", out)
         self.assertNotIn("first in the profile", out)
@@ -1534,6 +1543,293 @@ class StartCase(unittest.TestCase):
                            chdir=lambda d: None, execve=lambda *a: calls.append(a))
         self.assertEqual(len(calls), 1)
         self.assertIn("bw start: lead: lp (first in the profile's lead order), starting here", out.getvalue())
+
+
+def tgit(cwd, *args):
+    """git with no user or system config (the default branch is `main`)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    r = subprocess.run(["git", "-C", str(cwd), "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", *args],
+                       check=True, capture_output=True, text=True, env=env)
+    return r.stdout.strip()
+
+
+def flat(out):
+    """The output with its line wraps undone."""
+    return " ".join(out.split())
+
+
+TASK_LINE = ("This is a bw task worktree on branch bw/{id}. bw removes it after the branch is merged into the default "
+             "branch. Commit and push your work. Do not switch branches or detach HEAD here.")
+
+
+class TaskWorktreeStartTest(StartBase):
+    """`bw start` on a worktree that has a lead: the one prompt, the task worktree swap, and the sweep. A bare
+    origin with `main` and origin/HEAD set; the main worktree is `app`. All synthetic."""
+
+    def setUp(self):
+        super().setUp()
+        self.config["metrics_log"] = str(self.root / "metrics.jsonl")  # never the user's own log
+        origin = self.root / "origin.git"
+        tgit(self.root, "init", "-q", "--bare", "-b", "main", str(origin))
+        tgit(self.repo, "branch", "-M", "main")
+        tgit(self.repo, "remote", "add", "origin", str(origin))
+        tgit(self.repo, "push", "-q", "origin", "main")
+        tgit(self.repo, "remote", "set-head", "origin", "-a")
+        self.project = resolve_project(str(self.repo), self.config, proc.run)
+        self.sha = tgit(self.repo, "rev-parse", "HEAD")
+
+    def hold(self, path=None):
+        child = subprocess.Popen([sys.executable, "-c", HOLDER, str(ROOT), self.state, worktree_key(str(path or self.repo))],
+                                 stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (child.kill(), child.wait(), child.stdout.close()))
+        self.assertEqual(child.stdout.readline().strip(), "ready")
+        return child
+
+    def make(self, now=NOW - 3600):
+        return tw.make(self.state, self.project, proc.run, now, self.config)
+
+    def entries(self):
+        return tw.read_entries(self.state, self.project.common_dir)
+
+    def task_start(self, stdin="", run=None, path=None, cwd=None, out_tty=True, env=None, **kw):
+        """`bw start` as a person at a terminal in `cwd` (default: the main worktree); `stdin`: the text typed, or a stream."""
+        calls = {"chdir": [], "execve": []}
+        out = Tty(tty=out_tty)
+        stdin = Tty(stdin) if isinstance(stdin, str) else stdin
+        kw.setdefault("verify", False)
+        kw.setdefault("update", False)
+        kw.setdefault("width", 100)
+        with mock.patch.dict(os.environ, {"HOME": str(self.root)}):
+            code = start.start(self.config, self.state, path, run=run or FakeRun(), out=out, bw_path=self.bw,
+                               env=env or self.env, now=NOW, stdin=stdin, cwd=str(cwd or self.repo),
+                               foreground=lambda s: True, chdir=lambda d: calls["chdir"].append(d),
+                               execve=lambda prog, argv, e: calls["execve"].append((prog, argv)), **kw)
+        return code, out.getvalue(), calls
+
+    def holder_count(self, out):
+        return flat(out).count("~/app already has a lead: lx")
+
+    def test_second_task_enter_makes_and_swaps(self):
+        self.hold()
+        code, out, calls = self.task_start("\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("[Enter] start a second task in a new worktree (from main)", out)
+        self.assertIn("[c]     just run the checks", out)
+        self.assertEqual(self.holder_count(out), 1, out)
+        self.assertEqual(out.count("task worktree:"), 1, out)
+        (e,) = self.entries()
+        self.assertEqual(e["path"], str(self.root / "app.bw" / e["id"]))
+        self.assertIn(f"✓ task worktree: ~/app.bw/{e['id']} (branch bw/{e['id']}, from main {self.sha[:7]})", out)
+        self.assertEqual(calls["chdir"], [e["path"]])  # the lead starts here, in the new worktree
+        self.assertEqual(len(calls["execve"]), 1)
+        self.assertNotIn("not opening another", flat(out))
+        with open(startview.path(self.state, worktree_key(e["path"]))) as f:
+            self.assertIn(TASK_LINE.format(id=e["id"]), f.read())
+        with open(self.config["metrics_log"]) as f:
+            ev = [json.loads(ln) for ln in f]
+        self.assertIn({"phase": "made", "id": e["id"]}, [{k: x.get(k) for k in ("phase", "id")} for x in ev])
+        self.assertFalse(any(e["path"] in json.dumps(x) for x in ev))  # never a path in the log
+
+    def test_the_prompt_comes_before_the_updates_with_no_early_section(self):
+        self.hold()
+        code, out, calls = self.task_start("\n", update=True)
+        head, _, rest = out.partition("\nUpdates\n")
+        self.assertIn("[Enter]", head)
+        self.assertNotIn("\nLead\n", head)
+        self.assertNotIn("\nAlso\n", head)
+
+    def test_plain_layout_keeps_the_prefix(self):
+        self.hold()
+        code, out, calls = self.task_start("c\n", tty=False)
+        for line in out.splitlines():
+            self.assertTrue(line.startswith("bw start: "), line)
+        self.assertIn("bw start:   [Enter] start a second task in a new worktree (from main)", out)
+
+    def test_second_task_resume_number(self):
+        e = self.make()
+        self.hold()
+        code, out, calls = self.task_start("2\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"[2]     resume {e['id']} (0 commits, no lead)", out)
+        self.assertIn(f"resuming task worktree ~/app.bw/{e['id']}", out)
+        self.assertEqual(calls["chdir"], [e["path"]])
+        self.assertEqual([x["id"] for x in self.entries()], [e["id"]])  # nothing new made
+
+    def test_a_number_not_listed_means_checks_only(self):
+        self.make()
+        self.hold()
+        for text in ("3\n", "1\n", " 2x\n"):
+            code, out, calls = self.task_start(text)
+            self.assertIn("not opening another", flat(out), text)
+            self.assertEqual(calls["chdir"], [], text)
+
+    def test_prompt_eof_and_junk_mean_checks_only(self):
+        self.hold()
+        for text in ("", "zz\n", "c\n"):
+            code, out, calls = self.task_start(text)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(flat(out).count("not opening another"), 1, (text, out))
+            self.assertEqual(self.holder_count(out), 1, (text, out))
+            self.assertEqual(self.entries(), [], text)
+            self.assertFalse(os.path.exists(self.root / "app.bw"), text)
+            self.assertEqual(calls["execve"], [], text)
+
+    def test_checks_only_never_opens_when_holder_exits(self):
+        child = self.hold()
+
+        class Answer(Tty):
+            def readline(inner):
+                child.kill()
+                child.wait()
+                return "c\n"
+        run = FakeRun()
+        code, out, calls = self.task_start(Answer(), run=run)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls["execve"], [])
+        self.assertEqual(run.ran(["open"]), [])
+        self.assertNotIn("first in the profile", out)
+        self.assertEqual(flat(out).count("not opening another"), 1, out)
+
+    def test_checks_only_never_opens_a_tab_when_holder_exits(self):
+        child = self.hold()
+
+        class Answer(Tty):
+            def readline(inner):
+                child.kill()
+                child.wait()
+                return ""
+        run = FakeRun()
+        code, out, calls = self.task_start(Answer(), run=run, tab=True)
+        self.assertEqual(run.ran(["open"]), [])
+        self.assertEqual(calls["execve"], [])
+
+    def test_pin_copied_to_task_worktree(self):
+        runner.write_pin(self.state, worktree_key(str(self.repo)), "lk")
+        self.hold()
+        code, out, calls = self.task_start("\n")
+        (e,) = self.entries()
+        self.assertEqual(runner.read_pin(self.state, worktree_key(e["path"])), "lk")
+        self.assertIn("lk (pinned to this worktree), starting here", out)
+
+    def test_pin_not_copied_on_resume(self):
+        runner.write_pin(self.state, worktree_key(str(self.repo)), "lk")
+        e = self.make()
+        self.hold()
+        code, out, calls = self.task_start("2\n")
+        self.assertEqual(calls["chdir"], [e["path"]])
+        self.assertIsNone(runner.read_pin(self.state, worktree_key(e["path"])))
+
+    def test_start_md_line_for_direct_start_in_task_worktree(self):
+        e = self.make()
+        code, out = self.start(FakeRun(), path=e["path"], verify=False, update=False)
+        self.assertEqual(code, 0, out)
+        with open(startview.path(self.state, worktree_key(e["path"]))) as f:
+            self.assertIn(TASK_LINE.format(id=e["id"]), f.read())
+        code, out = self.start(FakeRun(), verify=False, update=False)  # the main worktree is no task
+        with open(startview.path(self.state, worktree_key(str(self.repo)))) as f:
+            self.assertNotIn("task worktree", f.read())
+
+    def test_no_offer_without_terminal(self):
+        self.hold()
+        code, out = self.start(FakeRun(), verify=False, update=False, stdin=Tty("\n"), foreground=lambda s: True)
+        self.assertNotIn("[Enter]", out)
+        self.assertIn(f"bw start: {self.repo} already has a lead: lx", flat(out))
+        self.assertIn("not opening another", flat(out))
+        code, out, calls = self.task_start(Tty("\n", tty=False))
+        self.assertNotIn("[Enter]", out)
+        self.assertIn("not opening another", flat(out))
+        self.assertEqual(self.entries(), [])
+
+    def test_no_offer_in_the_background(self):
+        self.hold()
+        out = Tty()
+        start.start(self.config, self.state, None, run=FakeRun(), out=out, bw_path=self.bw, env=self.env, now=NOW,
+                    verify=False, update=False, stdin=Tty("\n"), cwd=str(self.repo), foreground=lambda s: False)
+        self.assertNotIn("[Enter]", out.getvalue())
+        self.assertEqual(self.entries(), [])
+
+    def test_no_offer_with_bw_session(self):
+        self.hold()
+        code, out, calls = self.task_start("\n", env={**self.env, "BW_SESSION": "s1"})
+        self.assertNotIn("[Enter]", out)
+        self.assertIn("not opening another", flat(out))
+        self.assertEqual(self.holder_count(out), 1, out)
+        self.assertEqual(self.entries(), [])
+
+    def test_no_default_branch_enter_runs_the_checks(self):
+        tgit(self.repo, "remote", "set-head", "origin", "-d")
+        self.hold()
+        code, out, calls = self.task_start("\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("[Enter] just run the checks (no new task worktree: no default branch; "
+                      "run git remote set-head origin -a)", out)
+        self.assertIn("not opening another", flat(out))
+        self.assertEqual(self.entries(), [])
+
+    def test_a_make_failure_says_why_and_exits_1(self):
+        (self.root / "app.bw").write_text("not a folder")
+        self.hold()
+        code, out, calls = self.task_start("\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("✗ could not make the task worktree", out)
+        self.assertEqual(calls["execve"], [])
+
+    def test_dry_run_offers_and_creates_nothing(self):
+        e = self.make()
+        lock = os.path.join(self.state, "locks", worktree_key(e["path"]) + ".lock")
+        self.assertFalse(os.path.exists(lock))
+        self.hold()
+        before = sorted(os.listdir(self.root / "app.bw"))
+        code, out, calls = self.task_start("\n", dry_run=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn("would offer a second task: git worktree add -b bw/", out)
+        self.assertIn(f" {self.sha}", out)
+        self.assertIn(f"would offer to resume {e['id']} (0 commits, no lead)", out)
+        self.assertFalse(os.path.exists(lock))
+        self.assertEqual(sorted(os.listdir(self.root / "app.bw")), before)
+        self.assertEqual([x["id"] for x in self.entries()], [e["id"]])
+        self.assertEqual(calls["execve"], [])
+
+    def test_dry_run_with_a_free_lock_offers_nothing(self):
+        code, out, calls = self.task_start("\n", dry_run=True)
+        self.assertNotIn("would offer", out)
+        self.assertFalse(os.path.exists(self.state))
+
+    def merge(self, e, name):
+        Path(e["path"], name).write_text("x\n")
+        tgit(e["path"], "add", name)
+        tgit(e["path"], "commit", "-qm", name)
+        tgit(e["path"], "pull", "-q", "--rebase", "origin", "main")
+        tgit(e["path"], "push", "-q", "origin", "HEAD:main")
+        tgit(self.repo, "fetch", "-q")
+
+    def test_sweep_runs_and_skips_target(self):
+        a, b = self.make(), self.make()
+        self.merge(a, "a")
+        self.merge(b, "b")
+        code, out = self.start(FakeRun(), path=a["path"], verify=False, update=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"removed task worktree {tw.tilde(b['path'])} (bw/{b['id']} merged)", out)
+        self.assertTrue(os.path.isdir(a["path"]))
+        self.assertFalse(os.path.exists(b["path"]))
+        self.assertEqual([x["id"] for x in self.entries()], [a["id"]])
+
+    def test_sweep_skips_the_new_and_the_original_target(self):
+        e = self.make()
+        self.merge(e, "a")
+        self.hold()
+        code, out, calls = self.task_start("2\n")  # resume a merged one: it is opened, never removed
+        self.assertNotIn("removed task worktree", out)
+        self.assertTrue(os.path.isdir(e["path"]))
+
+    def test_sweep_lines_print_in_also(self):
+        a = self.make()
+        self.merge(a, "a")
+        code, out, calls = self.task_start("")
+        also = out.partition("\nAlso\n")[2]
+        self.assertIn(f"removed task worktree ~/app.bw/{a['id']}", also)
 
 
 HOLDER = """
