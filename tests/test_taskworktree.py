@@ -120,6 +120,15 @@ class DecideTest(unittest.TestCase):
         self.check(passing(dirty=True, probe_failed="status"), ("keep", "uncommitted changes"))
 
 
+class StatusRecordsTest(unittest.TestCase):
+    def test_status_records_parse_nul_separated(self):
+        self.assertEqual(tw._status_records(""), (False, []))
+        self.assertEqual(tw._status_records("!! .env\0!! node_modules/\0"), (False, [".env", "node_modules/"]))
+        # A rename carries its original path as the next record; a newline in a name stays whole.
+        out = "R  new\0!! old\0!! a\nb\0?? notes\0"
+        self.assertEqual(tw._status_records(out), (True, ["a\nb"]))
+
+
 class RecordTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -181,6 +190,26 @@ class RecordTest(unittest.TestCase):
         self.assertTrue(tw.usable(good))
         self.assertFalse(tw.usable(missing))
         self.assertFalse(tw.usable(bad_phase))
+
+    def test_usable_checks_ids_and_shas(self):
+        good = self.entry("261129-1447-c2e0")
+        self.assertTrue(tw.usable(good))
+        self.assertTrue(tw.usable(dict(good, base="a" * 64, tip="b" * 40)))
+        bad = [dict(good, id="x"), dict(good, id="261129-1447-c2e0\n"), dict(good, id="261129-1447-C2E0"),
+               dict(good, base="A" * 40), dict(good, base="a" * 39), dict(good, base="a" * 40 + "\n"),
+               dict(good, tip="g" * 40), dict(good, tip=""), dict(good, tip=5)]
+        for e in bad:
+            with self.subTest(e={k: e[k] for k in ("id", "base", "tip")}):
+                self.assertFalse(tw.usable(e))
+
+    def test_record_lock_is_per_repository(self):
+        other = os.path.join(self.tmp.name, "other", ".git")
+        with tw.Record(self.state, self.common):
+            self.assertTrue(os.path.isdir(os.path.join(self.state, "worktrees.lock.d", tw.repo_key(self.common))))
+            done = []
+            with tw.Record(self.state, other):  # a second repo's record never waits on this one
+                done.append(1)
+            self.assertEqual(done, [1])
 
     def test_read_entries_creates_nothing_and_renames_nothing(self):
         self.assertEqual(tw.read_entries(self.state, self.common), [])

@@ -4,6 +4,7 @@ clone of it as the main worktree. All synthetic."""
 import fcntl
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,8 +14,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from lead import proc, taskworktree as tw  # noqa: E402
+from lead import proc, runner, taskworktree as tw  # noqa: E402
 from lead.projects import Project, worktree_key  # noqa: E402
+from panel import state as pstate  # noqa: E402
 
 NOW = time.mktime((2026, 11, 29, 14, 47, 0, 0, 0, -1))
 STAMP = "261129-1447"
@@ -199,6 +201,555 @@ class IdleTest(GitCase):
     def test_idle_with_no_state_creates_nothing(self):
         self.assertEqual(tw.idle(self.state, self.project, proc.run), [])
         self.assertFalse(os.path.exists(self.state))
+
+
+class FakeRun:
+    """proc.run with `gh` faked (the real one never runs) and an optional `hook(argv)` that may
+    return a Result in place of the call, or act and return None to let the call run."""
+
+    def __init__(self, gh=None, hook=None):
+        self.gh = gh or proc.Result(1, "", "no pull requests found for branch", False)
+        self.hook = hook
+        self.calls = []
+
+    def __call__(self, argv, timeout, cwd=None, env=None, **kw):
+        self.calls.append((list(argv), cwd))
+        if self.hook is not None:
+            r = self.hook(list(argv))
+            if r is not None:
+                return r
+        if argv[0] == "gh":
+            return self.gh
+        return proc.run(argv, timeout, cwd=cwd, env=env, **kw)
+
+    def gh_calls(self):
+        return [(a, cwd) for a, cwd in self.calls if a[0] == "gh"]
+
+
+def has(argv, *words):
+    return all(w in argv for w in words)
+
+
+class RemoveCase(GitCase):
+    def merge(self, e, name="a"):
+        """A commit on the task branch, pushed to origin main and fetched: merged by ancestry."""
+        commit(e["path"], name)
+        git(e["path"], "pull", "-q", "--rebase", "origin", "main")  # an earlier test step may have moved main
+        git(e["path"], "push", "-q", "origin", "HEAD:main")
+        git(self.main, "fetch", "-q")
+        return git(e["path"], "rev-parse", "HEAD")
+
+    def ignore(self, e, pattern):
+        Path(e["path"], ".gitignore").write_text(pattern + "\n")
+        git(e["path"], "add", ".gitignore")
+        git(e["path"], "commit", "-qm", "ignore")
+        git(e["path"], "push", "-q", "origin", "HEAD:main")
+        git(self.main, "fetch", "-q")
+
+    def sweep(self, now=NOW + 60, run=None, skip=()):
+        return tw.sweep(self.state, self.project, run or FakeRun(), now, self.config, set(skip))
+
+    def entries(self):
+        return tw.read_entries(self.state, self.common)
+
+    def branch_sha(self, branch):
+        r = subprocess.run(["git", "-C", self.main, "rev-parse", "-q", "--verify", "refs/heads/" + branch],
+                           capture_output=True, text=True, env=git_env())
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    def removed(self, e, reason):
+        return f"removed task worktree {e['path']} ({reason})"
+
+    def kept(self, e, reason):
+        return f"kept task worktree {e['path']} ({reason})"
+
+    def hold(self, entry):
+        path = os.path.join(self.state, "locks", worktree_key(entry["path"]) + ".lock")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(path, os.O_RDONLY | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(os.close, fd)
+
+    def assert_kept(self, e):
+        self.assertTrue(os.path.isdir(e["path"]))
+        self.assertIsNotNone(self.branch_sha(e["branch"]))
+        self.assertEqual([x["id"] for x in self.entries()], [e["id"]])
+
+    def assert_gone(self, e):
+        self.assertFalse(os.path.lexists(e["path"]))
+        self.assertIsNone(self.branch_sha(e["branch"]))
+        self.assertEqual(self.entries(), [])
+
+    def set_phase(self, e, **changes):
+        with tw.Record(self.state, self.common) as rec:
+            for x in rec.entries:
+                if x["id"] == e["id"]:
+                    x.update(changes)
+            rec.save()
+
+    def task_project(self, e):
+        return Project(e["path"], worktree_key(e["path"]), self.common, self.main, "d")
+
+
+class RemoveTest(RemoveCase):
+    def test_remove_after_ancestry_merge(self):
+        e = self.make()
+        key = worktree_key(e["path"])
+        runner.write_pin(self.state, key, {"name": "x"})
+        self.merge(e)
+        self.assertEqual(self.sweep(), [self.removed(e, e["branch"] + " merged")])
+        self.assert_gone(e)
+        self.assertIsNone(runner.read_pin(self.state, key))
+        with open(self.config["metrics_log"]) as f:
+            recs = [json.loads(line) for line in f]
+        self.assertEqual([(r["phase"], r["id"]) for r in recs if r["type"] == "task_worktree"],
+                         [("removed", e["id"])])
+        self.assertNotIn(self.root, json.dumps(recs))  # never a path in the metrics log
+
+    def test_remove_after_squash_via_gh(self):
+        e = self.make()
+        tip = commit(e["path"], "a")
+        run = FakeRun(gh=proc.Result(0, json.dumps({"state": "MERGED", "headRefOid": tip, "baseRefName": "main"}),
+                                     "", False))
+        self.assertEqual(self.sweep(run=run), [self.removed(e, e["branch"] + " merged")])
+        self.assert_gone(e)
+        self.assertEqual(run.gh_calls(),
+                         [(["gh", "pr", "view", e["branch"], "--json", "state,headRefOid,baseRefName"], self.main)])
+
+    def gh_says(self, e, **pr):
+        tip = commit(e["path"], "a")
+        data = {"state": "MERGED", "headRefOid": tip, "baseRefName": "main"}
+        data.update(pr)
+        return FakeRun(gh=proc.Result(0, json.dumps(data), "", False))
+
+    def test_keep_gh_wrong_base(self):
+        e = self.make()
+        self.assertEqual(self.sweep(run=self.gh_says(e, baseRefName="dev")), [])
+        self.assert_kept(e)
+
+    def test_keep_gh_oid_mismatch(self):
+        e = self.make()
+        self.assertEqual(self.sweep(run=self.gh_says(e, headRefOid="c" * 40)), [])
+        self.assert_kept(e)
+
+    def test_keep_gh_not_merged_state(self):
+        e = self.make()
+        self.assertEqual(self.sweep(run=self.gh_says(e, state="OPEN")), [])
+        self.assert_kept(e)
+
+    def test_gh_error_falls_back_to_ancestry(self):
+        for i, gh in enumerate((proc.Result(1, "", "no pull requests", False), proc.Result(124, "", "", True))):
+            with self.subTest(gh=gh):
+                e = self.make(NOW + i * 60)
+                self.merge(e, f"a{i}")
+                self.assertEqual(self.sweep(run=FakeRun(gh=gh)), [self.removed(e, e["branch"] + " merged")])
+                self.assert_gone(e)
+
+    def test_gh_no_answer_is_unknown(self):
+        e = self.make()
+        commit(e["path"], "a")
+        answers = (proc.Result(1, "", "no pull requests", False), proc.Result(124, "", "", True),
+                   proc.Result(0, "{not json", "", False), proc.Result(0, "[1]", "", False),
+                   proc.Result(127, "", "gh: not found", False))
+        for gh in answers:
+            with self.subTest(gh=gh):
+                run = FakeRun(gh=gh)
+                f = tw.facts(self.state, e, self.project, run, NOW + 60, True)
+                self.assertEqual(f.gh, "unknown")
+                self.assertFalse(f.ancestor)
+                self.assertEqual(len(run.gh_calls()), 1)
+                self.assertEqual(tw.decide(f, tw.TASK_WORKTREE_DISPOSABLE), ("keep", "not merged"))
+
+    def test_keep_detached_head(self):
+        e = self.make()
+        self.merge(e)
+        git(e["path"], "checkout", "-q", "--detach")
+        self.assertEqual(self.sweep(), [self.kept(e, "HEAD is not on " + e["branch"])])
+        self.assert_kept(e)
+
+    def test_keep_other_branch(self):
+        e = self.make()
+        self.merge(e)
+        git(e["path"], "checkout", "-q", "-b", "other")
+        self.assertEqual(self.sweep(), [self.kept(e, "HEAD is not on " + e["branch"])])
+        self.assert_kept(e)
+
+    def test_keep_dirty(self):
+        e = self.make()
+        self.merge(e)
+        Path(e["path"], "f").write_text("changed\n")
+        self.assertEqual(self.sweep(), [])
+        self.assert_kept(e)
+        self.assertEqual(Path(e["path"], "f").read_text(), "changed\n")
+
+    def test_keep_untracked(self):
+        e = self.make()
+        self.merge(e)
+        Path(e["path"], "notes.txt").write_text("mine\n")
+        self.assertEqual(self.sweep(), [])
+        self.assert_kept(e)
+
+    def test_keep_ignored_env(self):
+        e = self.make()
+        self.ignore(e, ".env")
+        Path(e["path"], ".env").write_text("SECRET=1\n")
+        self.assertEqual(self.sweep(), [self.kept(e, "ignored file .env")])
+        self.assert_kept(e)
+        self.assertTrue(os.path.exists(os.path.join(e["path"], ".env")))
+
+    def test_remove_with_node_modules_only(self):
+        e = self.make()
+        self.ignore(e, "node_modules/")
+        os.makedirs(os.path.join(e["path"], "node_modules", "pkg"))
+        Path(e["path"], "node_modules", "pkg", "index.js").write_text("x\n")
+        self.assertEqual(self.sweep(), [self.removed(e, e["branch"] + " merged")])
+        self.assert_gone(e)
+
+    def test_keep_when_lead_lock_held(self):
+        e = self.make()
+        self.merge(e)
+        self.hold(e)
+        self.assertEqual(self.sweep(), [])
+        self.assert_kept(e)
+
+    def test_keep_when_panel_open(self):
+        e = self.make()
+        self.merge(e)
+        pstate.create(self.state, worktree_key(e["path"]), {})
+        self.assertEqual(self.sweep(), [])
+        self.assert_kept(e)
+
+    def test_panel_ready_keeps(self):
+        e = self.make()
+        self.merge(e)
+        key = worktree_key(e["path"])
+        p = pstate.create(self.state, key, {})
+        pstate.update(self.state, key, p["id"], lambda q: q.update(state="ready"))
+        self.assertEqual([q["state"] for q in pstate.open_panels(self.state, key)], ["ready"])
+        self.assertEqual(self.sweep(), [])
+        self.assert_kept(e)
+
+    def test_keep_when_panel_dir_cannot_be_listed(self):
+        e = self.make()
+        self.merge(e)
+        root = pstate._work_root(self.state, worktree_key(e["path"]))
+        os.makedirs(os.path.dirname(root))
+        Path(root).write_text("not a dir\n")
+        self.assertEqual(self.sweep(), [])
+        self.assert_kept(e)
+
+    def test_keep_no_default_branch(self):
+        e = self.make()
+        self.merge(e)
+        git(self.main, "remote", "set-head", "origin", "-d")
+        self.assertEqual(self.sweep(), [self.kept(e, "no default branch; run git remote set-head origin -a")])
+        self.assert_kept(e)
+
+    def test_keep_failed_ignored_scan(self):
+        e = self.make()
+        self.merge(e)
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "boom", False)
+                      if has(a, "status", "--ignored=matching") else None)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "could not check: ignored files")])
+        self.assert_kept(e)
+
+    def test_keep_op_in_progress(self):
+        e = self.make()
+        self.merge(e)
+        tip = git(e["path"], "rev-parse", "HEAD")
+        git(e["path"], "checkout", "-q", "-b", "other", e["base"])
+        commit(e["path"], "a", "other\n")
+        git(e["path"], "checkout", "-q", e["branch"])
+        r = subprocess.run(["git", "-C", e["path"], "merge", "-q", "other"], capture_output=True, env=git_env())
+        self.assertNotEqual(r.returncode, 0)  # a real conflict
+        git(e["path"], "checkout", "--ours", "a")
+        git(e["path"], "add", "a")
+        self.assertEqual(git(e["path"], "status", "--porcelain"), "")  # resolved to HEAD: only MERGE_HEAD is left
+        f = tw.facts(self.state, e, self.project, FakeRun(), NOW + 60, True)
+        self.assertTrue(f.op_in_progress)
+        self.assertEqual(tw.decide(f, tw.TASK_WORKTREE_DISPOSABLE), ("keep", "a git operation is in progress"))
+        self.assertEqual(self.sweep(), [])
+        self.assert_kept(e)
+        self.assertEqual(git(e["path"], "rev-parse", "HEAD"), tip)
+
+    def test_keep_submodule(self):
+        sub = os.path.join(self.root, "sub")
+        os.makedirs(sub)
+        git(sub, "init", "-q", "-b", "main")
+        commit(sub, "s")
+        e = self.make()
+        git(e["path"], "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sm")
+        git(e["path"], "commit", "-qm", "sm")
+        git(e["path"], "push", "-q", "origin", "HEAD:main")
+        git(self.main, "fetch", "-q")
+        lines = self.sweep()
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith(f"kept task worktree {e['path']} ("), lines[0])
+        self.assertIn("submodule", lines[0])
+        self.assert_kept(e)
+        self.assertEqual(self.entries()[0]["phase"], "active")
+        self.assertIsNone(self.entries()[0]["tip"])
+
+    def test_empty_removed_after_24h_kept_before(self):
+        e = self.make(NOW)
+        self.assertEqual(self.sweep(now=NOW + 3600), [])
+        self.assert_kept(e)
+        self.assertEqual(self.sweep(now=NOW + tw.EMPTY_MAX_S), [self.removed(e, "empty for 24 hours")])
+        self.assert_gone(e)
+
+    def test_branch_moved_after_check_not_deleted(self):
+        e = self.make()
+        tip = self.merge(e)
+        moved = []
+
+        def hook(argv):
+            if has(argv, "update-ref", "-d") and not moved:
+                new = git(self.main, "commit-tree", tip + "^{tree}", "-p", tip, "-m", "late")
+                git(self.main, "update-ref", "refs/heads/" + e["branch"], new)
+                moved.append(new)
+            return None
+
+        self.sweep(run=FakeRun(hook=hook))
+        self.assertFalse(os.path.lexists(e["path"]))
+        self.assertEqual(self.branch_sha(e["branch"]), moved[0])
+        [x] = self.entries()
+        self.assertEqual((x["phase"], x["tip"]), ("branch-pending", tip))
+        self.assertEqual(self.sweep(now=NOW + 120), [])  # a later sweep keeps it, quietly
+        self.assertEqual(self.branch_sha(e["branch"]), moved[0])
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_crash_after_folder_removed_recovers(self):
+        e = self.make()
+        tip = self.merge(e)
+
+        def hook(argv):
+            if has(argv, "worktree", "remove"):
+                proc.run(argv, 30, env=None)
+                raise RuntimeError("killed")
+            return None
+
+        self.assertEqual(self.sweep(run=FakeRun(hook=hook)), [])
+        self.assertFalse(os.path.lexists(e["path"]))
+        [x] = self.entries()
+        self.assertEqual((x["phase"], x["tip"]), ("removing", tip))
+        self.assertEqual(self.branch_sha(e["branch"]), tip)
+        self.sweep(now=NOW + 120)
+        self.assert_gone(e)
+
+    def test_removing_entry_with_folder_is_judged_again(self):
+        e = self.make()
+        self.merge(e)
+        self.set_phase(e, phase="removing", tip="c" * 40)
+        self.assertEqual(self.sweep(), [self.removed(e, e["branch"] + " merged")])
+        self.assert_gone(e)
+
+    def test_pending_entry_with_branch_gone_is_dropped(self):
+        e = self.make()
+        tip = self.merge(e)
+        git(self.main, "worktree", "remove", e["path"])
+        git(self.main, "branch", "-q", "-D", e["branch"])
+        self.set_phase(e, phase="branch-pending", tip=tip)
+        self.assertEqual(self.sweep(), [])
+        self.assertEqual(self.entries(), [])
+
+    def test_gh_only_called_when_needed(self):
+        e = self.make()
+        self.merge(e)
+        Path(e["path"], "f").write_text("dirty\n")
+        run = FakeRun()
+        self.sweep(run=run)
+        self.assertEqual(run.gh_calls(), [])
+        git(e["path"], "checkout", "-q", "--", "f")
+        run = FakeRun()
+        self.sweep(run=run)
+        self.assertEqual(run.gh_calls(), [])
+        self.assert_gone(e)
+        e2 = self.make(NOW + 60)
+        commit(e2["path"], "b")  # clean, not merged: only gh can still prove it
+        run = FakeRun()
+        self.sweep(now=NOW + 120, run=run)
+        self.assertEqual(len(run.gh_calls()), 1)
+
+    def test_keep_notice_once_a_day(self):
+        e = self.make()
+        self.ignore(e, ".env")
+        Path(e["path"], ".env").write_text("SECRET=1\n")
+        line = self.kept(e, "ignored file .env")
+        self.assertEqual(self.sweep(now=NOW + 60), [line])
+        self.assertEqual(self.sweep(now=NOW + 60 + 3600), [])
+        self.assertEqual(self.sweep(now=NOW + 60 + 25 * 3600), [line])
+
+    def test_drop_entry_for_missing_folder_leaves_user_worktrees(self):
+        e = self.make()
+        user = os.path.join(self.root, "userwt")
+        git(self.main, "worktree", "add", "-q", "-b", "u", user)
+        shutil.rmtree(e["path"])
+        shutil.rmtree(user)
+        self.assertEqual(self.sweep(), [])
+        self.assertEqual(self.entries(), [])
+        self.assertFalse(os.path.exists(e["admin"]))  # only bw's own admin dir
+        listed = git(self.main, "worktree", "list", "--porcelain")
+        self.assertIn("worktree " + user, listed)
+        self.assertNotIn(e["path"], listed)
+        self.assertIsNotNone(self.branch_sha(e["branch"]))  # the branch keeps the work
+
+    def test_drop_keeps_admin_dir_that_is_not_ours(self):
+        e = self.make()
+        shutil.rmtree(e["path"])
+        with open(os.path.join(e["admin"], "bw-task"), "w") as f:
+            json.dump({"id": "261129-1447-ffff", "base": e["base"]}, f)
+        self.sweep()
+        self.assertEqual(self.entries(), [])
+        self.assertTrue(os.path.isdir(e["admin"]))
+
+    def test_marker_mismatch_never_removed(self):
+        e = self.make()
+        self.merge(e)
+        with open(os.path.join(e["admin"], "bw-task"), "w") as f:
+            json.dump({"id": "261129-1447-ffff", "base": e["base"]}, f)
+        self.assertEqual(self.sweep(), [])
+        self.assertTrue(os.path.isdir(e["path"]))
+        self.assertIsNotNone(self.branch_sha(e["branch"]))
+        self.assertEqual(self.entries(), [])
+
+    def test_sweep_skips_target_and_cwd(self):
+        a, b, c = self.make(NOW), self.make(NOW), self.make(NOW)
+        link = os.path.join(self.root, "link-to-b")
+        os.symlink(b["path"], link)
+        lines = self.sweep(now=NOW + tw.EMPTY_MAX_S, skip={a["path"], link})
+        self.assertEqual(lines, [self.removed(c, "empty for 24 hours")])
+        self.assertTrue(os.path.isdir(a["path"]) and os.path.isdir(b["path"]))
+        self.assertEqual(sorted(x["id"] for x in self.entries()), sorted([a["id"], b["id"]]))
+
+    def test_never_raises(self):
+        e = self.make()
+        self.merge(e)
+
+        def hook(argv):
+            raise RuntimeError("boom")
+
+        self.assertIsNone(tw.remove_if_done(self.state, e, self.project, FakeRun(hook=hook), NOW + 60, self.config))
+        self.assert_kept(e)
+        self.assertEqual(self.entries()[0]["phase"], "active")
+
+
+class ProbeFailureTest(RemoveCase):
+    """A failed probe is never read as a proven absence: the entry is kept, never dropped."""
+
+    def test_failed_worktree_list_keeps(self):
+        for fail in (proc.Result(1, "", "boom", False), proc.Result(124, "", "", True)):
+            with self.subTest(fail=fail):
+                e = self.make()
+                self.merge(e, "a" + str(fail.rc))
+                run = FakeRun(hook=lambda a: fail if has(a, "worktree", "list") else None)
+                f = tw.facts(self.state, e, self.project, run, NOW + 60, True)
+                self.assertTrue(f.exists and f.listed and f.marker_ok)
+                self.assertEqual(f.probe_failed, "worktree list")
+                self.assertEqual(self.sweep(run=run), [self.kept(e, "could not check: worktree list")])
+                self.assert_kept(e)
+                git(self.main, "worktree", "remove", e["path"])
+                git(self.main, "branch", "-q", "-D", e["branch"])
+                self.sweep()
+
+    def test_unreadable_marker_keeps(self):
+        e = self.make()
+        self.merge(e)
+        marker = os.path.join(e["admin"], "bw-task")
+        os.unlink(marker)
+        os.mkdir(marker)  # open() fails, but not with "the file does not exist"
+        f = tw.facts(self.state, e, self.project, FakeRun(), NOW + 60, True)
+        self.assertTrue(f.marker_ok)
+        self.assertEqual(f.probe_failed, "marker")
+        self.assertEqual(self.sweep(), [self.kept(e, "could not check: marker")])
+        self.assert_kept(e)
+
+    def test_bad_json_marker_keeps(self):
+        e = self.make()
+        self.merge(e)
+        Path(e["admin"], "bw-task").write_text("{half")
+        self.assertEqual(self.sweep(), [self.kept(e, "could not check: marker")])
+        self.assert_kept(e)
+
+    def test_missing_marker_drops(self):
+        e = self.make()
+        self.merge(e)
+        os.unlink(os.path.join(e["admin"], "bw-task"))
+        self.assertEqual(self.sweep(), [])
+        self.assertEqual(self.entries(), [])
+        self.assertTrue(os.path.isdir(e["path"]))
+
+    def test_unreadable_folder_keeps(self):
+        e = self.make()
+        self.merge(e)
+        parent = os.path.dirname(e["path"])
+        os.chmod(parent, 0)
+        self.addCleanup(os.chmod, parent, 0o755)
+        f = tw.facts(self.state, e, self.project, FakeRun(), NOW + 60, True)
+        self.assertTrue(f.exists)
+        self.assertEqual(f.probe_failed, "folder")
+        self.sweep()
+        os.chmod(parent, 0o755)
+        self.assert_kept(e)
+
+    def test_failed_head_probe_is_could_not_check(self):
+        e = self.make()
+        self.merge(e)
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "boom", False) if has(a, "symbolic-ref", "HEAD") else None)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "could not check: HEAD")])
+        self.assert_kept(e)
+
+    def test_failed_ancestry_probe_is_could_not_check(self):
+        e = self.make()
+        self.merge(e)
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "boom", False) if has(a, "--is-ancestor") else None)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "could not check: ancestry")])
+        self.assert_kept(e)
+        self.assertEqual(run.gh_calls(), [])
+
+
+class TaskInfoTest(RemoveCase):
+    def test_is_task(self):
+        e = self.make()
+        got = tw.is_task(self.state, self.task_project(e), FakeRun())
+        self.assertEqual(got["id"], e["id"])
+        self.assertIsNone(tw.is_task(self.state, self.project, FakeRun()))
+        with open(os.path.join(e["admin"], "bw-task"), "w") as f:
+            json.dump({"id": "261129-1447-ffff", "base": e["base"]}, f)
+        self.assertIsNone(tw.is_task(self.state, self.task_project(e), FakeRun()))
+
+    def test_on_exit_says_when_removed(self):
+        e = self.make()
+        self.merge(e)
+        said = []
+        tw.on_exit(self.state, self.task_project(e), FakeRun(), self.config, said.append, now=NOW + 60)
+        self.assertEqual(said, [f"bw: task worktree removed ({e['branch']} merged); "
+                                "this shell's folder is gone — cd elsewhere"])
+        self.assert_gone(e)
+
+    def test_on_exit_quiet_when_kept(self):
+        e = self.make()
+        self.ignore(e, ".env")
+        Path(e["path"], ".env").write_text("x\n")
+        said = []
+        tw.on_exit(self.state, self.task_project(e), FakeRun(), self.config, said.append, now=NOW + 60)
+        self.assertEqual(said, [])
+        self.assert_kept(e)
+        self.assertIsNone(self.entries()[0]["shown"])  # the daily notice is left for bw start
+        tw.on_exit(self.state, self.project, FakeRun(), self.config, said.append, now=NOW + 60)
+        self.assertEqual(said, [])
+
+    def test_idle_lists_only_active(self):
+        a, b = self.make(NOW), self.make(NOW + 60)
+        self.set_phase(b, phase="branch-pending", tip=b["base"])
+        self.assertEqual([x["id"] for x in tw.idle(self.state, self.project, proc.run)], [a["id"]])
+
+    def test_tilde(self):
+        old = os.environ.get("HOME")
+        self.addCleanup(lambda: os.environ.__setitem__("HOME", old) if old is not None else None)
+        os.environ["HOME"] = "/srv/h"
+        self.assertEqual(tw.tilde("/srv/h/code/x.bw/1"), "~/code/x.bw/1")
+        self.assertEqual(tw.tilde("/srv/h2/x"), "/srv/h2/x")
+        self.assertEqual(tw.tilde("/elsewhere"), "/elsewhere")
 
 
 class LockFreeTest(unittest.TestCase):
