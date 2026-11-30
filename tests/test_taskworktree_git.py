@@ -342,8 +342,10 @@ class RemoveTest(RemoveCase):
             with self.subTest(gh=gh):
                 e = self.make(NOW + i * 60)
                 self.merge(e, f"a{i}")
-                self.assertEqual(self.sweep(run=FakeRun(gh=gh)), [self.removed(e, e["branch"] + " merged")])
+                run = FakeRun(gh=gh)
+                self.assertEqual(self.sweep(run=run), [self.removed(e, e["branch"] + " merged")])
                 self.assert_gone(e)
+                self.assertEqual(run.gh_calls(), [])  # ancestry proved it: gh's error never mattered
 
     def test_gh_no_answer_is_unknown(self):
         e = self.make()
@@ -555,6 +557,53 @@ class RemoveTest(RemoveCase):
         self.assertEqual(self.branch_sha(e["branch"]), tip)
         self.sweep(now=NOW + 120)
         self.assert_gone(e)
+
+    def test_timed_out_remove_is_kept_as_partly_removed(self):
+        e = self.make()
+        tip = self.merge(e)
+        run = FakeRun(hook=lambda a: proc.Result(124, "", "", True) if has(a, "worktree", "remove") else None)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, f"git worktree remove timed out after {tw.GIT_TIMEOUT} s")])
+        [x] = self.entries()
+        self.assertEqual((x["phase"], x["tip"], x.get("partial")), ("removing", tip, True))
+        partly = self.kept(e, f"partly removed; run git worktree remove --force {e['path']}")
+        self.assertEqual(self.sweep(now=NOW + 120), [partly])
+        self.assertEqual(self.sweep(now=NOW + 180), [])  # throttled like the other actionable reasons
+        self.assertEqual(self.sweep(now=NOW + 120 + 25 * 3600), [partly])
+        self.assertTrue(os.path.isdir(e["path"]))
+        self.assertEqual(self.branch_sha(e["branch"]), tip)
+        git(self.main, "worktree", "remove", "--force", e["path"])  # the user finishes it
+        self.sweep(now=NOW + 200000)
+        self.assert_gone(e)
+
+    def test_missing_parent_folder_keeps(self):
+        e = self.make()
+        tip = self.merge(e)
+        shutil.rmtree(os.path.dirname(e["path"]))  # all of <main>.bw/ is gone: an unmounted volume looks the same
+        self.assertEqual(self.sweep(), [self.kept(e, "could not check: folder")])
+        self.assertEqual([x["id"] for x in self.entries()], [e["id"]])
+        self.assertTrue(os.path.isdir(e["admin"]))
+        self.set_phase(e, phase="branch-pending", tip=tip)
+        self.sweep(now=NOW + 120)
+        self.assertEqual(self.branch_sha(e["branch"]), tip)  # no branch delete without proof the folder is gone
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_retry_removes_orphan_admin_dir(self):
+        e = self.make()
+        tip = self.merge(e)
+
+        def hook(argv):
+            if has(argv, "worktree", "remove"):
+                raise RuntimeError("killed before git ran")
+            return None
+
+        self.sweep(run=FakeRun(hook=hook))
+        [x] = self.entries()
+        self.assertEqual((x["phase"], x["tip"]), ("removing", tip))
+        shutil.rmtree(e["path"])  # the user deletes the folder by hand
+        self.sweep(now=NOW + 120)
+        self.assert_gone(e)
+        self.assertFalse(os.path.exists(e["admin"]))
+        self.assertNotIn(e["path"], git(self.main, "worktree", "list", "--porcelain"))
 
     def test_removing_entry_with_folder_is_judged_again(self):
         e = self.make()

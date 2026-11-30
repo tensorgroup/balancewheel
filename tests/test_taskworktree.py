@@ -195,7 +195,7 @@ class RecordTest(unittest.TestCase):
         good = self.entry("261129-1447-c2e0")
         self.assertTrue(tw.usable(good))
         self.assertTrue(tw.usable(dict(good, base="a" * 64, tip="b" * 40)))
-        bad = [dict(good, id="x"), dict(good, id="261129-1447-c2e0\n"), dict(good, id="261129-1447-C2E0"),
+        bad = [dict(good, id="\u0662\u0666\u0661\u0661\u0662\u0669-1447-c2e0"), dict(good, id="x"), dict(good, id="261129-1447-c2e0\n"), dict(good, id="261129-1447-C2E0"),
                dict(good, base="A" * 40), dict(good, base="a" * 39), dict(good, base="a" * 40 + "\n"),
                dict(good, tip="g" * 40), dict(good, tip=""), dict(good, tip=5)]
         for e in bad:

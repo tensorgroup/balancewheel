@@ -35,8 +35,9 @@ REMOTE_HEAD = "refs/remotes/origin/HEAD"
 REMOTE_PREFIX = "refs/remotes/origin/"
 NO_DEFAULT = "no default branch; run git remote set-head origin -a"
 GH_TIMEOUT = 20  # seconds for `gh pr view`
+ONCE = "once"  # a keep line shown when it happens, outside the daily throttle
 NOTICE_S = 86400  # an actionable keep reason prints at most once in this many seconds per entry
-ID_RE = re.compile(r"\d{6}-\d{4}-[0-9a-f]{4}")
+ID_RE = re.compile(r"[0-9]{6}-[0-9]{4}-[0-9a-f]{4}")  # ASCII digits only
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # In the worktree's own admin dir while a merge, rebase, cherry-pick, revert, or bisect is under way.
 OPS = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
@@ -379,6 +380,12 @@ def tilde(path):
     return path
 
 
+def _gone(path):
+    """True only when the folder is proven not to exist and its parent (`<main>.bw/`) is there: a
+    missing parent (an unmounted volume looks the same) is not a proof."""
+    return _absent(path) and os.path.isdir(os.path.dirname(path)) and not os.path.islink(os.path.dirname(path))
+
+
 def _absent(path):
     """True only when the path is proven not to exist; any other error is not a proof."""
     try:
@@ -471,6 +478,9 @@ def _facts1(state, entry, project, run, now, lead_free):
         if not stat.S_ISDIR(st.st_mode):
             failed.append("folder")
     except FileNotFoundError:
+        if not _gone(path):
+            failed.append("folder")
+            return done()
         v["exists"] = False
         return done()
     except OSError:
@@ -586,7 +596,7 @@ def _drop_admin(entry, project):
     try:
         if os.path.realpath(os.path.dirname(admin)) != os.path.realpath(os.path.join(project.common_dir, "worktrees")):
             return
-        if os.path.islink(admin) or not os.path.isdir(admin) or not _absent(path):
+        if os.path.islink(admin) or not os.path.isdir(admin) or not _gone(path):
             return
         if os.path.lexists(os.path.join(admin, "locked")):  # the user locked it with git worktree lock
             return
@@ -601,7 +611,9 @@ def _drop_admin(entry, project):
         return
 
 
-def _finish(state, rec, cur, key, config, runner):
+def _finish(state, rec, cur, key, config, runner, project):
+    if _gone(cur["path"]):
+        _drop_admin(cur, project)  # a folder deleted by hand leaves its admin dir: no orphan stays
     runner.write_pin(state, key, None)
     rec.entries.remove(cur)
     rec.save()
@@ -613,10 +625,10 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
     from . import runner
     main, path, branch = project.main_worktree, cur["path"], cur["branch"]
     if cur["phase"] != "active":
-        if _absent(path) and cur["tip"] is not None:
+        if _gone(path) and cur["tip"] is not None:
             d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, cur["tip"])
             if _ok(d):
-                _finish(state, rec, cur, key, config, runner)
+                _finish(state, rec, cur, key, config, runner, project)
                 return None, None, False
             v = _git(run, main, "rev-parse", "-q", "--verify", "refs/heads/" + branch)
             if v.rc == 1 and not v.timed_out and not v.out.strip():  # the branch is proven gone
@@ -624,7 +636,12 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
                 rec.entries.remove(cur)
                 rec.save()
             return None, None, False  # the branch moved, or git failed: kept, quietly
+        if cur.get("partial") is True and cur["phase"] == "removing":
+            if _absent(path):
+                return "kept", "could not check: folder", True
+            return "kept", f"partly removed; run git worktree remove --force {tilde(path)}", True
         cur["phase"], cur["tip"] = "active", None  # its folder is still there: judge it again
+        cur.pop("partial", None)
         rec.save()
 
     patterns = _patterns(config)
@@ -647,17 +664,19 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
     cur["phase"], cur["tip"] = "removing", tip
     rec.save()
     r = _git(run, main, "worktree", "remove", path, env=env)
+    if r.timed_out:  # git may have deleted part of the folder: keep the phase and the tip
+        cur["partial"] = True
+        rec.save()
+        return "kept", f"git worktree remove timed out after {GIT_TIMEOUT} s", ONCE
     if not _ok(r):
         cur["phase"], cur["tip"] = "active", None
         rec.save()
-        if r.timed_out:
-            return "kept", f"git worktree remove timed out after {GIT_TIMEOUT} s", True
         return "kept", _first_line(r.err) or f"git worktree remove failed: exit {r.rc}", True
     cur["phase"] = "branch-pending"
     rec.save()
     d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, tip)
     if _ok(d):
-        _finish(state, rec, cur, key, config, runner)
+        _finish(state, rec, cur, key, config, runner, project)
     return "removed", reason, True
 
 
@@ -678,7 +697,7 @@ def _settle(state, entry, project, run, now, config, gate):
                 if not lock.acquire():  # a lead runs: change nothing, not even a gone folder's entry
                     return "kept", "a lead runs", False
                 kind, reason, show = _settle_locked(state, rec, cur, project, run, now, config, True, key)
-                if kind == "kept" and show and gate:
+                if kind == "kept" and show is True and gate:  # ONCE: the event itself, never throttled
                     shown = cur.get("shown")
                     if isinstance(shown, (int, float)) and not isinstance(shown, bool) and now - shown < NOTICE_S:
                         show = False
