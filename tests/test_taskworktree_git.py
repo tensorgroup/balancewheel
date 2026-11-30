@@ -131,6 +131,27 @@ class MakeTest(GitCase):
                                  worktree_key(os.path.join(self.root, "library.bw", f"{STAMP}-bbbb"))))
         self.assertEqual(self.make()["id"], f"{STAMP}-cccc")
 
+    def test_make_fs_error_is_a_task_worktree_error(self):
+        Path(self.root, "library.bw").write_text("not a folder\n")
+        with self.assertRaises(tw.TaskWorktreeError):
+            self.make()
+        self.assertEqual(tw.read_entries(self.state, self.common), [])
+
+    def test_make_does_not_retry_a_timed_out_add(self):
+        adds = []
+
+        def run(argv, timeout, cwd=None, env=None):
+            if "worktree" in argv and "add" in argv:
+                adds.append(argv)
+                os.makedirs(argv[-2])  # a killed add can leave its folder behind
+                return proc.Result(124, "", "", True)
+            return proc.run(argv, timeout, cwd=cwd, env=env)
+
+        with self.assertRaises(tw.TaskWorktreeError) as cm:
+            tw.make(self.state, self.project, run, NOW, self.config)
+        self.assertIn("timed out", str(cm.exception))
+        self.assertEqual(len(adds), 1)
+
     def test_make_runs_no_hooks(self):
         hook = Path(self.common, "hooks", "post-checkout")
         marker = Path(self.root, "hook-ran")

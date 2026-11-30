@@ -253,6 +253,13 @@ def make(state, project, run, now, config):
         raise TaskWorktreeError("could not check: filters")
     env.update(off)
 
+    try:
+        return _make_locked(state, project, run, now, main, sha, env)
+    except OSError as e:  # an unwritable folder or state dir: a plain reason, never a traceback
+        raise TaskWorktreeError(f"could not make the task worktree: {e.strerror or e}") from None
+
+
+def _make_locked(state, project, run, now, main, sha, env):
     with Record(state, project.common_dir) as rec:
         def taken(tid):
             folder = task_folder(main, tid)
@@ -279,9 +286,11 @@ def make(state, project, run, now, config):
 
         tid = draw()
         folder, r = add(tid)
-        if not _ok(r) and taken(tid):  # the branch or the folder appeared meanwhile: one more draw
+        if not _ok(r) and not r.timed_out and taken(tid):  # the branch or folder appeared meanwhile: one more draw
             tid = draw()
             folder, r = add(tid)
+        if r.timed_out:
+            raise TaskWorktreeError(f"git worktree add timed out after {GIT_TIMEOUT} s")
         if not _ok(r):
             raise TaskWorktreeError("git worktree add failed: " + (_first_line(r.err) or f"exit {r.rc}"))
         g = _git(run, folder, "rev-parse", "--absolute-git-dir")
