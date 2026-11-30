@@ -228,6 +228,28 @@ def _panels(state, key, logged=False) -> list:
     return sorted(out, key=lambda p: p["created"] if isinstance(p.get("created"), (int, float)) else 0.0)
 
 
+def panel_ids(state, key) -> Optional[list]:
+    """The ids of this worktree's panels that are not marked logged, read from the names of their dirs
+    (no `panel.json` is read). [] when the worktree has no panel dir; None when that dir is a link, not a
+    dir, or cannot be listed."""
+    root = _work_root(state, _key(key))
+    if not _no_links(state, root):
+        return None
+    try:
+        st = os.lstat(root)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode):
+        return None
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    return sorted(n for n in names if PANEL_ID.fullmatch(n) and not os.path.lexists(os.path.join(root, n, LOGGED_MARK)))
+
+
 def panels(state, key, logged=False) -> list:
     """The readable panels of this worktree, oldest first; the logged ones only with `logged`."""
     return _panels(state, key, logged)

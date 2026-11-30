@@ -4,7 +4,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from lead import containment, sandbox  # noqa: E402
+from lead import containment, sandbox, taskworktree  # noqa: E402
 from lead.projects import resolve_project  # noqa: E402
 
 GITENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -261,7 +261,8 @@ class Grants(unittest.TestCase):
         self.state = Path(self.common) / "bw-state"; self.state.mkdir()
         g = self.grants(self.wt)
         seats = str(self.state / "seats")
-        self.assertEqual(g.rules[-1], ("deny", "subpath", seats))
+        idx = g.rules.index(("deny", "subpath", seats))
+        self.assertGreater(idx, max(i for i, r in enumerate(g.rules) if r[0] == "allow"))
         rule = f'(deny file-write* (subpath "{seats}"))'
         prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
         self.assertGreater(prof.index(rule), max(prof.index(f'(allow file-write* (subpath "{p}"))')
@@ -270,6 +271,22 @@ class Grants(unittest.TestCase):
         self.assertIn(rule, raw)
         allows = [i for i, r in enumerate(raw) if r.startswith("(allow file-write*")]
         self.assertGreater(raw.index(rule), max(allows) if allows else -1)
+
+    def test_lead_grants_deny_task_marker_and_record(self):
+        # A lead in a task worktree cannot forge its bw-task marker or edit bw's record of task worktrees.
+        g = self.grants(self.wt)
+        own = os.path.join(self.common, "worktrees", os.path.basename(str(self.wt)))
+        state = os.path.realpath(str(self.state))
+        marker = ("deny", "literal", os.path.join(own, taskworktree.MARKER))
+        record = ("deny", "subpath", os.path.join(state, "worktrees"))
+        lock = ("deny", "subpath", os.path.join(state, "worktrees.lock.d"))
+        for r in (marker, record, lock):
+            self.assertIn(r, g.rules)
+        self.assertGreater(g.rules.index(marker), g.rules.index(("allow", "subpath", own)))
+        last_allow = max(i for i, r in enumerate(g.rules) if r[0] == "allow")
+        self.assertGreater(g.rules.index(record), last_allow)
+        self.assertGreater(g.rules.index(lock), last_allow)
+        self.assertNotIn(marker, self.grants(self.repo).rules)  # the main worktree has no own admin dir
 
     def test_ports_denied_in_both_backends(self):
         ports = sandbox.denied_ports({"cockpit": {"port": 9100}})
@@ -474,6 +491,26 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         admin = self.repo / ".git" / "worktrees" / "wt"
         self.assert_denied(self.wt, f"echo {self.wt}/evil > {admin}/commondir", admin / "commondir")
         self.assert_denied(self.wt, f"echo /tmp/x > {admin}/gitdir", admin / "gitdir")
+
+    def test_task_marker_and_record_unwritable_from_a_linked_worktree(self):
+        # The state dir in the git common dir (as in n9): the common-dir and own-admin write grants cover
+        # the record, its lock dir, and the marker, so only the denies keep them from the lead.
+        self.state = self.repo / ".git" / "bw-state"
+        record, locks = self.state / "worktrees", self.state / "worktrees.lock.d"
+        record.mkdir(parents=True); locks.mkdir()
+        entry = record / "abc.json"; entry.write_text('{"entries": []}\n')
+        marker = self.repo / ".git" / "worktrees" / "wt" / taskworktree.MARKER
+        self.sh(self.wt, f"echo x > {record}/x; echo x > {locks}/x; echo x > {marker}; echo ok > {self.wt}/inside")
+        self.assertFalse((record / "x").exists())
+        self.assertFalse((locks / "x").exists())
+        self.assertFalse(marker.exists())
+        self.assertEqual((self.wt / "inside").read_text(), "ok\n")  # a write in the worktree still works
+        marker.write_text('{"id": "x", "base": "y"}\n')
+        self.assert_denied(self.wt, f"echo evil > {marker}", marker)
+        self.assert_denied(self.wt, f"echo evil > {entry}", entry)
+        self.sh(self.wt, f"rm -f {marker} {entry}; mv {record} {self.state}/moved")
+        self.assertTrue(marker.exists())
+        self.assertTrue(entry.exists())
 
     def test_main_git_dir_cannot_be_renamed_or_replaced(self):
         self.sh(self.repo, "mv .git .git-old; cp -R .git-old evil.git; echo 'gitdir: evil.git' > .git")

@@ -411,6 +411,29 @@ class Triage(unittest.TestCase):
             with self.assertRaises(cfg.ConfigError):
                 cfg.load_config(self.write(bad))
 
+    def test_task_worktrees_default(self):
+        c = cfg.load_config(self.write({}))
+        self.assertEqual(c["task_worktrees"]["disposable"], list(cfg.TASK_WORKTREE_DISPOSABLE))
+
+    def test_example_config_disposable_matches_default(self):
+        example = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "balancewheel.example.json")
+        with open(example) as fh:
+            raw = json.load(fh)
+        self.assertEqual(raw["task_worktrees"]["disposable"], list(cfg.TASK_WORKTREE_DISPOSABLE))
+
+    def test_task_worktrees_override(self):
+        c = cfg.load_config(self.write({"task_worktrees": {"disposable": ["out/"]}}))
+        self.assertEqual(c["task_worktrees"], {"disposable": ["out/"]})
+
+    def test_task_worktrees_rejects(self):
+        for bad in ({"task_worktrees": {"nope": 1}}, {"task_worktrees": {"disposable": "x"}},
+                    {"task_worktrees": {"disposable": ["a", " "]}}, {"task_worktrees": []}):
+            with self.assertRaises(cfg.ConfigError, msg=bad):
+                cfg.load_config(self.write(bad))
+        with self.assertRaises(cfg.ConfigError) as e:
+            cfg.load_config(self.write({"schema_version": 2, "task_worktrees": {"disposable": ["out/"]}}))
+        self.assertIn("needs schema_version 3", str(e.exception))
+
     def test_the_two_threshold_tables_agree(self):
         sys.path.insert(0, str(HERE.parent))
         from lead import triage as tr

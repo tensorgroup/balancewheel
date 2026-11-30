@@ -333,6 +333,7 @@ bw: nothing to change yet; the evidence builds as you work
 |---|---|---|
 | Work on a project | `bw` (inside the project) | the lead starts in this terminal (no updates, no checks) |
 | Update, check, then start a project | `bw start [path]` | sections for updates, checks, quota, and the lead; then the lead starts in this terminal (no path), or `opened a Terminal tab for …` |
+| Start a second task in a project that already has a lead | `bw start` (in a terminal) | asks once: Enter makes a task worktree (`<repo>.bw/<ID>`) and starts a lead there; bw removes it after its branch is merged ([details](docs/leads.md)) |
 | See plans, leads, and asks | `bw status` | plans, worktrees, leads, inbox, guard |
 | Answer a lead's question | `bw inbox`, then `bw answer <id> "<text>"` | the open asks; then `… tell it to look`: tell the lead to read its inbox |
 | Use a different lead here | `bw lead --use <lead>` (undo: `bw lead --auto`) | that lead starts here; a change from the profile order is logged |

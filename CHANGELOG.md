@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (bw start and the lead)
+
+- **A second task gets a task worktree.** When the target worktree already has a lead and you are at a terminal, `bw start` asks one question. Enter makes a task worktree (`<repo>.bw/<ID>`, branch `bw/<ID>`, from the local default branch) and starts a lead there. A number resumes an idle task worktree. `c` only runs the checks. bw removes a task worktree when its branch is merged into the default branch and nothing local would be lost. It checks at every `bw start` and when `bw lead` exits. New config key `task_worktrees.disposable` (schema 3; a list of patterns for ignored files that may go with the worktree; the default list is in `balancewheel.example.json`). New `task_worktree` log event (`phase`: `made`, `resumed`, `removed`). New live state under the state dir: `worktrees/<repo>.json` (a backup does not restore it; not in `setup/paths.txt`). The sandbox denies a lead writes to `<state>/worktrees` and to the `bw-task` marker. A removal never deletes a git admin dir, and never deletes a branch that a listed worktree has checked out. It keeps a worktree with submodule content, with files marked assume-unchanged or skip-worktree, or that git does not list, and it scans the worktree again right before `git worktree remove`. `gh` gets `--repo` from the URL of `origin`. See `docs/leads.md`, "Second tasks and task worktrees".
+
 ### Changed (bw start and the lead)
 
 - **`bw lead` no longer asks "how did that session go?" when a lead session ends.** The prompt was a stop at the end of every session, and few answers came back. The `rating` log event and `metrics/log.py rating` stay, so a rating can still be logged by hand, and `bw improve` and the cockpit still read it. `--no-rating` is still accepted but does nothing, and help no longer shows it.

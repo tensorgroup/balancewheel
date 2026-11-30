@@ -273,6 +273,9 @@
     "max_rounds": 2,
     "max_parallel": 4
   },
+  "task_worktrees": {
+    "disposable": ["node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", "dist/", "build/", "target/", ".next/", ".DS_Store"]
+  },
   "watches": {
     "bloat_total": 30,
     "bloat_per_seat": 8,

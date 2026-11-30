@@ -1898,3 +1898,102 @@ class HeldOutput(unittest.TestCase):
         lines = self.out.getvalue().splitlines()
         self.assertEqual(len(lines), 1 + runner.HELD_MAX + 1)
         self.assertIn("more lines were dropped", lines[-1])
+
+
+def tgit(cwd, *args):
+    """git in a test repo, with no user or system config (synthetic identity, no signing)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    r = subprocess.run(["git", "-C", str(cwd), "-c", "commit.gpgsign=false", *args], check=True,
+                       capture_output=True, text=True, env=env)
+    return r.stdout.strip()
+
+
+class TaskWorktreeExit(RunnerCase):
+    """`bw lead` in a task worktree: at a normal exit bw removes it when it is merged (spec §4). The main
+    worktree `app` pushes `main` to a bare origin with origin/HEAD set; `self.repo` is the task worktree."""
+
+    def setUp(self):
+        super().setUp()
+        from lead import taskworktree as tw
+        from lead.projects import resolve_project
+        self.tw = tw
+        self.main = self.repo
+        origin = self.main.parent / "origin.git"
+        tgit(self.main.parent, "init", "-q", "--bare", "-b", "main", str(origin))
+        tgit(self.main, "branch", "-M", "main")
+        tgit(self.main, "remote", "add", "origin", str(origin))
+        tgit(self.main, "push", "-q", "origin", "main")
+        tgit(self.main, "remote", "set-head", "origin", "-a")
+        self.twconfig = {"metrics_log": str(self.log)}
+        self.main_project = resolve_project(str(self.main), {"projects": {}, "default_profile": "p"}, proc.run)
+        self.entry = tw.make(str(self.state), self.main_project, proc.run, time.time(), self.twconfig)
+        self.repo = Path(self.entry["path"])  # the driver runs `bw lead` here
+
+    def merge(self):
+        """A commit on the task branch, pushed to origin main and fetched: merged by ancestry."""
+        (self.repo / "t").write_text("t\n")
+        tgit(self.repo, "add", "t")
+        tgit(self.repo, "commit", "-qm", "t")
+        tgit(self.repo, "push", "-q", "origin", "HEAD:main")
+        tgit(self.main, "fetch", "-q")
+
+    def removed_line(self):
+        return f"bw: task worktree removed ({self.entry['branch']} merged)"
+
+    def entries(self):
+        return self.tw.read_entries(str(self.state), str(self.main / ".git"))
+
+    def branch_exists(self):
+        r = subprocess.run(["git", "-C", str(self.main), "rev-parse", "-q", "--verify",
+                            "refs/heads/" + self.entry["branch"]], capture_output=True, text=True)
+        return r.returncode == 0
+
+    def test_exit_removes_merged_task_worktree(self):
+        self.merge()
+        p = self.start(env={"FAKE_MODE_a": "exit"})
+        self.assertEqual(p.wait(20), 0)
+        out = p.stdout.read()
+        self.assertIn(self.removed_line(), out)
+        self.assertFalse(self.repo.exists())
+        self.assertFalse(self.branch_exists())
+        self.assertEqual(self.entries(), [])
+
+    def test_exit_keeps_when_child_holds_inherited_lock(self):
+        self.merge()  # merged by ancestry: only the leftover child's lock can keep it
+        p = self.start(env={"FAKE_MODE_a": "exit", "FAKE_ESCAPE_a": "1"})
+        self.assertEqual(p.wait(20), 0)
+        out = p.stdout.read()
+        self.assertTrue(wait_for(lambda: (self.out / "a-escaped.json").exists()))
+        child = json.loads((self.out / "a-escaped.json").read_text())["pid"]
+        self.assertTrue(_alive(child))
+        self.assertNotIn("task worktree removed", out)
+        self.assertTrue(self.repo.is_dir())
+        self.assertEqual([e["id"] for e in self.entries()], [self.entry["id"]])
+        self.assertFalse(self.tw.lock_free(str(self.state), self.tw.worktree_key(str(self.repo))))
+        os.kill(child, signal.SIGKILL)
+        self.assertTrue(wait_for(lambda: not _alive(child)))
+        said = []  # the same check, once the child is gone: now it removes the worktree
+        from lead.projects import Project
+        project = Project(str(self.repo), self.tw.worktree_key(str(self.repo)), str(self.main / ".git"), str(self.main), "p")
+        self.tw.on_exit(str(self.state), project, proc.run, self.twconfig, said.append)
+        self.assertEqual(len(said), 1, said)
+        self.assertFalse(self.repo.exists())
+
+    def test_switch_does_not_remove(self):
+        self.merge()
+        p = self.start("--count-exit", env={"FAKE_MODE_b": "sleep"})
+        self.assertTrue(wait_for(lambda: self.fake("a")))
+        quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 3600)
+        self.assertTrue(wait_for(lambda: self.fake("b")), "the next lead never started")
+        calls = self.out / "on-exit.jsonl"
+        self.assertFalse(calls.exists(), "the exit check ran on a mid-session switch")
+        self.assertTrue(self.repo.is_dir(), "a mid-session switch removed the task worktree")
+        self.assertTrue(self.branch_exists())
+        self.assertEqual([e["id"] for e in self.entries()], [self.entry["id"]])
+        os.killpg(self.fake("b")["pgid"], signal.SIGTERM)
+        self.assertEqual(p.wait(20), 0)
+        self.assertIn(self.removed_line(), p.stdout.read())  # the normal exit after the switch does
+        self.assertFalse(self.repo.exists())
+        self.assertEqual(len(calls.read_text().splitlines()), 1)

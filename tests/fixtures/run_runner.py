@@ -22,10 +22,12 @@ FAKE_OUT/orca-calls.jsonl) and reports Orca's version as 9.9.9-test; without it 
 --system-protocol RUNTIME makes that runtime's fake adapter take the protocol as a system prompt (as Claude Code does):
 the fake's argv then ends with `--system <text>`, and its first prompt is only the handoff, if any.
 --prompt-file gives every fake adapter prompt_mode "file" (bw writes the first prompt for the user to paste).
+--count-exit appends one line to FAKE_OUT/on-exit.jsonl per taskworktree.on_exit call (which still runs).
 --count-refresh appends one line to FAKE_OUT/refresh-calls.jsonl per probes.refresh call (which still runs).
 --panel-notice-raises makes every inbox notice of kind `panel` raise OSError.
 --gate-refuses REASON pins every profile `acting` and makes gate.refuses return REASON for every guarded
 lead (as for a pinned-acting profile on an unverified guard key).
+Every `gh ...` shell-out answers rc 127 ("gh: not found"), so no runner test calls a real `gh`.
 A claude-code launch runs the live pane check (lead/claude_pane.ensure) against tests/fixtures/fake_claude.py:
 BW_CLAUDE_CMD defaults to it, and FAKE_CLAUDE_LOG to FAKE_OUT/claude-calls.jsonl, so no runner test calls a real `claude`.
 The panel worker always runs with no first-verification wait and no verify spawn (no seat version
@@ -187,8 +189,21 @@ if "--count-refresh" in args:
         return _refresh(*a, **k)
     probes.refresh = _counted
 
+if "--count-exit" in args:
+    import json
+    from lead import taskworktree
+    _on_exit = taskworktree.on_exit
+
+    def _counted_exit(*a, **k):
+        with open(os.path.join(os.environ["FAKE_OUT"], "on-exit.jsonl"), "a") as f:
+            f.write(json.dumps({"call": "on_exit"}) + "\n")
+        return _on_exit(*a, **k)
+    taskworktree.on_exit = _counted_exit
+
 
 def fake_run(argv, timeout, **kw):
+    if argv[:1] == ["gh"]:  # no runner test calls a real `gh` (the task worktree check at exit asks it)
+        return Result(127, "", "gh: not found", False)
     if argv[:1] != ["orca"]:
         return real_run(argv, timeout, **kw)
     if orca_payload is None and not orca_raise:

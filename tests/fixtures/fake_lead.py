@@ -7,6 +7,8 @@ env:  FAKE_OUT (dir for evidence), FAKE_MODE_<name> = sleep | ignore_term | exit
       guard_probe: sends one allowed pi-shaped call to the guard broker over BW_GUARD_SOCKET and
       records the reply, then exits like `exit`. FAKE_STATE (the bw state dir) makes it replay the
       logged self-test call instead of `ls`. FAKE_GUARD_RUNTIME names the runtime (default pi).
+      FAKE_ESCAPE_<name> set: forks a child that leaves the lead's group (setsid), keeps every inherited
+      descriptor (the lead's lock too), writes {"pid", "pgid"} to <FAKE_OUT>/<name>-escaped.json, and sleeps 60 s.
       FAKE_UNLOCK_<name> set: flock(LOCK_UN) every inherited descriptor before writing the evidence.
       panel: writes a design panel request with the literal path under BW_PANEL, polls its response and
       status.json until `ready`, logs it with every finding `confirmed` (the ids from next.md), polls
@@ -110,6 +112,16 @@ if os.environ.get(f"FAKE_SPAWN_{name}"):
     with open(os.path.join(out, f"{name}-child.json.tmp"), "w") as fh:
         json.dump({"pid": kid.pid}, fh)
     os.replace(os.path.join(out, f"{name}-child.json.tmp"), os.path.join(out, f"{name}-child.json"))
+if os.environ.get(f"FAKE_ESCAPE_{name}") and os.fork() == 0:  # a leftover child, out of the lead's group
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):  # never the runner's stdout pipe: a test reading it to EOF would wait 60 s
+        os.dup2(null, fd)
+    with open(os.path.join(out, f"{name}-escaped.json.tmp"), "w") as fh:
+        json.dump({"pid": os.getpid(), "pgid": os.getpgrp()}, fh)
+    os.replace(os.path.join(out, f"{name}-escaped.json.tmp"), os.path.join(out, f"{name}-escaped.json"))
+    time.sleep(60)
+    os._exit(0)
 
 
 def publish_ask():

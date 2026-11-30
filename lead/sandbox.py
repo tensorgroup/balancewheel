@@ -220,10 +220,14 @@ def lead_grants(project, runtime, state_dir):
         rules += [("allow", "subpath", own_admin),
                   ("deny", "literal", os.path.join(own_admin, "config.worktree")),
                   ("deny", "literal", os.path.join(own_admin, "commondir")),
-                  ("deny", "literal", os.path.join(own_admin, "gitdir"))]
+                  ("deny", "literal", os.path.join(own_admin, "gitdir")),
+                  ("deny", "literal", os.path.join(own_admin, "bw-task"))]  # the task worktree marker is bw's
     # Last, after every allow: bw's seat state (logins, homes, locks, staging) is never writable, even
     # when a custom state_dir lies inside a write grant (a linked worktree's git common dir).
     rules.append(("deny", "subpath", os.path.join(state, "seats")))
+    # bw's record of task worktrees and its lock: a lead must not mark another folder for removal.
+    rules += [("deny", "subpath", os.path.join(state, "worktrees")),
+              ("deny", "subpath", os.path.join(state, "worktrees.lock.d"))]
     for _, _, p in rules:
         check_path(p)
     # git needs the user's global config (identity, includes) to commit; read-only.
