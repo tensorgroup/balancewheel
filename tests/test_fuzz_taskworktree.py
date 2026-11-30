@@ -29,16 +29,18 @@ def gen(rng):
         probe_failed=None if flag() else rng.choice(("status", "worktree list", "rev-parse", "filters", "")),
         default_ref=None if not flag() else "refs/remotes/origin/main",
         gh=rng.choice(("merged", "no", "unknown")), ancestor=rng.random() < 0.5, created=created,
-        now=created + rng.choice((0, 1, tw.EMPTY_MAX_S - 1, tw.EMPTY_MAX_S, tw.EMPTY_MAX_S + 5, -10)))
+        now=created + rng.choice((0, 1, tw.EMPTY_MAX_S - 1, tw.EMPTY_MAX_S, tw.EMPTY_MAX_S + 5, -10)),
+        submodules=not flag(), flagged=not flag(), path=rng.choice(("", "/w/x.bw/261129-1447-c2e0")))
 
 
 def may_remove(f):
     return (f.exists and f.listed and f.marker_ok and f.lead_free and not f.panels_open
             and f.head_ref == "refs/heads/" + f.branch and not f.dirty and not f.op_in_progress
+            and not f.submodules and not f.flagged
             and f.probe_failed is None and all(tw.disposable(p, PATTERNS) for p in f.ignored)
             and f.default_ref is not None
             and ((f.gh == "merged" or f.ancestor) and f.branch_tip != f.base
-                 or f.branch_tip == f.base and f.now - f.created >= tw.EMPTY_MAX_S))
+                 or f.branch_tip == f.base and f.now - f.created >= tw.EMPTY_MAX_S and f.ancestor))
 
 
 class FuzzTaskWorktree(fuzzing.FuzzCase):
@@ -49,7 +51,8 @@ class FuzzTaskWorktree(fuzzing.FuzzCase):
             self.fail_with(r, f"bad result {(verdict, reason)!r}")
         if (verdict == "remove") != may_remove(f):
             self.fail_with(r, f"decide said {verdict} ({reason}); the rule says remove={may_remove(f)}")
-        if (verdict == "drop") != (not (f.exists and f.listed and f.marker_ok)):
+        # A folder that is there but unlisted is kept (git worktree repair can fix it), never dropped.
+        if (verdict == "drop") != (not f.exists or f.listed and not f.marker_ok):
             self.fail_with(r, f"decide said {verdict} ({reason}); drop is only for a path that is not bw's")
 
     def test_decide_removes_only_when_every_rule_holds(self):
