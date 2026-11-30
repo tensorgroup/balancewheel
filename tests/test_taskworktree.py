@@ -142,15 +142,55 @@ class RecordTest(unittest.TestCase):
         with tw.Record(self.state, self.common) as rec:
             self.assertEqual(rec.entries, [self.entry("261129-1447-c2e0")])
 
-        for bad in (b"{not json", b"[1, 2]", b'{"entries": 3}', b'{"entries": [1]}', b"\xff\xfe", b"[" * 100000):
+        bads = (b"{not json", b"[1, 2]", b'{"entries": 3}', b'{"entries": [1]}', b"\xff\xfe", b"[" * 100000)
+        for bad in bads:
             with self.subTest(bad=bad[:20]):
                 with open(self.file, "wb") as f:
                     f.write(bad)
                 with tw.Record(self.state, self.common) as rec:
                     self.assertEqual(rec.entries, [])
-                with open(self.file + ".bad", "rb") as f:
-                    self.assertEqual(f.read(), bad)  # kept aside, an older .bad replaced
                 self.assertFalse(os.path.exists(self.file))  # never silently overwritten in place
+        # Each one kept aside as <name>.<unix-time>.bad; an older .bad copy is never replaced,
+        # even when two land in the same second.
+        folder = os.path.dirname(self.file)
+        kept = sorted(n for n in os.listdir(folder) if n.endswith(".bad"))
+        self.assertEqual(len(kept), len(bads))
+        name = os.path.basename(self.file)
+        for n in kept:
+            self.assertRegex(n, r"\A" + re.escape(name) + r"\.\d+(-\d+)?\.bad\Z")
+        contents = set()
+        for n in kept:
+            with open(os.path.join(folder, n), "rb") as f:
+                contents.add(f.read())
+        self.assertEqual(contents, set(bads))
+
+    def test_record_keeps_malformed_entries_readers_skip_them(self):
+        good = self.entry("261129-1447-c2e0")
+        missing = {k: v for k, v in self.entry("261129-1448-aaaa").items() if k != "shown"}
+        bad_phase = dict(self.entry("261129-1449-bbbb"), phase="bogus")
+        os.makedirs(os.path.dirname(self.file))
+        with open(self.file, "w") as f:
+            json.dump({"entries": [good, missing, bad_phase]}, f)
+        with tw.Record(self.state, self.common) as rec:
+            self.assertEqual(rec.entries, [good, missing, bad_phase])  # kept, untouched
+            rec.save()
+        with open(self.file) as f:
+            self.assertEqual(json.load(f)["entries"], [good, missing, bad_phase])
+        self.assertEqual(tw.read_entries(self.state, self.common), [good])
+        self.assertEqual([n for n in os.listdir(os.path.dirname(self.file)) if n.endswith(".bad")], [])
+        self.assertTrue(tw.usable(good))
+        self.assertFalse(tw.usable(missing))
+        self.assertFalse(tw.usable(bad_phase))
+
+    def test_read_entries_creates_nothing_and_renames_nothing(self):
+        self.assertEqual(tw.read_entries(self.state, self.common), [])
+        self.assertFalse(os.path.exists(self.state))
+        os.makedirs(os.path.dirname(self.file))
+        with open(self.file, "wb") as f:
+            f.write(b"{not json")
+        self.assertEqual(tw.read_entries(self.state, self.common), [])
+        self.assertTrue(os.path.exists(self.file))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "worktrees.lock.d")))
 
     def test_record_concurrent_adds_keep_both(self):
         ctx = multiprocessing.get_context("spawn")
