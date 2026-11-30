@@ -39,7 +39,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import termios
 import tempfile
 import time
 import uuid
@@ -762,22 +761,6 @@ def _verified(ctx, lead_name):
     return containment.is_verified(ctx.state, lead["runtime"], key)
 
 
-def _rating(ctx, session_id):
-    if ctx.tty is None:
-        return
-    ctx.say("bw: how did that session go? [g]ood / [b]ad / any other key to skip")
-    old = termios.tcgetattr(ctx.tty)
-    try:
-        new = termios.tcgetattr(ctx.tty)
-        new[3] &= ~(termios.ICANON | termios.ECHO)
-        termios.tcsetattr(ctx.tty, termios.TCSANOW, new)
-        ch = os.read(ctx.tty, 1).decode(errors="ignore").lower()
-    finally:
-        termios.tcsetattr(ctx.tty, termios.TCSANOW, old)
-    if ch in ("g", "b"):
-        ctx.log({"type": "rating", "session_id": session_id, "value": "good" if ch == "g" else "bad", "note": ""})
-
-
 def _spec(config, name):
     """A lead as a `lead` event names it; None for no lead."""
     if not name:
@@ -792,7 +775,7 @@ def _logged_quota(q):
             for plan, a in q.items()}
 
 
-def run(config, state, cwd, use=None, auto=False, rating=True, adapters=None, backend=None, out=None,
+def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, out=None,
         run=proc.run, bw_path=None):
     out = out or sys.stdout
     adapters = adapters or ADAPTERS
@@ -1011,8 +994,6 @@ def run(config, state, cwd, use=None, auto=False, rating=True, adapters=None, ba
         ctx.log({"type": "session", "phase": "end", "project": project.worktree_key,
                  "session_id": session.id, "reason": "exit"})
         lock.write({})
-        if rating:
-            _rating(ctx, session.id)
         refresh()
         q, caps = now_state()
         d = rotation.decide(profile, config["leads"], rot, current, pinned, q, caps, time.time(), "boundary")

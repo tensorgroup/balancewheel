@@ -202,5 +202,5 @@ def fake_run(argv, timeout, **kw):
         return Result(0, f.read(), "", False)
 
 
-sys.exit(runner.run(config, config["state_dir"], worktree, use=use, auto=auto, rating=False,
+sys.exit(runner.run(config, config["state_dir"], worktree, use=use, auto=auto,
                     adapters=adapters, backend="sandbox-exec", run=fake_run))
