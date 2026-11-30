@@ -261,7 +261,8 @@ class Grants(unittest.TestCase):
         self.state = Path(self.common) / "bw-state"; self.state.mkdir()
         g = self.grants(self.wt)
         seats = str(self.state / "seats")
-        self.assertEqual(g.rules[-1], ("deny", "subpath", seats))
+        idx = g.rules.index(("deny", "subpath", seats))
+        self.assertGreater(idx, max(i for i, r in enumerate(g.rules) if r[0] == "allow"))
         rule = f'(deny file-write* (subpath "{seats}"))'
         prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
         self.assertGreater(prof.index(rule), max(prof.index(f'(allow file-write* (subpath "{p}"))')
@@ -270,6 +271,22 @@ class Grants(unittest.TestCase):
         self.assertIn(rule, raw)
         allows = [i for i, r in enumerate(raw) if r.startswith("(allow file-write*")]
         self.assertGreater(raw.index(rule), max(allows) if allows else -1)
+
+    def test_lead_grants_deny_task_marker_and_record(self):
+        # A lead in a task worktree cannot forge its bw-task marker or edit bw's record of task worktrees.
+        g = self.grants(self.wt)
+        own = os.path.join(self.common, "worktrees", os.path.basename(str(self.wt)))
+        state = os.path.realpath(str(self.state))
+        marker = ("deny", "literal", os.path.join(own, "bw-task"))
+        record = ("deny", "subpath", os.path.join(state, "worktrees"))
+        lock = ("deny", "subpath", os.path.join(state, "worktrees.lock.d"))
+        for r in (marker, record, lock):
+            self.assertIn(r, g.rules)
+        self.assertGreater(g.rules.index(marker), g.rules.index(("allow", "subpath", own)))
+        last_allow = max(i for i, r in enumerate(g.rules) if r[0] == "allow")
+        self.assertGreater(g.rules.index(record), last_allow)
+        self.assertGreater(g.rules.index(lock), last_allow)
+        self.assertNotIn(marker, self.grants(self.repo).rules)  # the main worktree has no own admin dir
 
     def test_ports_denied_in_both_backends(self):
         ports = sandbox.denied_ports({"cockpit": {"port": 9100}})

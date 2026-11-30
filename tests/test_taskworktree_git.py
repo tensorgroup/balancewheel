@@ -356,7 +356,7 @@ class RemoveTest(RemoveCase):
         for gh in answers:
             with self.subTest(gh=gh):
                 run = FakeRun(gh=gh)
-                f = tw.facts(self.state, e, self.project, run, NOW + 60, True)
+                f = tw.facts(self.state, dict(e), self.project, run, NOW + 60, True)  # a copy: a gh call stamps gh_at
                 self.assertEqual(f.gh, "unknown")
                 self.assertFalse(f.ancestor)
                 self.assertEqual(len(run.gh_calls()), 1)
@@ -638,6 +638,29 @@ class RemoveTest(RemoveCase):
         run = FakeRun()
         self.sweep(now=NOW + 120, run=run)
         self.assertEqual(len(run.gh_calls()), 1)
+
+    def test_gh_asked_at_most_once_per_30_minutes(self):
+        e = self.make()
+        commit(e["path"], "b")  # clean, not merged by ancestry: only gh can prove it
+        run = FakeRun()
+        self.sweep(now=NOW + 60, run=run)
+        self.assertEqual(self.entries()[0]["gh_at"], NOW + 60)
+        self.sweep(now=NOW + 60 + 600, run=run)
+        self.assertEqual(len(run.gh_calls()), 1)  # 10 minutes later: gh is "unknown", not asked again
+        self.sweep(now=NOW + 60 + 31 * 60, run=run)
+        self.assertEqual(len(run.gh_calls()), 2)
+        self.assertEqual(self.entries()[0]["gh_at"], NOW + 60 + 31 * 60)
+        self.assert_kept(e)
+
+    def test_bad_or_future_gh_at_asks_gh(self):
+        e = self.make()
+        commit(e["path"], "b")
+        for bad in ("x", True, NOW + 3600):
+            with self.subTest(gh_at=bad):
+                self.set_phase(e, gh_at=bad)
+                run = FakeRun()
+                self.sweep(now=NOW + 60, run=run)
+                self.assertEqual(len(run.gh_calls()), 1)
 
     def test_keep_notice_once_a_day(self):
         e = self.make()

@@ -325,11 +325,6 @@ def _cwd_worktree(config, run, cwd):
         return None
 
 
-def _in_this_worktree(config, project, run, cwd):
-    """Whether the current directory is in the target's worktree (a path inside it counts)."""
-    return _cwd_worktree(config, run, cwd) == project.worktree
-
-
 def _offerable(out, stdin, env, foreground):
     """Whether bw start may offer a task worktree: a person at a terminal (stdin and stdout), bw start in
     the foreground, and not a lead (`BW_SESSION`)."""
@@ -353,7 +348,7 @@ def _default_short(project, run):
         return None, taskworktree.NO_DEFAULT
     short = ref[len(taskworktree.REMOTE_PREFIX):]
     if taskworktree.default_local(project.main_worktree, run) is None:
-        return None, f"no local {short} branch; run git branch {short} origin/{short}"
+        return None, taskworktree.no_local(short)
     return short, None
 
 
@@ -461,7 +456,9 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     plans = rotation.plans_touched(config, profile, runner.read_pin(state, project.worktree_key))
     stdin = stdin or sys.stdin
     # `here` is decided on the target the user named: after a swap to a task worktree it stays as it was.
-    here = (not tab and _terminal(out) and _terminal(stdin) and foreground(stdin) and _in_this_worktree(config, project, run, cwd))
+    # The current directory's worktree (a path inside it counts), resolved once: for `here` and the sweep.
+    cwd_worktree = _cwd_worktree(config, run, cwd)
+    here = (not tab and _terminal(out) and _terminal(stdin) and foreground(stdin) and cwd_worktree == project.worktree)
     offerable = _offerable(out, stdin, env, foreground)
     restarted = env.get(selfupdate.RESTARTED_ENV)
     env = {k: v for k, v in env.items() if k != selfupdate.RESTARTED_ENV}  # never passed on to a lead
@@ -484,7 +481,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     if project is not target:  # the pin was copied first: plans_touched reads the new key's pin
         profile = (config.get("profiles") or {}).get(project.profile) or {}
         plans = rotation.plans_touched(config, profile, runner.read_pin(state, project.worktree_key))
-    skip = {project.worktree, target.worktree, _cwd_worktree(config, run, cwd)} - {None}
+    skip = {project.worktree, target.worktree, cwd_worktree} - {None}
     swept = taskworktree.sweep(state, project, run, now, config, skip)
 
     # The lead first (option A, 2026-11-28): quota and the decision come before the checks, so only the

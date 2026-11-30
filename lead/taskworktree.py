@@ -35,6 +35,7 @@ REMOTE_HEAD = "refs/remotes/origin/HEAD"
 REMOTE_PREFIX = "refs/remotes/origin/"
 NO_DEFAULT = "no default branch; run git remote set-head origin -a"
 GH_TIMEOUT = 20  # seconds for `gh pr view`
+GH_EVERY_S = 1800  # `gh` is asked at most once in this many seconds per entry (`gh_at` in the entry)
 ONCE = "once"  # a keep line shown when it happens, outside the daily throttle
 NOTICE_S = 86400  # an actionable keep reason prints at most once in this many seconds per entry
 ID_RE = re.compile(r"[0-9]{6}-[0-9]{4}-[0-9a-f]{4}")  # ASCII digits only
@@ -242,6 +243,11 @@ def default_local(worktree, run) -> Optional[str]:
     return local if _ok(r) and r.out.strip() else None
 
 
+def no_local(short):
+    """Why no task worktree can be made when the default branch `short` has no local branch, and the fix."""
+    return f"no local {short} branch; run git branch {short} origin/{short}"
+
+
 def _state_used(state, key):
     return any(os.path.lexists(os.path.join(state, d, key)) for d in ("handoffs", "inbox-view"))
 
@@ -255,8 +261,7 @@ def make(state, project, run, now, config):
         raise TaskWorktreeError(NO_DEFAULT)
     local = default_local(main, run)
     if local is None:
-        short = _short(ref)
-        raise TaskWorktreeError(f"no local {short} branch; run git branch {short} origin/{short}")
+        raise TaskWorktreeError(no_local(_short(ref)))
     r = _git(run, main, "rev-parse", "-q", "--verify", local + "^{commit}")
     sha = r.out.strip()
     if not _ok(r) or not sha:
@@ -571,9 +576,18 @@ def _gh(run, main, branch, tip, short):
     return "merged" if ok else "no"
 
 
+def _gh_due(gh_at, now):
+    """Whether `gh` may be asked: no `gh_at`, a bad one, one in the future, or one GH_EVERY_S ago."""
+    if not isinstance(gh_at, (int, float)) or isinstance(gh_at, bool):
+        return True
+    return not 0 <= now - gh_at < GH_EVERY_S
+
+
 def facts(state, entry, project, run, now, lead_free, patterns=TASK_WORKTREE_DISPOSABLE):
     """The Facts for `decide`, in two stages so `gh` runs only when needed: rules 1-6 first; then, only
-    when that says "not merged", ancestry; then, only when ancestry does not prove it, `gh`."""
+    when that says "not merged", ancestry; then, only when ancestry does not prove it, `gh`. `gh` is
+    asked at most once per GH_EVERY_S per entry: a call sets `entry["gh_at"] = now` (the caller saves
+    it), and between calls `gh` is "unknown"."""
     f = _facts1(state, entry, project, run, now, lead_free)
     if decide(f, patterns) != ("keep", "not merged"):
         return f
@@ -583,6 +597,9 @@ def facts(state, entry, project, run, now, lead_free, patterns=TASK_WORKTREE_DIS
         return f._replace(ancestor=True)
     if a.rc != 1 or a.timed_out:
         return f._replace(probe_failed="ancestry")
+    if not _gh_due(entry.get("gh_at"), now):
+        return f
+    entry["gh_at"] = now
     return f._replace(gh=_gh(run, main, f.branch, f.branch_tip, _short(f.default_ref)))
 
 
@@ -645,7 +662,10 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
         rec.save()
 
     patterns = _patterns(config)
+    gh_at = cur.get("gh_at")
     f = facts(state, cur, project, run, now, lead_free, patterns)
+    if cur.get("gh_at") != gh_at:
+        rec.save()
     verdict, reason = decide(f, patterns)
     if verdict == "drop":
         _drop_admin(cur, project)

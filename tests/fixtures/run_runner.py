@@ -26,6 +26,7 @@ the fake's argv then ends with `--system <text>`, and its first prompt is only t
 --panel-notice-raises makes every inbox notice of kind `panel` raise OSError.
 --gate-refuses REASON pins every profile `acting` and makes gate.refuses return REASON for every guarded
 lead (as for a pinned-acting profile on an unverified guard key).
+Every `gh ...` shell-out answers rc 127 ("gh: not found"), so no runner test calls a real `gh`.
 A claude-code launch runs the live pane check (lead/claude_pane.ensure) against tests/fixtures/fake_claude.py:
 BW_CLAUDE_CMD defaults to it, and FAKE_CLAUDE_LOG to FAKE_OUT/claude-calls.jsonl, so no runner test calls a real `claude`.
 The panel worker always runs with no first-verification wait and no verify spawn (no seat version
@@ -189,6 +190,8 @@ if "--count-refresh" in args:
 
 
 def fake_run(argv, timeout, **kw):
+    if argv[:1] == ["gh"]:  # no runner test calls a real `gh` (the task worktree check at exit asks it)
+        return Result(127, "", "gh: not found", False)
     if argv[:1] != ["orca"]:
         return real_run(argv, timeout, **kw)
     if orca_payload is None and not orca_raise:

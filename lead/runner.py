@@ -44,7 +44,7 @@ import tempfile
 import time
 import uuid
 
-from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, triage as triagemod
+from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod
 from .handoff import build_handoff, checkpoint_dir, open_panels_section, protocol_text, split_prompt, write_first_prompt
 from .guard import broker as brk, gate, install as guard_install, judging, launch
 from .guard.launch import GuardUnavailable
@@ -1020,4 +1020,11 @@ def run(config, state, cwd, use=None, auto=False, rating=True, adapters=None, ba
             ctx.log({"type": "lead", "project": project.worktree_key, "from": _spec(config, current),
                      "to": _spec(config, d.lead), "reason": "returned", "quota": _logged_quota(q)})
             ctx.say(f"bw: {d.lead} is available again — the next `bw lead` starts it")
+        # bw's own lock descriptor goes first (flock is per open file description): on_exit takes a fresh
+        # lock, so a leftover child that inherited the old descriptor still keeps the task worktree.
+        os.close(lock.fd)
+        try:
+            taskworktree.on_exit(state, project, run, config, ctx.say)
+        except Exception as e:
+            ctx.say(f"bw: task worktree check failed ({type(e).__name__})")
         return 0
