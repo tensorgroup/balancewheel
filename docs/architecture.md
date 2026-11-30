@@ -28,7 +28,9 @@ the judgment (see "The panel protocol"). Updated again 2026-11-23 after the revi
 worktree has up to three open panels and one running job, and bw fails work that no job holds.
 Updated 2026-11-24: `packs/` is shipped, not planned. Updated 2026-11-27: seat B is
 "flash" (DeepSeek V4.1 Flash), which replaced the GLM seat "ox".
-Updated 2026-11-28: `packs/` edits the bw-owned entries of `pack.json`.*
+Updated 2026-11-28: `packs/` edits the bw-owned entries of `pack.json`.
+Updated 2026-11-29: two lessons on the moderator's own setup (its instruction file, and how many
+subagents it runs).*
 
 ## The problem
 
@@ -358,3 +360,17 @@ knowledge. Rules that keep that sane:
   non-substantive challenges *and scores them* changes the economics.
 - **Blind first rounds are non-negotiable.** The one time seats see each other's
   output before writing their own, you've built an echo chamber with extra steps.
+- **The moderator's instruction file decays into a changelog.** Every seat change, quota
+  workaround, and model swap left a dated rule behind, until the user-level file was twice
+  the size of its live rules and some rules contradicted others. The current model generation
+  follows instructions closely, so a stale or shouted rule (all capitals, "MUST") is followed
+  too, not ignored. Keep that file to the rules in force, each stated plainly with its reason.
+  Move the history to a decision log the file points to. Drop rules that restate what the
+  agent or its settings already do.
+- **More reviewers is not more review.** The reference setup once ran several review
+  subagents in parallel on every change, beside the panel. Same-vendor subagents with
+  overlapping briefs mostly repeat each other, cost tokens and time, and make the agent's
+  choice of which one to call less reliable. The vendor's current guidance agrees: use a
+  subagent for parallel independent work, a wide search, or a fresh unanchored review, and do
+  small or sequential work in the main session. Keep one same-vendor reviewer and let the
+  panel's other vendors supply the independent reads.
