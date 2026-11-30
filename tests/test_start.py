@@ -1832,6 +1832,92 @@ class TaskWorktreeStartTest(StartBase):
         self.assertIn(f"removed task worktree ~/app.bw/{a['id']}", also)
 
 
+    def test_failed_cwd_probe_skips_the_sweep(self):
+        a = self.make()
+        self.merge(a, "a")
+        code, out = self.start(FakeRun(), cwd=str(self.root / "gone"), verify=False, update=False)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("removed task worktree", out)
+        self.assertTrue(os.path.isdir(a["path"]))
+        self.assertEqual([x["id"] for x in self.entries()], [a["id"]])
+
+    def test_cwd_outside_a_repository_still_sweeps(self):
+        a = self.make()
+        self.merge(a, "a")
+        plain = self.root / "plain"
+        plain.mkdir()
+        code, out = self.start(FakeRun(), cwd=str(plain), verify=False, update=False)
+        self.assertIn("removed task worktree", out)
+        self.assertFalse(os.path.exists(a["path"]))
+
+    def test_typed_ahead_input_is_flushed_before_the_read(self):
+        self.hold()
+        order = []
+
+        class Typed(Tty):
+            def fileno(inner):
+                return 0
+
+            def readline(inner):
+                order.append("read")
+                return super().readline()
+
+        with mock.patch.object(start.termios, "tcflush", lambda fd, how: order.append(("flush", fd, how))):
+            code, out, calls = self.task_start(Typed("c\n"))
+        self.assertEqual(order, [("flush", 0, start.termios.TCIFLUSH), "read"])
+        self.assertIn("not opening another", flat(out))
+
+    def test_flush_errors_never_stop_the_prompt(self):
+        self.hold()
+
+        class NoFd(Tty):
+            def fileno(inner):
+                raise AttributeError("no fileno")
+
+        for err in (OSError(5, "EIO"), ValueError("closed"), start.termios.error("bad")):
+            with self.subTest(err=err):
+                def boom(fd, how, err=err):
+                    raise err
+                with mock.patch.object(start.termios, "tcflush", boom):
+                    code, out, calls = self.task_start(Tty("c\n"))
+                self.assertIn("not opening another", flat(out))
+        code, out, calls = self.task_start(NoFd("c\n"))
+        self.assertIn("not opening another", flat(out))
+
+    def test_a_pin_copy_failure_says_why_and_exits_1(self):
+        runner.write_pin(self.state, worktree_key(str(self.repo)), "lk")
+        self.hold()
+        with mock.patch.object(runner, "write_pin", side_effect=OSError(28, "No space left on device")):
+            code, out, calls = self.task_start("\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("✗ could not copy the lead pin: No space left on device", out)
+        self.assertEqual(calls["execve"], [])
+
+    def test_a_pin_read_failure_says_why_and_exits_1(self):
+        self.hold()
+        # The first read is start()'s own plan lookup; the second is the pin copy.
+        with mock.patch.object(runner, "read_pin", side_effect=[None, OSError(13, "Permission denied")]):
+            code, out, calls = self.task_start("\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("✗ could not copy the lead pin: Permission denied", out)
+
+    def test_dry_run_with_a_failed_default_branch_read(self):
+        self.hold()
+        real, reads = FakeRun(), []
+
+        def run(argv, timeout, cwd=None, env=None, stdin=None):
+            if argv[0] == "git" and "refs/heads/main^{commit}" in argv:
+                reads.append(1)
+                if len(reads) == 2:  # the first read is _default_short's check; the second is the dry run's own
+                    return Result(128, "", "boom", False)
+            return real(argv, timeout, cwd=cwd, env=env, stdin=stdin)
+
+        code, out, calls = self.task_start("\n", dry_run=True, run=run)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(reads), 2)
+        self.assertIn("would offer no new task worktree: could not check: default branch", out)
+        self.assertNotIn("would offer a second task", out)
+
 HOLDER = """
 import json, sys, time
 sys.path.insert(0, sys.argv[1])

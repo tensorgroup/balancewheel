@@ -47,6 +47,7 @@ import pwd
 import re
 import shlex
 import sys
+import termios
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -318,11 +319,17 @@ def _foreground(stream, tcgetpgrp=os.tcgetpgrp, getpgrp=os.getpgrp):
 
 
 def _cwd_worktree(config, run, cwd):
-    """The worktree of the current directory (`cwd`, default os.getcwd()), or None outside a repository."""
+    """(the worktree of the current directory (`cwd`, default os.getcwd()), the paths the sweep must skip, or
+    None when the sweep must not run). Outside a repository the worktree is None and the directory itself is
+    skipped (a git timeout reads as "not a repository" too); any other failure skips the sweep."""
     try:
-        return resolve_project(cwd or os.getcwd(), config, run).worktree
+        cwd = cwd or os.getcwd()
+        wt = resolve_project(cwd, config, run).worktree
+        return wt, {wt}
+    except NotARepository:
+        return None, {os.path.realpath(cwd)}
     except (ValueError, OSError):
-        return None
+        return None, None
 
 
 def _offerable(out, stdin, env, foreground):
@@ -363,6 +370,10 @@ def _choose(rep, project, idle, short, why, stdin, lock_path):
         commits = "?" if e.get("commits") is None else e["commits"]
         _prompt_line(rep, f"{f'[{n}]':<8}resume {e['id']} ({commits} commits, no lead)", None)
     _prompt_line(rep, "[c]     just run the checks", None)
+    try:  # input typed before the menu printed never answers it
+        termios.tcflush(stdin.fileno(), termios.TCIFLUSH)
+    except (AttributeError, OSError, ValueError, termios.error):
+        pass
     try:
         answer = stdin.readline()
     except (OSError, ValueError):  # a closed or unreadable stdin is the end of input
@@ -405,9 +416,13 @@ def _second_task(config, state, project, run, rep, stdin, offerable, now, bw):
         rep.say(refusal)
         return project, mode, 2
     if mode == "new":
-        pin = runner.read_pin(state, project.worktree_key)
-        if pin:
-            runner.write_pin(state, new.worktree_key, pin)
+        try:
+            pin = runner.read_pin(state, project.worktree_key)
+            if pin:
+                runner.write_pin(state, new.worktree_key, pin)
+        except OSError as e:
+            _prompt_line(rep, f"could not copy the lead pin: {e.strerror or e}", BAD)
+            return project, mode, 1
         _prompt_line(rep, f"task worktree: {new.worktree} (branch {entry['branch']}, from {short} {entry['base'][:7]})", OK)
         taskworktree.log_event(config, {"phase": "made", "id": entry["id"]})
     else:
@@ -457,7 +472,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     stdin = stdin or sys.stdin
     # `here` is decided on the target the user named: after a swap to a task worktree it stays as it was.
     # The current directory's worktree (a path inside it counts), resolved once: for `here` and the sweep.
-    cwd_worktree = _cwd_worktree(config, run, cwd)
+    cwd_worktree, cwd_skip = _cwd_worktree(config, run, cwd)
     here = (not tab and _terminal(out) and _terminal(stdin) and foreground(stdin) and cwd_worktree == project.worktree)
     offerable = _offerable(out, stdin, env, foreground)
     restarted = env.get(selfupdate.RESTARTED_ENV)
@@ -481,8 +496,9 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     if project is not target:  # the pin was copied first: plans_touched reads the new key's pin
         profile = (config.get("profiles") or {}).get(project.profile) or {}
         plans = rotation.plans_touched(config, profile, runner.read_pin(state, project.worktree_key))
-    skip = {project.worktree, target.worktree, cwd_worktree} - {None}
-    swept = taskworktree.sweep(state, project, run, now, config, skip)
+    # A cwd that could not be resolved skips the sweep: it might be a task worktree a shell is in.
+    swept = [] if cwd_skip is None else taskworktree.sweep(state, project, run, now, config,
+                                                           {project.worktree, target.worktree} | cwd_skip)
 
     # The lead first (option A, 2026-11-28): quota and the decision come before the checks, so only the
     # chosen lead's own runtime is checked in front; every other lead runtime is checked in the
@@ -935,6 +951,9 @@ def _dry_offer(state, project, run, now):
     if short:
         sha = run(["git", "-C", project.main_worktree, *handoff.SAFE, "rev-parse", "-q", "--verify",
                    f"refs/heads/{short}^{{commit}}"], taskworktree.GIT_TIMEOUT, env=handoff._env())
+        if sha.rc != 0 or sha.timed_out or not sha.out.strip():
+            short, why = None, "could not check: default branch"
+    if short:
         tid = taskworktree.new_id(now, lambda t: False)
         folder = taskworktree.task_folder(project.main_worktree, tid)
         lines.append((f"would offer a second task: {shlex.join(['git', 'worktree', 'add', '-b', 'bw/' + tid, folder, sha.out.strip()])}", True))
