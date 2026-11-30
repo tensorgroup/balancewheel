@@ -101,6 +101,11 @@ class SeatRun(unittest.TestCase):
         p = mock.patch.dict(os.environ, env, clear=True)
         p.start()
         self.addCleanup(p.stop)
+        # Seat scratch dirs go under this test's temp dir, not the shared system temp root, where a
+        # real seat run or another test process can hold an astra-* dir at any moment.
+        t = mock.patch.object(grants, "_system_temp_root", return_value=root)
+        t.start()
+        self.addCleanup(t.stop)
         # Login files live under the temp HOME, not the real one (credentials are read at call time).
         auth = os.path.join(self.home, ".codex", "auth.json")
         os.makedirs(os.path.dirname(auth))
@@ -158,6 +163,11 @@ class SeatRun(unittest.TestCase):
         kw.setdefault("run", self.fake)
         kw.setdefault("say", self.said.append)
         return run.run_seat(self.config, self.state, seat, prompt, **kw)
+
+    def test_scratch_root_is_this_tests_own(self):
+        # The real root is the per-user system temp dir, shared with real seat runs and other test
+        # processes. A scratch-dir check must see only this test's dirs.
+        self.assertTrue(grants.seat_scratch_root().startswith(os.path.realpath(self.tmp.name) + os.sep))
 
     def scratch_dirs(self, seat="astra"):
         return {n for n in os.listdir(grants.seat_scratch_root()) if n.startswith(seat + "-")}
@@ -389,7 +399,7 @@ class SeatRun(unittest.TestCase):
         self.assertTrue(self.seat(attack=True).ok)
 
     def test_exec_sandboxed_needs_token(self):
-        before = self.scratch_dirs()  # a real astra seat may run on this machine: count only ours
+        before = self.scratch_dirs()
         self.fake.queue("/bin/echo", Result(0, "hi\n", "", False))
         r = run.exec_sandboxed(self.config, self.state, "astra", self.wt, ["/bin/echo", "hi"], run=self.fake)
         self.assertEqual((r.rc, r.out, r.err), (75, "", "no attack token"))
