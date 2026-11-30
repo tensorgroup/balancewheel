@@ -347,6 +347,27 @@ bw: nothing to change yet; the evidence builds as you work
 
 All commands: `bw --help`, or [docs/leads.md](docs/leads.md).
 
+### Second tasks: known limits
+
+A task worktree is safe to use, but it has these limits. The full list is in
+[docs/leads.md](docs/leads.md) ("Second tasks and task worktrees").
+
+- **No fetch.** bw does not fetch. bw sees a merge on the remote only after your next fetch.
+- **Squash merges can show late.** bw asks `gh` at most once every 30 minutes for each task
+  worktree. Without `gh`, bw sees only a merge that git ancestry proves.
+- **Git LFS.** A new task worktree holds LFS pointer files, because bw turns git filters off.
+  Run `git lfs pull` in the task worktree.
+- **Submodules.** bw does not initialise submodules. bw keeps a task worktree that has a
+  submodule, so you remove that one yourself.
+- **Local files keep a worktree.** An ignored file that is not build output (for example
+  `.env` or a database) keeps the task worktree. bw tells you which file, once a day. Change
+  the list with the `task_worktrees.disposable` config key.
+- **Two starts at once.** Two `bw start` runs at the same moment can remove a task worktree
+  that the other run just chose to resume. The other run then says that it could not start
+  the lead. Run `bw start` again.
+- **Your shell's folder.** When bw removes a task worktree, a shell that is still in that
+  folder is in a deleted folder. Change to another folder.
+
 ## How a lead hands over when a plan runs out
 
 ```mermaid
