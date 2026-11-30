@@ -1203,7 +1203,7 @@ class InsideRefusal(RunnerCase):
         from lead.paths import load_config
         out = io.StringIO()
         bw = str(self.repo / ".git" / "x" / "bin" / "bw")
-        code = runner.run(load_config(str(self.cfg)), str(self.state), str(self.repo), rating=False, out=out,
+        code = runner.run(load_config(str(self.cfg)), str(self.state), str(self.repo), out=out,
                           bw_path=bw)
         self.assertEqual(code, 2, out.getvalue())
         self.assertIn(f"refusing: bw ({bw}) lies inside", out.getvalue())

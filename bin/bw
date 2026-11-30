@@ -9,7 +9,7 @@
                                                   path in this worktree); otherwise in a Terminal tab (a
                                                   Ghostty tab with canvas: ghostty, an Orca pane with
                                                   canvas: orca). --tab: always use the canvas
-  bw lead [--use <lead> | --auto] [--no-rating]   start the right lead for this worktree
+  bw lead [--use <lead> | --auto]                 start the right lead for this worktree
   bw status                                       leads, quota, caps, pins, cc-switch checks, and Orca checks when Orca is in use
   bw probe [plan...]                              read quota now (OpenRouter key; Orca for mapped plans; agy
                                                   awaits its shape), one line per plan
@@ -165,7 +165,7 @@ def _count(s):
 def cmd_lead(a, config, state):
     for line in lead_nudges(state, os.getcwd(), time.time(), config):
         print(line, file=sys.stderr)
-    return runner.run(config, state, os.getcwd(), use=a.use, auto=a.auto, rating=not a.no_rating)
+    return runner.run(config, state, os.getcwd(), use=a.use, auto=a.auto)
 
 
 def cmd_start(a, config, state):
@@ -560,7 +560,8 @@ def main(argv=None):
     ld = sub.add_parser("lead")
     g = ld.add_mutually_exclusive_group()
     g.add_argument("--use"); g.add_argument("--auto", action="store_true")
-    ld.add_argument("--no-rating", action="store_true")
+    # bw no longer asks for a rating; --no-rating stays accepted so old aliases do not break
+    ld.add_argument("--no-rating", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("status")
     sub.add_parser("registry").add_argument("--print", action="store_true")
     sub.add_parser("probe").add_argument("plans", nargs="*")
