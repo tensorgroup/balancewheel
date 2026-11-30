@@ -1983,10 +1983,12 @@ class TaskWorktreeExit(RunnerCase):
 
     def test_switch_does_not_remove(self):
         self.merge()
-        p = self.start(env={"FAKE_MODE_b": "sleep"})
+        p = self.start("--count-exit", env={"FAKE_MODE_b": "sleep"})
         self.assertTrue(wait_for(lambda: self.fake("a")))
         quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 3600)
         self.assertTrue(wait_for(lambda: self.fake("b")), "the next lead never started")
+        calls = self.out / "on-exit.jsonl"
+        self.assertFalse(calls.exists(), "the exit check ran on a mid-session switch")
         self.assertTrue(self.repo.is_dir(), "a mid-session switch removed the task worktree")
         self.assertTrue(self.branch_exists())
         self.assertEqual([e["id"] for e in self.entries()], [self.entry["id"]])
@@ -1994,3 +1996,4 @@ class TaskWorktreeExit(RunnerCase):
         self.assertEqual(p.wait(20), 0)
         self.assertIn(self.removed_line(), p.stdout.read())  # the normal exit after the switch does
         self.assertFalse(self.repo.exists())
+        self.assertEqual(len(calls.read_text().splitlines()), 1)

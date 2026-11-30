@@ -647,9 +647,13 @@ class RemoveTest(RemoveCase):
         self.assertEqual(self.entries()[0]["gh_at"], NOW + 60)
         self.sweep(now=NOW + 60 + 600, run=run)
         self.assertEqual(len(run.gh_calls()), 1)  # 10 minutes later: gh is "unknown", not asked again
-        self.sweep(now=NOW + 60 + 31 * 60, run=run)
+        self.sweep(now=NOW + 60 + tw.GH_EVERY_S - 1, run=run)
+        self.assertEqual(len(run.gh_calls()), 1)  # one second short of the limit: still not asked
+        self.sweep(now=NOW + 60 + tw.GH_EVERY_S, run=run)
         self.assertEqual(len(run.gh_calls()), 2)
-        self.assertEqual(self.entries()[0]["gh_at"], NOW + 60 + 31 * 60)
+        self.assertEqual(self.entries()[0]["gh_at"], NOW + 60 + tw.GH_EVERY_S)
+        self.sweep(now=NOW + 60 + tw.GH_EVERY_S + 31 * 60, run=run)
+        self.assertEqual(len(run.gh_calls()), 3)
         self.assert_kept(e)
 
     def test_bad_or_future_gh_at_asks_gh(self):

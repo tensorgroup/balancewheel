@@ -22,6 +22,7 @@ FAKE_OUT/orca-calls.jsonl) and reports Orca's version as 9.9.9-test; without it 
 --system-protocol RUNTIME makes that runtime's fake adapter take the protocol as a system prompt (as Claude Code does):
 the fake's argv then ends with `--system <text>`, and its first prompt is only the handoff, if any.
 --prompt-file gives every fake adapter prompt_mode "file" (bw writes the first prompt for the user to paste).
+--count-exit appends one line to FAKE_OUT/on-exit.jsonl per taskworktree.on_exit call (which still runs).
 --count-refresh appends one line to FAKE_OUT/refresh-calls.jsonl per probes.refresh call (which still runs).
 --panel-notice-raises makes every inbox notice of kind `panel` raise OSError.
 --gate-refuses REASON pins every profile `acting` and makes gate.refuses return REASON for every guarded
@@ -187,6 +188,17 @@ if "--count-refresh" in args:
             f.write(json.dumps({"plans": k.get("plans")}) + "\n")
         return _refresh(*a, **k)
     probes.refresh = _counted
+
+if "--count-exit" in args:
+    import json
+    from lead import taskworktree
+    _on_exit = taskworktree.on_exit
+
+    def _counted_exit(*a, **k):
+        with open(os.path.join(os.environ["FAKE_OUT"], "on-exit.jsonl"), "a") as f:
+            f.write(json.dumps({"call": "on_exit"}) + "\n")
+        return _on_exit(*a, **k)
+    taskworktree.on_exit = _counted_exit
 
 
 def fake_run(argv, timeout, **kw):
