@@ -1,6 +1,6 @@
 # Task worktrees: a second lead in one project — design
 
-Date: 2026-11-29 (updated 2026-11-29: §4 Output and the deviations follow the code). Status: built, revised after a builder check and a deep design panel (five
+Date: 2026-11-29 (updated 2026-11-29: §4 Output and the deviations follow the code; later that day, the final review's fixes in §1, §4, and §5). Status: built, revised after a builder check and a deep design panel (five
 seats, 72 raw findings, 25 after triage, all verified against the code). Approach 1 below was
 chosen by the user, and a prompt (§1, "Confirmation").
 
@@ -109,7 +109,7 @@ Otherwise it opens on the canvas with the new path.
 **Lines.** `· ~/code/library already has a lead: claude (…)`, then
 `✓ task worktree: ~/code/library.bw/241129-1447-c2e0 (branch bw/241129-1447-c2e0, from main 393ac9f)`,
 then the usual decision line. `--dry-run` uses a read-only lock probe (it opens the lock file
-only if it exists, and creates nothing) and prints `would make a task worktree: git worktree
+only if it exists, and creates nothing) and prints `would offer a second task: git worktree
 add …`.
 
 **Failures.** If the worktree cannot be made, bw prints the reason with a `✗` and exits 1. A
@@ -165,15 +165,20 @@ the work; do not switch branches or detach `HEAD` here.
 
 1. **It is still bw's task.** The folder exists, `git worktree list --porcelain` lists it, and
    its `bw-task` marker matches the entry. If the folder is gone or the marker does not match,
-   bw drops the entry (and runs `git worktree prune` only for that path's admin dir: never a
-   repo-wide prune). It never removes a folder whose marker does not match.
+   bw drops the entry. A drop only forgets the entry: it never deletes an admin dir. The admin
+   dir's index and HEAD reflog can hold the only reference to a commit, and git's own prune
+   (with its expiry) owns that cleanup. It never removes a folder whose marker does not match.
+   A folder that is there but that git does not list is kept, with the reason `git does not
+   list it; run git worktree repair <path>`.
 2. **No lead uses it.** Its lead flock is free.
 3. **No panel uses it.** No open panel (queued or running) has that `worktree_key`.
 4. **`HEAD` is on its branch.** `HEAD` is the symbolic ref `refs/heads/bw/<ID>`. A detached
    `HEAD`, or a worktree on any other branch, is kept, with that reason.
 5. **The tree is clean:** `git status --porcelain --untracked-files=all
-   --ignore-submodules=none` prints nothing, and no git operation is in progress (merge,
-   rebase, cherry-pick, bisect).
+   --ignore-submodules=all` prints nothing (bw never enters a submodule: its config could run a
+   filter), no gitlink (`160000` in `git ls-files -s`) has a folder with content, no index entry
+   is marked assume-unchanged or skip-worktree (`git ls-files -v`), and no git operation is in
+   progress (merge, rebase, cherry-pick, bisect).
 6. **Ignored files are all disposable.** `git status --porcelain --ignored` lists ignored
    paths. Each one must match the disposable list: the default is build and dependency output
    (`node_modules/`, `.venv/`, `venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.mypy_cache/`,
@@ -184,18 +189,24 @@ the work; do not switch branches or detach `HEAD` here.
    - **Default branch:** the target of `refs/remotes/origin/HEAD` when it is set (for example
      `origin/main`); otherwise unknown, and the worktree is kept with the reason "no default
      branch; run `git remote set-head origin -a`".
-   - **Proof A (gh):** `gh pr view bw/<ID> --repo <origin> --json state,headRefOid,baseRefName`
-     says `MERGED`, `headRefOid == tip`, and `baseRefName` is the default branch. Each `gh` call
-     has a timeout.
+   - **Proof A (gh):** `gh pr view bw/<ID> --repo <host/owner/repo> --json
+     state,headRefOid,baseRefName` says `MERGED`, `headRefOid == tip`, and `baseRefName` is the
+     default branch. bw parses `--repo` from `git remote get-url origin` (https and scp-style ssh
+     URLs) and removes `GH_REPO` and `GH_HOST` from `gh`'s environment. When bw cannot parse the
+     URL, it does not ask `gh` ("no answer"). Each `gh` call has a timeout.
    - **Proof B (ancestry):** `tip` is an ancestor of the default branch's remote-tracking ref.
    - The work is merged when A **or** B proves it. A `gh` error, a timeout, or no PR is "no
      answer", not a failure: bw then uses B alone. Without either proof the worktree is kept.
    - `tip == base` (no commits) is not merged. An empty task worktree is removed after 24 hours
-     when rules 1–6 hold, because it holds no work and its base is the default branch.
-8. **Remove.** `git <SAFE> worktree remove <folder>` (no `--force`: git still refuses a dirty
+     when rules 1–6 hold and its base is an ancestor of the default branch's remote-tracking ref,
+     because it then holds no work.
+8. **Remove.** Right before the remove, bw runs the scans of rules 5 and 6 and the identity
+   check (the folder's git dir and the marker) again; any change or failure keeps the entry.
+   `git <SAFE> worktree remove <folder>` (no `--force`: git still refuses a dirty
    tree or initialised submodules, and bw keeps the entry with that reason). Then set the entry's
    phase to `branch-pending`, and delete the branch with `git update-ref -d refs/heads/bw/<ID>
-   <tip>`, which fails if the branch moved after the check. Then drop the entry and the
+   <tip>`, which fails if the branch moved after the check. bw skips the delete while any worktree
+   that `git worktree list` shows has the branch checked out. Then drop the entry and the
    worktree's pin. A later sweep finishes a `branch-pending` entry the same way.
 
 bw leaves the lock file (unlinking a flock file breaks mutual exclusion) and the other
@@ -216,7 +227,7 @@ stops `bw start` or changes `bw lead`'s exit code.
 - When the repository has no default branch bw can use, bw keeps even an empty task worktree. This
   is more careful than rule 7.
 - End of input at the prompt takes `c`, not Enter. The user gets no lead that the user did not ask for.
-- A remove that times out, or that leaves a folder partly deleted, is kept with its own reason
+- A remove that fails or times out can leave a folder partly deleted. It is kept with its own reason
   and is not retried by a forced remove. The reason tells the user what to run.
 
 ### 5. Where it lives
@@ -226,7 +237,7 @@ stops `bw start` or changes `bw lead`'s exit code.
   removal rule, the ignored-file match) so they test without git.
 - `lead/start.py`: the early lock test, the prompt, the project swap, and the sweep call.
 - `lead/runner.py`: the exit-path call.
-- `lead/startview.py`: the task line in `start.md`.
+- `lead/start.py` `_summary_lines`: the task line in `start.md`.
 - `lead/sandbox.py`: deny writes to `bw-task` and `<state>/worktrees`.
 - `metrics/config.py`: the `task_worktrees.disposable` key; `balancewheel.example.json`.
 

@@ -1,6 +1,6 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`). Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
+*Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`); later that day, the final review's safety rules (new keep reasons, a re-scan before the remove, admin dirs left to git, `gh --repo`) and the new exit message. Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
 lead protocol as a system prompt and `--add-dir` for the checkpoint dir; `bw start` prints sections with marks on
 a terminal, says what it is waiting for before a slow step and every 15 s while it runs, says when a check waits
 for a runtime lock, lists the repositories to start when the folder is not one, and starts the lead in this
@@ -298,9 +298,11 @@ once for each bw-contained lead runtime.
      `BALANCEWHEEL_CONFIG` and `BW_STATE_DIR` the `.command` file exports. Its `--dry-run` says
      `would start the lead here: <command>`. A worktree that already has a lead is not started
      again; on a terminal, `bw start` asks first (see "Second tasks and task worktrees" below). It
-     does this only when `bw start` owns the terminal (a job started with `&` does not, and is not allowed to take it from the shell). For any other path, without a terminal (a pipe,
-     a script), or with `--tab`, it opens the lead on the canvas: by default a Terminal tab, through a small `.command`
-     file under the state dir's `start/` that `open -a Terminal` runs. With `canvas: "ghostty"`,
+     does this only when `bw start` owns the terminal. A job started with `&` does not own it, and
+     bw does not take it from the shell. In the other cases, bw opens the lead on the canvas: for
+     any other path, without a terminal (a pipe, a script), or with `--tab`. By default the canvas
+     is a Terminal tab. It runs a small `.command` file under the state dir's `start/`, through
+     `open -a Terminal`. With `canvas: "ghostty"`,
      it opens a Ghostty tab that runs the same file through your login shell, by Ghostty's
      AppleScript (checked on Ghostty 1.4; the first run asks for macOS Automation access to
      Ghostty). When that fails, it falls back to the Terminal tab and says why first. With `canvas: "orca"`
@@ -319,53 +321,79 @@ once for each bw-contained lead runtime.
     have a running lead. Stdin and stdout must be terminals, `bw start` must own the terminal
     (not a job started with `&`), and `BW_SESSION` must not be set. In every other case,
     `bw start` prints the holder line and `not opening another`, and runs the checks, as before.
-  - **The question.** `bw start` prints the holder line and the choices, before any slow step:
-    Enter makes a new task worktree, a number resumes an idle task worktree, and `c` only runs
-    the checks. Up to 5 idle task worktrees are listed, newest first. End of input is not Enter:
-    it takes `c`. When bw cannot find or use a default branch, Enter means `c`, and the line says why.
+  - **The question.** `bw start` prints the holder line and the choices, before any slow step.
+    Enter makes a new task worktree. A number resumes an idle task worktree. `c` only runs the
+    checks. Any other answer takes `c`. End of input also takes `c`; it is never Enter. bw discards
+    input that you typed before the choices printed. Up to 5 idle task worktrees are listed,
+    newest first. When bw cannot find or use a default branch, Enter means `c`. The Enter line
+    then says why.
   - **What Enter makes.** An ID `YYMMDD-HHMM-<4 hex>`, a folder `<repo>.bw/<ID>` next to the main
     worktree, and a branch `bw/<ID>` from the local default branch. The default branch is the
-    target of `refs/remotes/origin/HEAD` (run `git remote set-head origin -a` when it is not set).
+    target of `refs/remotes/origin/HEAD`. When it is not set, run `git remote set-head origin -a`.
     The local branch of that name must exist. The new task worktree does not carry the first
     task's unmerged commits. bw copies the target's lead pin to the new worktree. The lead starts
-    in the new task worktree, in this terminal or on the canvas, as for any worktree. The header
-    keeps the path you gave. The line `task worktree: <folder> (branch bw/<ID>, from <branch>
-    <sha>)` names the new one. The prompt runs after the self-update step, so a restart does not
-    repeat it. If bw cannot make the task worktree, it prints the reason and exits 1.
-  - **`--dry-run`.** It makes nothing. Its lock probe opens the lock file only when the file exists. It prints what bw would offer. This is
-    the Lead section of a real run in a throwaway repository, with the lead's lock held:
+    in the new task worktree. It starts in this terminal or on the canvas, as for any worktree.
+    The header keeps the path you gave. The line `task worktree: <folder> (branch bw/<ID>, from
+    <branch> <sha>)` names the new one. The prompt runs after the self-update step, so a restart
+    does not repeat it. If bw cannot make the task worktree, it prints the reason and exits 1. A
+    failed make leaves no folder and no branch. If bw cannot copy the lead pin, it prints the
+    reason and exits 1.
+  - **`--dry-run`.** It makes nothing. Its lock probe opens the lock file only when the file
+    exists. It prints what bw would offer. When bw cannot read the default branch, it prints
+    `would offer no new task worktree: could not check: default branch`. The example below is
+    the Lead section of a real run. The run was in a throwaway repository, with the lead's lock
+    held. bw prints the full folder path on that line; the example shows a short, neutral path.
 
     ```
     Lead
-      · would offer a second task: git worktree add -b bw/261129-1810-691e ~/code/library.bw/261129-1810-691e b8ee2f856f0ccd0eb1e8742e7a25b40b6f0ffcc8
+      · would offer a second task: git worktree add -b bw/261129-1810-691e /srv/code/library.bw/261129-1810-691e b8ee2f856f0ccd0eb1e8742e7a25b40b6f0ffcc8
       ✓ claude (first in the profile's lead order)
     ```
 
   - **When bw removes one.** bw removes a task worktree only when its branch is merged into the
     default branch and nothing local would be lost. It uses `git worktree remove` with no
-    `--force`, and then deletes the branch only if the branch still points at the checked tip.
-    It never removes a worktree that is not in its record, or whose `bw-task` marker does not
-    match. bw checks, in order: no lead runs there, no panel is open for it, `HEAD` is on
-    `bw/<ID>`, the tree is clean and no git operation is in progress, every ignored file matches
-    the disposable list, and the work is merged. The work counts as merged when `gh pr view` says
-    `MERGED` for the same tip and the default branch, or when the tip is an ancestor of
-    `refs/remotes/origin/<default>`. A task worktree with no commits is not merged. bw removes it
-    after 24 hours, when the other checks pass. bw removes a worktree on its own only in two
-    places: a sweep at every `bw start`, and when `bw lead` exits. The sweep skips the worktree
-    that the run targets or opens, and the current directory's worktree. At exit, bw prints
-    `task worktree removed (...); this shell's folder is gone — cd elsewhere`. In the sweep, a
-    removal prints one Also line: `removed task worktree <path> (bw/<ID> merged)`.
+    `--force`. Then it deletes the branch only if the branch still points at the checked tip. It
+    does not delete the branch while any worktree that git lists has it checked out.
+    bw never removes a worktree that is not in its record. It never removes a worktree whose
+    `bw-task` marker does not match, or whose git dir is not the one bw made.
+    bw checks, in order: no lead runs there, no panel is open for it, `HEAD` is on
+    `bw/<ID>`, the tree is clean, no submodule has content, no file is marked assume-unchanged or
+    skip-worktree, no git operation is in progress, every ignored file matches the disposable
+    list, and the work is merged. The work counts as merged in two cases. `gh pr view` says
+    `MERGED` for the same tip and the default branch. Or the tip is an ancestor of
+    `refs/remotes/origin/<default>`. bw gives `gh` the repository with `--repo <host/owner/repo>`,
+    from the URL of `origin`. When bw cannot read that URL, it does not ask `gh`.
+    A task worktree with no commits is not merged. bw removes it after 24 hours, when the other
+    checks pass and its base is on the default branch.
+    Right before `git worktree remove`, bw scans the worktree again and checks its identity
+    again. Any change keeps the worktree.
+    bw removes a worktree on its own only in two places: a sweep at every `bw start`, and when
+    `bw lead` exits. The sweep skips the worktree that the run targets or opens. It also skips
+    the current directory's worktree. When bw cannot find the current directory's worktree, it
+    does not sweep. At exit, bw prints `bw: task worktree removed (<reason>). If a shell is in
+    <path>, cd elsewhere.` In the sweep, a removal prints one Also line: `removed task worktree
+    <path> (bw/<ID> merged)`.
+    When a task worktree's folder is gone, bw forgets its entry. It does not delete the git admin
+    dir: git's own prune does that later. A folder that you moved by hand or deleted can still
+    hold commits that only that admin dir refers to.
   - **Keep reasons.** A kept task worktree prints nothing, and there is no `--verbose`. An
     actionable keep reason prints at most once in 24 hours for each task worktree, as
-    `kept task worktree <path> (<reason>)`. The actionable reasons are: an ignored file that is not
-    disposable (`ignored file <path>`), `HEAD is not on bw/<ID>`, `no default branch; run git remote
-    set-head origin -a`, a failed git step (`could not check: <step>`), and a refusal by
-    `git worktree remove` (git's own first error line; initialised submodules cause one). A remove that times out prints `git worktree remove timed out after 30 s` once, when it
-    happens. A task worktree that a remove left partly deleted
+    `kept task worktree <path> (<reason>)`. These are the actionable reasons:
+    - an ignored file that is not disposable (`ignored file <path>`);
+    - `HEAD is not on bw/<ID>`;
+    - `has submodules` (a submodule folder that is not empty);
+    - `files marked assume-unchanged or skip-worktree`;
+    - `git does not list it; run git worktree repair <path>`;
+    - `no default branch; run git remote set-head origin -a`;
+    - a failed git step (`could not check: <step>`);
+    - a refusal by `git worktree remove` (git's own first error line).
+
+    A remove that times out prints `git worktree remove timed out after 300 s` once, when it
+    happens. After a refusal or a timeout, the task worktree can be partly deleted. bw then
     prints `partly removed; check its contents, then run git worktree remove --force <path>`.
-    These reasons keep a worktree and print nothing: a lead runs, a panel is open,
-    uncommitted changes, a git operation in progress, no commits yet, and not merged. A failure
-    never stops `bw start` and never changes the exit code of `bw lead`.
+    These reasons keep a worktree and print nothing: a lead runs, a panel is open, uncommitted
+    changes, a git operation in progress, no commits yet, and not merged. A failure never stops
+    `bw start`. It never changes the exit code of `bw lead`.
   - **The config key.** `task_worktrees.disposable` (schema 3) is a list of patterns for ignored
     files that may be deleted with the worktree. It replaces the default list: `node_modules/`,
     `.venv/`, `venv/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.mypy_cache/`,
@@ -382,7 +410,9 @@ once for each bw-contained lead runtime.
     - In a Git LFS repository, a new task worktree holds LFS pointer files, because bw turns git
       filters off. Run `git lfs pull` in the task worktree.
     - bw does not fetch. bw sees a merge on the remote only after a fetch.
-    - bw does not initialise submodules. bw keeps a worktree that has initialised submodules.
+    - bw does not initialise submodules. bw keeps a worktree whose submodule folder has content.
+    - Two `bw start` runs at the same moment can remove a task worktree that the other run just
+      chose to resume. The other run then says that it could not start the lead.
 
   **What `bw start` prints.** On a terminal it prints a header and the sections Updates, Checks,
   Quota, Lead, and Also. A `✓` is a pass, a `✗` is a failure, a `·` is information, and a `…`

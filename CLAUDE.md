@@ -30,7 +30,8 @@ watches, the logger CLI, the dashboard generator, and `summary.py` (the pure sea
 numbers the dashboard and the cockpit share). `lead/` holds leads and rotation:
 project resolution, the pure rotation decision, per-plan quota (one snapshot per source, an
 arbiter that picks the windows and the pools apart) and caps, `bw sandbox`
-profiles and containment records, handoffs, runtime adapters, and the runner behind
+profiles and containment records, handoffs, task worktrees (`lead/taskworktree.py`: make, resume, sweep),
+runtime adapters, and the runner behind
 `bin/bw` (`bin/bw-statusline` records Claude quota). `cockpit/` is `bw cockpit`: a loopback-only,
 read-only server (`server.py`), its JSON views (`views.py`), and one vanilla-JS page (`page.html`). The starter is spread over `start.py`
 (`bw start`), `bgchecks.py` (the lead checks it does not wait for), `startview.py` (its summary for the lead, `start.md`), `updates.py` (tool versions and parallel updates), `locks.py` (per-runtime
