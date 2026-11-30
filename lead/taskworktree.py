@@ -601,11 +601,11 @@ def _drop_admin(entry, project):
         return
 
 
-def _finish(state, rec, cur, key, config, why, runner):
+def _finish(state, rec, cur, key, config, runner):
     runner.write_pin(state, key, None)
     rec.entries.remove(cur)
     rec.save()
-    log_event(config, {"phase": "removed", "id": cur["id"], "why": why})
+    log_event(config, {"phase": "removed", "id": cur["id"]})
 
 
 def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
@@ -616,14 +616,13 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
         if _absent(path) and cur["tip"] is not None:
             d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, cur["tip"])
             if _ok(d):
-                _finish(state, rec, cur, key, config, "retry", runner)
+                _finish(state, rec, cur, key, config, runner)
                 return None, None, False
             v = _git(run, main, "rev-parse", "-q", "--verify", "refs/heads/" + branch)
             if v.rc == 1 and not v.timed_out and not v.out.strip():  # the branch is proven gone
                 runner.write_pin(state, key, None)
                 rec.entries.remove(cur)
                 rec.save()
-                log_event(config, {"phase": "dropped", "id": cur["id"]})
             return None, None, False  # the branch moved, or git failed: kept, quietly
         cur["phase"], cur["tip"] = "active", None  # its folder is still there: judge it again
         rec.save()
@@ -635,7 +634,6 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
         _drop_admin(cur, project)
         rec.entries.remove(cur)
         rec.save()
-        log_event(config, {"phase": "dropped", "id": cur["id"]})
         return "dropped", reason, False
     if verdict == "keep":
         return "kept", reason, _actionable(reason)
@@ -659,7 +657,7 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
     rec.save()
     d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, tip)
     if _ok(d):
-        _finish(state, rec, cur, key, config, "empty" if reason.startswith("empty") else "merged", runner)
+        _finish(state, rec, cur, key, config, runner)
     return "removed", reason, True
 
 
@@ -677,7 +675,9 @@ def _settle(state, entry, project, run, now, config, gate):
             key = worktree_key(cur["path"])
             lock = runner.Lock(state, key)
             try:
-                kind, reason, show = _settle_locked(state, rec, cur, project, run, now, config, lock.acquire(), key)
+                if not lock.acquire():  # a lead runs: change nothing, not even a gone folder's entry
+                    return "kept", "a lead runs", False
+                kind, reason, show = _settle_locked(state, rec, cur, project, run, now, config, True, key)
                 if kind == "kept" and show and gate:
                     shown = cur.get("shown")
                     if isinstance(shown, (int, float)) and not isinstance(shown, bool) and now - shown < NOTICE_S:

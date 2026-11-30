@@ -412,6 +412,26 @@ class RemoveTest(RemoveCase):
         self.assertEqual(self.sweep(), [])
         self.assert_kept(e)
 
+    def test_held_lock_keeps_even_a_gone_folder(self):
+        e = self.make()
+        self.hold(e)
+        shutil.rmtree(e["path"])
+        self.assertEqual(self.sweep(), [])
+        self.assertEqual([x["id"] for x in self.entries()], [e["id"]])
+        self.assertTrue(os.path.isdir(e["admin"]))
+        self.assertIsNotNone(self.branch_sha(e["branch"]))
+
+    def test_held_lock_keeps_a_pending_entry(self):
+        e = self.make()
+        tip = self.merge(e)
+        git(self.main, "worktree", "remove", e["path"])
+        self.set_phase(e, phase="branch-pending", tip=tip)
+        self.hold(e)
+        self.assertEqual(self.sweep(), [])
+        [x] = self.entries()
+        self.assertEqual((x["phase"], x["tip"]), ("branch-pending", tip))
+        self.assertEqual(self.branch_sha(e["branch"]), tip)
+
     def test_keep_when_panel_open(self):
         e = self.make()
         self.merge(e)
