@@ -357,7 +357,7 @@ once for each bw-contained lead runtime.
     bw never removes a worktree that is not in its record. It never removes a worktree whose
     `bw-task` marker does not match, or whose git dir is not the one bw made.
     bw checks, in order: no lead runs there, no panel is open for it, `HEAD` is on
-    `bw/<ID>`, the tree is clean, no submodule has content, no file is marked assume-unchanged or
+    `bw/<ID>`, the tree is clean, the index has no submodule, no file is marked assume-unchanged or
     skip-worktree, no git operation is in progress, every ignored file matches the disposable
     list, and the work is merged. The work counts as merged in two cases. `gh pr view` says
     `MERGED` for the same tip and the default branch. Or the tip is an ancestor of
@@ -365,8 +365,9 @@ once for each bw-contained lead runtime.
     from the URL of `origin`. When bw cannot read that URL, it does not ask `gh`.
     A task worktree with no commits is not merged. bw removes it after 24 hours, when the other
     checks pass and its base is on the default branch.
-    Right before `git worktree remove`, bw scans the worktree again and checks its identity
-    again. Any change keeps the worktree.
+    Right before `git worktree remove`, bw scans the worktree again. It checks again that `HEAD`
+    is on `bw/<ID>` at the same tip, that no git operation is in progress, and the identity. Any
+    change keeps the worktree.
     bw removes a worktree on its own only in two places: a sweep at every `bw start`, and when
     `bw lead` exits. The sweep skips the worktree that the run targets or opens. It also skips
     the current directory's worktree. When bw cannot find the current directory's worktree, it
@@ -381,16 +382,19 @@ once for each bw-contained lead runtime.
     `kept task worktree <path> (<reason>)`. These are the actionable reasons:
     - an ignored file that is not disposable (`ignored file <path>`);
     - `HEAD is not on bw/<ID>`;
-    - `has submodules` (a submodule folder that is not empty);
+    - `has submodules` (any submodule entry in the index, also with an empty folder);
     - `files marked assume-unchanged or skip-worktree`;
     - `git does not list it; run git worktree repair <path>`;
     - `no default branch; run git remote set-head origin -a`;
     - a failed git step (`could not check: <step>`);
     - a refusal by `git worktree remove` (git's own first error line).
 
-    A remove that times out prints `git worktree remove timed out after 300 s` once, when it
-    happens. After a refusal or a timeout, the task worktree can be partly deleted. bw then
-    prints `partly removed; check its contents, then run git worktree remove --force <path>`.
+    When git refuses the remove and deletes nothing, bw keeps the worktree with git's first error
+    line. The next sweep judges it again. A remove that times out prints `git worktree remove
+    timed out after 300 s` once, when it happens. After a timeout or a failed remove that
+    deleted something, the task worktree is partly deleted. bw then prints `partly removed; copy
+    what you need from <path>, then delete the folder`. bw never prints a command that deletes.
+    When the folder is gone, the next sweep deletes the branch.
     These reasons keep a worktree and print nothing: a lead runs, a panel is open, uncommitted
     changes, a git operation in progress, no commits yet, and not merged. A failure never stops
     `bw start`. It never changes the exit code of `bw lead`.
@@ -410,7 +414,7 @@ once for each bw-contained lead runtime.
     - In a Git LFS repository, a new task worktree holds LFS pointer files, because bw turns git
       filters off. Run `git lfs pull` in the task worktree.
     - bw does not fetch. bw sees a merge on the remote only after a fetch.
-    - bw does not initialise submodules. bw keeps a worktree whose submodule folder has content.
+    - bw does not initialise submodules. bw keeps a worktree that has a submodule.
     - Two `bw start` runs at the same moment can remove a task worktree that the other run just
       chose to resume. The other run then says that it could not start the lead.
 

@@ -527,25 +527,9 @@ def _status_records(out):
     return dirty, ignored
 
 
-def _nonempty(path):
-    """True unless `path` is proven absent or an empty plain directory; an error is True (keep)."""
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    if not stat.S_ISDIR(st.st_mode):
-        return True
-    try:
-        return bool(os.listdir(path))
-    except OSError:
-        return True
-
-
 def _scan(run, path, env):
     """(dirty, ignored, submodules, flagged, failed) for the worktree at `path`: status (with `env`, its
-    filters off; no submodule is entered), the ignored files, gitlinks with content, and index entries
+    filters off; no submodule is entered), the ignored files, any gitlink in the index, and index entries
     marked assume-unchanged or skip-worktree. `failed` names the scans that did not finish."""
     failed, dirty, ignored, subs, flagged = [], False, (), False, False
     s = _git(run, path, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all", env=env)
@@ -564,7 +548,7 @@ def _scan(run, path, env):
     if _ok(ls):
         for rec in ls.out.split("\0"):
             meta, tab, name = rec.partition("\t")
-            if tab and meta.startswith("160000 ") and _nonempty(os.path.join(path, name)):
+            if tab and meta.startswith("160000 "):  # any gitlink: git worktree remove refuses it, even empty
                 subs = True
     else:
         failed.append("submodules")
@@ -773,7 +757,7 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
                 _forget(state, rec, cur, key, runner)
             return None, None, False
         if cur.get("partial") is True and cur["phase"] == "removing":
-            return "kept", f"partly removed; check its contents, then run git worktree remove --force {tilde(path)}", True
+            return "kept", f"partly removed; copy what you need from {tilde(path)}, then delete the folder", True
         cur["phase"], cur["tip"] = "active", None  # its folder is still there: judge it again
         cur.pop("partial", None)
         rec.save()
@@ -802,13 +786,18 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
     cur["phase"], cur["tip"] = "removing", tip
     rec.save()
     r = _git(run, main, "worktree", "remove", path, env=env, timeout=GIT_LONG_TIMEOUT)
-    if not _ok(r):  # git may have deleted part of the folder: keep the phase and the tip
-        if os.path.lexists(path):
-            cur["partial"] = True
+    if not _ok(r):
+        why = _first_line(r.err) or f"git worktree remove failed: exit {r.rc}"
+        if not r.timed_out and _untouched(run, main, cur):  # a refusal: git deleted nothing
+            cur["phase"], cur["tip"] = "active", None
+            cur.pop("partial", None)
+            rec.save()
+            return "kept", why, True
+        cur["partial"] = True  # git may have deleted part of the folder: keep the phase and the tip
         rec.save()
         if r.timed_out:
             return "kept", f"git worktree remove timed out after {GIT_LONG_TIMEOUT} s", ONCE
-        return "kept", _first_line(r.err) or f"git worktree remove failed: exit {r.rc}", True
+        return "kept", why, True
     cur["phase"] = "branch-pending"
     rec.save()
     if _branch_free(run, main, branch):
@@ -818,12 +807,50 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
     return "removed", reason, True
 
 
+def _untouched(run, main, cur):
+    """True when a failed `git worktree remove` provably deleted nothing: git still lists the folder, its git
+    dir is the entry's admin dir, and the marker matches. Any failed check is False (partly removed)."""
+    r = _git(run, main, "worktree", "list", "--porcelain", "-z")
+    if not _ok(r) or not _listed(r.out, cur["path"]) or not _same_git_dir(run, cur):
+        return False
+    m, unreadable = _read_marker(cur["admin"])
+    return not unreadable and isinstance(m, dict) and m.get("id") == cur["id"] and m.get("base") == cur["base"]
+
+
+def _head_recheck(run, cur, f):
+    """None when HEAD is still on the branch at the judged tip and no git operation is under way; else the
+    keep reason."""
+    path, branch = cur["path"], cur["branch"]
+    h = _git(run, path, "symbolic-ref", "-q", "HEAD")
+    if not _ok(h):
+        return f"HEAD is not on {branch}" if h.rc == 1 and not h.timed_out else "could not check: HEAD"
+    if h.out.strip() != "refs/heads/" + branch:
+        return f"HEAD is not on {branch}"
+    t = _git(run, path, "rev-parse", "-q", "--verify", "HEAD")
+    if not _ok(t):
+        return "could not check: HEAD"
+    if t.out.strip() != f.branch_tip:
+        return "changed during the check"
+    for name in OPS:
+        try:
+            os.lstat(os.path.join(cur["admin"], name))
+            return "a git operation is in progress"
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return "could not check: git operation"
+    return None
+
+
 def _recheck(run, cur, f, env, patterns):
     """None when the worktree is still what the facts said right before `git worktree remove`; else the
     keep reason. The scans and the identity check run again: a file made since then is never deleted."""
     dirty, ignored, subs, flagged, failed = _scan(run, cur["path"], env)
     if failed:
         return "could not check: " + failed[0]
+    head = _head_recheck(run, cur, f)
+    if head is not None:
+        return head
     if not _same_git_dir(run, cur):  # the identity last: nothing slow runs between it and the remove
         return "marker does not match"
     m, unreadable = _read_marker(cur["admin"])

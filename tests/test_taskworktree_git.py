@@ -586,13 +586,14 @@ class RemoveTest(RemoveCase):
         self.assertEqual(self.sweep(run=run), [self.kept(e, f"git worktree remove timed out after {tw.GIT_LONG_TIMEOUT} s")])
         [x] = self.entries()
         self.assertEqual((x["phase"], x["tip"], x.get("partial")), ("removing", tip, True))
-        partly = self.kept(e, f"partly removed; check its contents, then run git worktree remove --force {e['path']}")
+        partly = self.kept(e, f"partly removed; copy what you need from {e['path']}, then delete the folder")
         self.assertEqual(self.sweep(now=NOW + 120), [partly])
         self.assertEqual(self.sweep(now=NOW + 180), [])  # throttled like the other actionable reasons
         self.assertEqual(self.sweep(now=NOW + 120 + 25 * 3600), [partly])
         self.assertTrue(os.path.isdir(e["path"]))
         self.assertEqual(self.branch_sha(e["branch"]), tip)
-        git(self.main, "worktree", "remove", "--force", e["path"])  # the user finishes it
+        shutil.rmtree(e["path"])  # the user copies what they need and deletes the folder
+        git(self.main, "worktree", "prune")  # the hook kept git from removing the admin dir; a real partial remove does
         self.sweep(now=NOW + 200000)
         self.assert_gone(e)
 
@@ -919,16 +920,20 @@ class FinalFixTest(RemoveCase):
         self.assertEqual(self.sweep(run=run), [self.kept(e, "could not check: submodules")])
         self.assert_kept(e)
 
-    def test_empty_gitlink_dir_is_not_a_submodule_keep(self):
+    def test_empty_gitlink_dir_is_a_submodule_keep(self):
         e = self.make()
         sha = self.merge(e)
         git(e["path"], "update-index", "--add", "--cacheinfo", f"160000,{sha},sm")
+        git(e["path"], "commit", "-qm", "gitlink")
         os.makedirs(os.path.join(e["path"], "sm"))  # an empty, uninitialized submodule dir
-        f = tw.facts(self.state, e, self.project, FakeRun(), NOW + 60, True)
-        self.assertFalse(f.submodules)
-        Path(e["path"], "sm", "x").write_text("x\n")
+        git(e["path"], "push", "-q", "origin", "HEAD:main")
+        git(self.main, "fetch", "-q")
         f = tw.facts(self.state, e, self.project, FakeRun(), NOW + 60, True)
         self.assertTrue(f.submodules)
+        run = FakeRun()
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "has submodules")])
+        self.assertEqual(run.git_calls("worktree", "remove"), [])  # git would refuse it: never reached
+        self.assert_kept(e)
 
     def test_new_ignored_file_before_the_remove_keeps(self):
         e = self.make()
@@ -1043,16 +1048,91 @@ class FinalFixTest(RemoveCase):
         self.assertEqual(run.git_calls("update-ref", "-d"), [])
         self.assertEqual(self.branch_sha(e["branch"]), tip)
 
-    def test_failed_remove_keeps_the_removing_phase(self):
+    def test_refused_remove_goes_back_to_active(self):
         e = self.make()
         tip = self.merge(e)
-        run = FakeRun(hook=lambda a: proc.Result(128, "", "fatal: boom", False) if has(a, "worktree", "remove") else None)
-        self.assertEqual(self.sweep(run=run), [self.kept(e, "fatal: boom")])
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "fatal: refused\nmore", False)
+                      if has(a, "worktree", "remove") else None)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "fatal: refused")])
+        [x] = self.entries()
+        self.assertEqual((x["phase"], x["tip"], x.get("partial")), ("active", None, None))
+        self.assertEqual(self.branch_sha(e["branch"]), tip)
+        self.assertEqual(self.sweep(now=NOW + 60 + 25 * 3600), [self.removed(e, e["branch"] + " merged")])
+        self.assert_gone(e)  # the next sweep judged it again
+
+    def test_partly_removed_by_real_git_is_kept_with_a_copy_hint(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can delete in a read-only folder")
+        e = self.make()
+        Path(e["path"], "d").mkdir()
+        Path(e["path"], "d", "x").write_text("x\n")
+        git(e["path"], "add", "d/x")
+        git(e["path"], "commit", "-qm", "d")
+        tip = self.merge(e)
+        locked = os.path.join(e["path"], "d")
+        os.chmod(locked, 0o500)  # git cannot delete d/x: a true partial remove
+        self.addCleanup(lambda: os.path.isdir(locked) and os.chmod(locked, 0o700))
+        lines = self.sweep()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith(f"kept task worktree {e['path']} ("), lines[0])
+        self.assertFalse(os.path.isdir(e["admin"]))  # git removed the admin dir
         [x] = self.entries()
         self.assertEqual((x["phase"], x["tip"], x.get("partial")), ("removing", tip, True))
-        partly = self.kept(e, f"partly removed; check its contents, then run git worktree remove --force {e['path']}")
-        self.assertEqual(self.sweep(now=NOW + 60 + 25 * 3600), [partly])  # after the daily throttle
+        partly = self.kept(e, f"partly removed; copy what you need from {e['path']}, then delete the folder")
+        self.assertEqual(self.sweep(now=NOW + 60 + 25 * 3600), [partly])
+        self.assertNotIn("--force", partly)
         self.assertEqual(self.branch_sha(e["branch"]), tip)
+        os.chmod(locked, 0o700)
+        shutil.rmtree(e["path"])  # the user copies what they need and deletes the folder
+        self.sweep(now=NOW + 60 + 50 * 3600)
+        self.assert_gone(e)
+
+    def during_rescan(self, e, act):
+        """A FakeRun that runs `act()` at the second ignored-file scan: the re-check right before the remove."""
+        scans = []
+
+        def hook(argv):
+            if has(argv, "status", "--ignored=matching"):
+                scans.append(1)
+                if len(scans) == 2:
+                    act()
+            return None
+        return FakeRun(hook=hook)
+
+    def test_head_changes_before_the_remove_keep(self):
+        cases = {
+            "switched": lambda e: git(e["path"], "checkout", "-q", "-b", "side"),
+            "new commit": lambda e: git(e["path"], "commit", "-q", "--allow-empty", "-m", "late"),
+            "operation": lambda e: Path(e["admin"], "MERGE_HEAD").write_text(e["base"] + "\n"),
+        }
+        for i, (name, act) in enumerate(cases.items()):
+            with self.subTest(change=name):
+                e = self.make(NOW + i * 60)
+                self.merge(e, "m" + str(i))
+                run = self.during_rescan(e, lambda e=e, act=act: act(e))
+                self.sweep(now=NOW + 60 + i * 2 * tw.NOTICE_S, run=run)
+                self.assertEqual(run.git_calls("worktree", "remove"), [], name)
+                self.assertTrue(os.path.isdir(e["path"]), name)
+                self.assertIsNotNone(self.branch_sha(e["branch"]), name)
+                x = next(x for x in self.entries() if x["id"] == e["id"])
+                self.assertEqual((x["phase"], x["tip"]), ("active", None), name)
+
+    def test_failed_head_read_before_the_remove_keeps(self):
+        e = self.make()
+        self.merge(e)
+        reads = []
+
+        def hook(argv):
+            if has(argv, "rev-parse", "-q", "--verify", "HEAD"):
+                reads.append(1)
+                return proc.Result(128, "", "boom", False)
+            return None
+
+        run = FakeRun(hook=hook)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "could not check: HEAD")])
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(run.git_calls("worktree", "remove"), [])
+        self.assert_kept(e)
 
     def test_unlisted_folder_is_kept_with_the_repair_hint(self):
         e = self.make()

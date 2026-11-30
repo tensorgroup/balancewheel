@@ -176,7 +176,8 @@ the work; do not switch branches or detach `HEAD` here.
    `HEAD`, or a worktree on any other branch, is kept, with that reason.
 5. **The tree is clean:** `git status --porcelain --untracked-files=all
    --ignore-submodules=all` prints nothing (bw never enters a submodule: its config could run a
-   filter), no gitlink (`160000` in `git ls-files -s`) has a folder with content, no index entry
+   filter), the index has no gitlink (`160000` in `git ls-files -s`, also with an empty folder:
+   `git worktree remove` refuses it), no index entry
    is marked assume-unchanged or skip-worktree (`git ls-files -v`), and no git operation is in
    progress (merge, rebase, cherry-pick, bisect).
 6. **Ignored files are all disposable.** `git status --porcelain --ignored` lists ignored
@@ -200,11 +201,15 @@ the work; do not switch branches or detach `HEAD` here.
    - `tip == base` (no commits) is not merged. An empty task worktree is removed after 24 hours
      when rules 1–6 hold and its base is an ancestor of the default branch's remote-tracking ref,
      because it then holds no work.
-8. **Remove.** Right before the remove, bw runs the scans of rules 5 and 6 and the identity
-   check (the folder's git dir and the marker) again; any change or failure keeps the entry.
+8. **Remove.** Right before the remove, bw runs the scans of rules 5 and 6 again. It checks
+   again that `HEAD` is `refs/heads/bw/<ID>` at the judged tip, that no git operation is in
+   progress, and the identity (the folder's git dir and the marker). Any change or failure keeps
+   the entry.
    `git <SAFE> worktree remove <folder>` (no `--force`: git still refuses a dirty
-   tree or initialised submodules, and bw keeps the entry with that reason). Then set the entry's
-   phase to `branch-pending`, and delete the branch with `git update-ref -d refs/heads/bw/<ID>
+   tree or a submodule). When the remove fails and git still lists the folder with the same git
+   dir and marker, git deleted nothing: the entry goes back to `active` with git's reason. Any
+   other failure, or a timeout, marks it partly removed. After a remove that worked, set the
+   entry's phase to `branch-pending`, and delete the branch with `git update-ref -d refs/heads/bw/<ID>
    <tip>`, which fails if the branch moved after the check. bw skips the delete while any worktree
    that `git worktree list` shows has the branch checked out. Then drop the entry and the
    worktree's pin. A later sweep finishes a `branch-pending` entry the same way.
@@ -216,8 +221,10 @@ per-worktree state (inbox records, handoffs, panel records): they are history an
 merged)`. A kept entry prints nothing. There is no `--verbose` flag. An entry kept for a reason the
 user can act on prints at most once in 24 hours for each entry (the `shown` time in the entry). The
 reasons are an ignored file that is not disposable, a detached or switched `HEAD`, no default
-branch, `could not check: <step>`, and a refusal by `git worktree remove` (git's first error line;
-initialised submodules cause one). A failure keeps the entry and never
+branch, `could not check: <step>`, `has submodules`, `files marked assume-unchanged or
+skip-worktree`, `git does not list it; run git worktree repair <path>`, a refusal by `git worktree
+remove` (git's first error line), and `partly removed; copy what you need from <path>, then delete
+the folder`. A failure keeps the entry and never
 stops `bw start` or changes `bw lead`'s exit code.
 
 **Deliberate deviations from this design, as built.** The code is the authority:
@@ -227,8 +234,10 @@ stops `bw start` or changes `bw lead`'s exit code.
 - When the repository has no default branch bw can use, bw keeps even an empty task worktree. This
   is more careful than rule 7.
 - End of input at the prompt takes `c`, not Enter. The user gets no lead that the user did not ask for.
-- A remove that fails or times out can leave a folder partly deleted. It is kept with its own reason
-  and is not retried by a forced remove. The reason tells the user what to run.
+- A remove that times out, or that fails after it deleted something, leaves a folder partly
+  deleted. It is kept with the reason `partly removed; copy what you need from <path>, then delete
+  the folder`. bw never prints a deleting command. When the folder is gone, a later sweep deletes
+  the branch.
 
 ### 5. Where it lives
 
