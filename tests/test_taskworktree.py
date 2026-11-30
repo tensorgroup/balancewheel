@@ -79,6 +79,7 @@ class NamesTest(unittest.TestCase):
     def test_constants(self):
         self.assertEqual(tw.EMPTY_MAX_S, 86400)
         self.assertEqual(tw.RESUME_MAX, 5)
+        self.assertEqual(tw.GIT_LONG_TIMEOUT, 300)
         self.assertEqual(set(tw.ENTRY_KEYS),
                          {"id", "path", "admin", "branch", "base", "created", "phase", "tip", "shown"})
 
@@ -90,13 +91,16 @@ class DecideTest(unittest.TestCase):
     def test_decide_order(self):
         rows = [
             (passing(exists=False), ("drop", "folder is gone")),
-            (passing(listed=False), ("drop", "git does not list it")),
+            (passing(listed=False, path="/w/x.bw/1"),
+             ("keep", "git does not list it; run git worktree repair /w/x.bw/1")),
             (passing(marker_ok=False), ("drop", "marker does not match")),
             (passing(lead_free=False), ("keep", "a lead runs")),
             (passing(panels_open=True), ("keep", "a panel is open")),
             (passing(head_ref=None), ("keep", f"HEAD is not on {BRANCH}")),
             (passing(head_ref="refs/heads/main"), ("keep", f"HEAD is not on {BRANCH}")),
             (passing(dirty=True), ("keep", "uncommitted changes")),
+            (passing(submodules=True), ("keep", "has submodules")),
+            (passing(flagged=True), ("keep", "files marked assume-unchanged or skip-worktree")),
             (passing(op_in_progress=True), ("keep", "a git operation is in progress")),
             (passing(probe_failed="status"), ("keep", "could not check: status")),
             (passing(probe_failed=""), ("keep", "could not check: ")),
@@ -104,6 +108,7 @@ class DecideTest(unittest.TestCase):
             (passing(default_ref=None), ("keep", "no default branch; run git remote set-head origin -a")),
             (passing(branch_tip="a" * 40), ("keep", "no commits yet")),
             (passing(branch_tip="a" * 40, now=1000.0 + tw.EMPTY_MAX_S), ("remove", "empty for 24 hours")),
+            (passing(branch_tip="a" * 40, now=1000.0 + tw.EMPTY_MAX_S, ancestor=False), ("keep", "no commits yet")),
             (passing(ancestor=False, gh="merged"), ("remove", f"{BRANCH} merged")),
             (passing(), ("remove", f"{BRANCH} merged")),
             (passing(ancestor=False, gh="no"), ("keep", "not merged")),
@@ -114,10 +119,58 @@ class DecideTest(unittest.TestCase):
             with self.subTest(facts=facts):
                 self.check(facts, want)
 
+    def test_new_keep_reasons_are_actionable(self):
+        for reason in ("has submodules", "files marked assume-unchanged or skip-worktree",
+                       "git does not list it; run git worktree repair /w/x.bw/1"):
+            self.assertTrue(tw._actionable(reason), reason)
+
     def test_earlier_rule_wins(self):
         self.check(passing(lead_free=False, dirty=True, default_ref=None), ("keep", "a lead runs"))
         self.check(passing(marker_ok=False, lead_free=False), ("drop", "marker does not match"))
         self.check(passing(dirty=True, probe_failed="status"), ("keep", "uncommitted changes"))
+
+
+class RepoSlugTest(unittest.TestCase):
+    def test_repo_slug_parses_https_and_ssh(self):
+        good = {
+            "https://git.example/acme/library.git": "git.example/acme/library",
+            "https://git.example/acme/library": "git.example/acme/library",
+            "https://git.example/acme/library/": "git.example/acme/library",
+            "https://user:tok@git.example/acme/library.git": "git.example/acme/library",
+            "http://git.example:8080/acme/library.git": "git.example/acme/library",
+            "ssh://git@git.example/acme/library.git": "git.example/acme/library",
+            "ssh://git@git.example:22/acme/library.git": "git.example/acme/library",
+            "git@git.example:acme/library.git": "git.example/acme/library",
+            "git.example:acme/my-lib.v2": "git.example/acme/my-lib.v2",
+        }
+        for url, want in good.items():
+            with self.subTest(url=url):
+                self.assertEqual(tw.repo_slug(url), want)
+
+    def test_repo_slug_rejects_what_it_cannot_parse(self):
+        bad = ("", "/srv/origin.git", "../origin.git", "file:///srv/origin.git", "https://git.example/acme",
+               "https://git.example/a/b/c", "git@git.example:acme", "https://git.example/acme/lib --x",
+               "git@-oProxyCommand=x:acme/lib", "https://git.example/acme/lib\n", "ext::sh -c x")
+        for url in bad:
+            with self.subTest(url=url):
+                self.assertIsNone(tw.repo_slug(url))
+
+
+class GoneTest(unittest.TestCase):
+    def test_gone_needs_the_parent_or_the_main_worktree(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            main = os.path.join(d, "library")
+            folder = os.path.join(d, "library.bw", "261129-1447-c2e0")
+            # neither <main>.bw nor <main>: an unmounted volume looks the same
+            self.assertFalse(tw._gone(folder) or tw._gone_or_parent(folder))
+            os.makedirs(main)
+            self.assertFalse(tw._gone(folder))  # strict: the parent is missing
+            self.assertTrue(tw._gone_or_parent(folder))  # <main> is there, <main>.bw is not: gone
+            os.makedirs(os.path.dirname(folder))
+            self.assertTrue(tw._gone(folder) and tw._gone_or_parent(folder))
+            os.makedirs(folder)
+            self.assertFalse(tw._gone(folder) or tw._gone_or_parent(folder))
 
 
 class StatusRecordsTest(unittest.TestCase):
@@ -197,9 +250,10 @@ class RecordTest(unittest.TestCase):
         self.assertTrue(tw.usable(dict(good, base="a" * 64, tip="b" * 40)))
         bad = [dict(good, id="\u0662\u0666\u0661\u0661\u0662\u0669-1447-c2e0"), dict(good, id="x"), dict(good, id="261129-1447-c2e0\n"), dict(good, id="261129-1447-C2E0"),
                dict(good, base="A" * 40), dict(good, base="a" * 39), dict(good, base="a" * 40 + "\n"),
-               dict(good, tip="g" * 40), dict(good, tip=""), dict(good, tip=5)]
+               dict(good, tip="g" * 40), dict(good, tip=""), dict(good, tip=5),
+               dict(good, branch="main"), dict(good, branch="bw/261129-1447-ffff")]
         for e in bad:
-            with self.subTest(e={k: e[k] for k in ("id", "base", "tip")}):
+            with self.subTest(e={k: e[k] for k in ("id", "base", "tip", "branch")}):
                 self.assertFalse(tw.usable(e))
 
     def test_record_lock_is_per_repository(self):

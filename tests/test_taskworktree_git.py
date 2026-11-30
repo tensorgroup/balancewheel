@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -203,27 +204,42 @@ class IdleTest(GitCase):
         self.assertFalse(os.path.exists(self.state))
 
 
-class FakeRun:
-    """proc.run with `gh` faked (the real one never runs) and an optional `hook(argv)` that may
-    return a Result in place of the call, or act and return None to let the call run."""
+REMOTE = "https://git.example/acme/library.git"
+SLUG = "git.example/acme/library"
 
-    def __init__(self, gh=None, hook=None):
+
+class FakeRun:
+    """proc.run with `gh` faked (the real one never runs), `git remote get-url origin` answered with
+    `remote` (the test origin is a local path), and an optional `hook(argv)` that may return a Result
+    in place of the call, or act and return None to let the call run."""
+
+    def __init__(self, gh=None, hook=None, remote=REMOTE):
         self.gh = gh or proc.Result(1, "", "no pull requests found for branch", False)
         self.hook = hook
+        self.remote = remote
         self.calls = []
+        self.envs = []
+        self.timeouts = []
 
     def __call__(self, argv, timeout, cwd=None, env=None, **kw):
         self.calls.append((list(argv), cwd))
+        self.envs.append(env)
+        self.timeouts.append(timeout)
         if self.hook is not None:
             r = self.hook(list(argv))
             if r is not None:
                 return r
         if argv[0] == "gh":
             return self.gh
+        if has(argv, "remote", "get-url", "origin") and self.remote is not None:
+            return proc.Result(0, self.remote + "\n", "", False)
         return proc.run(argv, timeout, cwd=cwd, env=env, **kw)
 
     def gh_calls(self):
         return [(a, cwd) for a, cwd in self.calls if a[0] == "gh"]
+
+    def git_calls(self, *words):
+        return [a for a, _ in self.calls if a[0] == "git" and has(a, *words)]
 
 
 def has(argv, *words):
@@ -314,7 +330,8 @@ class RemoveTest(RemoveCase):
         self.assertEqual(self.sweep(run=run), [self.removed(e, e["branch"] + " merged")])
         self.assert_gone(e)
         self.assertEqual(run.gh_calls(),
-                         [(["gh", "pr", "view", e["branch"], "--json", "state,headRefOid,baseRefName"], self.main)])
+                         [(["gh", "pr", "view", e["branch"], "--repo", SLUG, "--json", "state,headRefOid,baseRefName"],
+                           self.main)])
 
     def gh_says(self, e, **pr):
         tip = commit(e["path"], "a")
@@ -504,10 +521,14 @@ class RemoveTest(RemoveCase):
         git(e["path"], "commit", "-qm", "sm")
         git(e["path"], "push", "-q", "origin", "HEAD:main")
         git(self.main, "fetch", "-q")
-        lines = self.sweep()
-        self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith(f"kept task worktree {e['path']} ("), lines[0])
-        self.assertIn("submodule", lines[0])
+        run = FakeRun()
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "has submodules")])
+        self.assertEqual(run.git_calls("worktree", "remove"), [])  # bw's own check, not git's refusal
+        statuses = run.git_calls("status")
+        self.assertEqual(len(statuses), 2)
+        for a in statuses:
+            self.assertIn("--ignore-submodules=all", a)
+            self.assertNotIn("--ignore-submodules=none", a)
         self.assert_kept(e)
         self.assertEqual(self.entries()[0]["phase"], "active")
         self.assertIsNone(self.entries()[0]["tip"])
@@ -562,7 +583,7 @@ class RemoveTest(RemoveCase):
         e = self.make()
         tip = self.merge(e)
         run = FakeRun(hook=lambda a: proc.Result(124, "", "", True) if has(a, "worktree", "remove") else None)
-        self.assertEqual(self.sweep(run=run), [self.kept(e, f"git worktree remove timed out after {tw.GIT_TIMEOUT} s")])
+        self.assertEqual(self.sweep(run=run), [self.kept(e, f"git worktree remove timed out after {tw.GIT_LONG_TIMEOUT} s")])
         [x] = self.entries()
         self.assertEqual((x["phase"], x["tip"], x.get("partial")), ("removing", tip, True))
         partly = self.kept(e, f"partly removed; check its contents, then run git worktree remove --force {e['path']}")
@@ -575,19 +596,26 @@ class RemoveTest(RemoveCase):
         self.sweep(now=NOW + 200000)
         self.assert_gone(e)
 
-    def test_missing_parent_folder_keeps(self):
+    def test_missing_parent_folder_with_main_there_forgets_the_entry(self):
         e = self.make()
         tip = self.merge(e)
-        shutil.rmtree(os.path.dirname(e["path"]))  # all of <main>.bw/ is gone: an unmounted volume looks the same
-        self.assertEqual(self.sweep(), [self.kept(e, "could not check: folder")])
-        self.assertEqual([x["id"] for x in self.entries()], [e["id"]])
-        self.assertTrue(os.path.isdir(e["admin"]))
-        self.set_phase(e, phase="branch-pending", tip=tip)
-        self.sweep(now=NOW + 120)
-        self.assertEqual(self.branch_sha(e["branch"]), tip)  # no branch delete without proof the folder is gone
-        self.assertEqual(len(self.entries()), 1)
+        shutil.rmtree(os.path.dirname(e["path"]))  # all of <main>.bw/ is gone, and <main> is there
+        self.assertEqual(self.sweep(), [])
+        self.assertEqual(self.entries(), [])
+        self.assertTrue(os.path.isdir(e["admin"]))  # only forgotten: the admin dir and the branch stay
+        self.assertEqual(self.branch_sha(e["branch"]), tip)
 
-    def test_retry_removes_orphan_admin_dir(self):
+    def test_missing_parent_folder_keeps_a_pending_branch(self):
+        e = self.make()
+        tip = self.merge(e)
+        git(self.main, "worktree", "remove", e["path"])
+        self.set_phase(e, phase="branch-pending", tip=tip)
+        shutil.rmtree(os.path.dirname(e["path"]))
+        self.sweep(now=NOW + 120)
+        self.assertEqual(self.branch_sha(e["branch"]), tip)  # no branch delete without the strict proof
+        self.assertEqual(self.entries(), [])  # only forgotten
+
+    def test_hand_deleted_folder_keeps_admin_and_branch_until_git_prunes(self):
         e = self.make()
         tip = self.merge(e)
 
@@ -600,10 +628,13 @@ class RemoveTest(RemoveCase):
         [x] = self.entries()
         self.assertEqual((x["phase"], x["tip"]), ("removing", tip))
         shutil.rmtree(e["path"])  # the user deletes the folder by hand
-        self.sweep(now=NOW + 120)
+        self.assertEqual(self.sweep(now=NOW + 120), [])
+        self.assertTrue(os.path.isdir(e["admin"]))  # its index and HEAD reflog stay for git worktree repair
+        self.assertEqual(self.branch_sha(e["branch"]), tip)  # git still lists a worktree on the branch
+        self.assertEqual(len(self.entries()), 1)
+        git(self.main, "worktree", "prune")  # git's own cleanup
+        self.sweep(now=NOW + 180)
         self.assert_gone(e)
-        self.assertFalse(os.path.exists(e["admin"]))
-        self.assertNotIn(e["path"], git(self.main, "worktree", "list", "--porcelain"))
 
     def test_removing_entry_with_folder_is_judged_again(self):
         e = self.make()
@@ -683,10 +714,10 @@ class RemoveTest(RemoveCase):
         shutil.rmtree(user)
         self.assertEqual(self.sweep(), [])
         self.assertEqual(self.entries(), [])
-        self.assertFalse(os.path.exists(e["admin"]))  # only bw's own admin dir
+        self.assertTrue(os.path.isdir(e["admin"]))  # a drop only forgets the entry; git's prune owns the admin dir
         listed = git(self.main, "worktree", "list", "--porcelain")
         self.assertIn("worktree " + user, listed)
-        self.assertNotIn(e["path"], listed)
+        self.assertIn("worktree " + e["path"], listed)  # git lists it as prunable until its own prune
         self.assertIsNotNone(self.branch_sha(e["branch"]))  # the branch keeps the work
 
     def test_drop_keeps_admin_dir_that_is_not_ours(self):
@@ -716,6 +747,13 @@ class RemoveTest(RemoveCase):
         self.assertEqual(lines, [self.removed(c, "empty for 24 hours")])
         self.assertTrue(os.path.isdir(a["path"]) and os.path.isdir(b["path"]))
         self.assertEqual(sorted(x["id"] for x in self.entries()), sorted([a["id"], b["id"]]))
+
+    def test_sweep_skips_a_worktree_that_holds_a_skip_path(self):
+        a = self.make(NOW)
+        inner = os.path.join(a["path"], "src")
+        os.makedirs(inner)
+        self.assertEqual(self.sweep(now=NOW + tw.EMPTY_MAX_S, skip={inner}), [])
+        self.assertTrue(os.path.isdir(a["path"]))
 
     def test_never_raises(self):
         e = self.make()
@@ -818,8 +856,8 @@ class TaskInfoTest(RemoveCase):
         self.merge(e)
         said = []
         tw.on_exit(self.state, self.task_project(e), FakeRun(), self.config, said.append, now=NOW + 60)
-        self.assertEqual(said, [f"bw: task worktree removed ({e['branch']} merged); "
-                                "this shell's folder is gone — cd elsewhere"])
+        self.assertEqual(said, [f"bw: task worktree removed ({e['branch']} merged). "
+                                f"If a shell is in {e['path']}, cd elsewhere."])
         self.assert_gone(e)
 
     def test_on_exit_quiet_when_kept(self):
@@ -846,6 +884,303 @@ class TaskInfoTest(RemoveCase):
         self.assertEqual(tw.tilde("/srv/h/code/x.bw/1"), "~/code/x.bw/1")
         self.assertEqual(tw.tilde("/srv/h2/x"), "/srv/h2/x")
         self.assertEqual(tw.tilde("/elsewhere"), "/elsewhere")
+
+
+class FinalFixTest(RemoveCase):
+    """The final review's safety and behavior fixes: each keeps the worktree when it cannot prove it is safe."""
+
+    FLAGGED = "files marked assume-unchanged or skip-worktree"
+
+    def test_assume_unchanged_edit_keeps(self):
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag):
+                e = self.make(NOW + (60 if flag == "--skip-worktree" else 0))
+                self.merge(e, "a" + flag)
+                git(e["path"], "update-index", flag, "f")
+                Path(e["path"], "f").write_text("my edit\n")
+                self.assertEqual(git(e["path"], "status", "--porcelain"), "")  # git hides the edit
+                run = FakeRun()
+                self.assertEqual(self.sweep(run=run), [self.kept(e, self.FLAGGED)])
+                self.assertEqual(run.git_calls("worktree", "remove"), [])
+                self.assertEqual(Path(e["path"], "f").read_text(), "my edit\n")
+                self.assertIn(e["id"], [x["id"] for x in self.entries()])
+
+    def test_failed_flag_scan_keeps(self):
+        e = self.make()
+        self.merge(e)
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "boom", False) if has(a, "ls-files", "-v") else None)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "could not check: file flags")])
+        self.assert_kept(e)
+
+    def test_failed_submodule_scan_keeps(self):
+        e = self.make()
+        self.merge(e)
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "boom", False) if has(a, "ls-files", "-s") else None)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "could not check: submodules")])
+        self.assert_kept(e)
+
+    def test_empty_gitlink_dir_is_not_a_submodule_keep(self):
+        e = self.make()
+        sha = self.merge(e)
+        git(e["path"], "update-index", "--add", "--cacheinfo", f"160000,{sha},sm")
+        os.makedirs(os.path.join(e["path"], "sm"))  # an empty, uninitialized submodule dir
+        f = tw.facts(self.state, e, self.project, FakeRun(), NOW + 60, True)
+        self.assertFalse(f.submodules)
+        Path(e["path"], "sm", "x").write_text("x\n")
+        f = tw.facts(self.state, e, self.project, FakeRun(), NOW + 60, True)
+        self.assertTrue(f.submodules)
+
+    def test_new_ignored_file_before_the_remove_keeps(self):
+        e = self.make()
+        self.ignore(e, ".env")
+        scans = []
+
+        def hook(argv):
+            if has(argv, "status", "--ignored=matching"):
+                scans.append(1)
+                if len(scans) == 2:  # the re-scan right before git worktree remove
+                    Path(e["path"], ".env").write_text("SECRET=1\n")
+            return None
+
+        run = FakeRun(hook=hook)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "ignored file .env")])
+        self.assertEqual(len(scans), 2)
+        self.assertEqual(run.git_calls("worktree", "remove"), [])
+        self.assert_kept(e)
+        self.assertEqual(Path(e["path"], ".env").read_text(), "SECRET=1\n")
+        [x] = self.entries()
+        self.assertEqual((x["phase"], x["tip"]), ("active", None))
+
+    def test_changed_identity_before_the_remove_keeps(self):
+        e = self.make()
+        self.merge(e)
+        dirs = []
+
+        def hook(argv):
+            if has(argv, "rev-parse", "--absolute-git-dir"):
+                dirs.append(1)
+                if len(dirs) == 2:
+                    return proc.Result(0, os.path.join(self.common, "worktrees", "other") + "\n", "", False)
+            return None
+
+        run = FakeRun(hook=hook)
+        self.assertEqual(self.sweep(run=run), [])
+        self.assertEqual(run.git_calls("worktree", "remove"), [])
+        self.assert_kept(e)
+
+    def test_changed_marker_before_the_remove_keeps(self):
+        e = self.make()
+        self.merge(e)
+        scans = []
+
+        def hook(argv):
+            if has(argv, "status", "--ignored=matching"):
+                scans.append(1)
+                if len(scans) == 2:
+                    Path(e["admin"], "bw-task").write_text(json.dumps({"id": "261129-1447-ffff", "base": e["base"]}))
+            return None
+
+        run = FakeRun(hook=hook)
+        self.sweep(run=run)
+        self.assertEqual(run.git_calls("worktree", "remove"), [])
+        self.assertTrue(os.path.isdir(e["path"]))
+        self.assertIsNotNone(self.branch_sha(e["branch"]))
+
+    def test_empty_whose_base_left_the_default_branch_is_kept(self):
+        e = self.make(NOW)
+        orphan = git(self.main, "commit-tree", git(self.main, "rev-parse", "HEAD^{tree}"), "-m", "rewritten")
+        git(self.main, "push", "-q", "--force", "origin", orphan + ":refs/heads/main")
+        git(self.main, "fetch", "-q")
+        self.assertEqual(self.sweep(now=NOW + tw.EMPTY_MAX_S), [])
+        self.assert_kept(e)
+
+    def test_failed_ancestry_on_an_old_empty_one_keeps(self):
+        e = self.make(NOW)
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "boom", False) if has(a, "--is-ancestor") else None)
+        self.assertEqual(self.sweep(now=NOW + tw.EMPTY_MAX_S, run=run), [self.kept(e, "could not check: ancestry")])
+        self.assert_kept(e)
+
+    def test_gh_gets_repo_and_no_gh_repo_env(self):
+        e = self.make()
+        commit(e["path"], "b")
+        run = FakeRun()
+        with mock.patch.dict(os.environ, {"GH_REPO": "other/repo", "GH_HOST": "other.example.com"}):
+            self.sweep(run=run)
+        [(argv, cwd)] = run.gh_calls()
+        self.assertEqual(argv[argv.index("--repo") + 1], SLUG)
+        env = run.envs[[a for a, _ in run.calls].index(argv)]
+        self.assertNotIn("GH_REPO", env)
+        self.assertNotIn("GH_HOST", env)
+
+    def test_gh_skipped_when_origin_url_cannot_be_parsed(self):
+        e = self.make()
+        commit(e["path"], "b")
+        for remote in (None, "/srv/origin.git"):  # None: the real local-path origin of the test repo
+            with self.subTest(remote=remote):
+                run = FakeRun(remote=remote)
+                f = tw.facts(self.state, dict(e), self.project, run, NOW + 60, True)
+                self.assertEqual(run.gh_calls(), [])
+                self.assertEqual(f.gh, "unknown")
+
+    def test_crash_recovery_keeps_a_branch_checked_out_elsewhere(self):
+        e = self.make()
+        tip = self.merge(e)
+        git(self.main, "worktree", "remove", e["path"])
+        self.set_phase(e, phase="removing", tip=tip)
+        other = os.path.join(self.root, "other")
+        git(self.main, "worktree", "add", "-q", other, e["branch"])
+        self.assertEqual(self.sweep(), [])
+        self.assertEqual(self.branch_sha(e["branch"]), tip)
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_failed_worktree_list_before_branch_delete_keeps(self):
+        e = self.make()
+        tip = self.merge(e)
+        git(self.main, "worktree", "remove", e["path"])
+        self.set_phase(e, phase="branch-pending", tip=tip)
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "boom", False) if has(a, "worktree", "list") else None)
+        self.assertEqual(self.sweep(run=run), [])
+        self.assertEqual(run.git_calls("update-ref", "-d"), [])
+        self.assertEqual(self.branch_sha(e["branch"]), tip)
+
+    def test_failed_remove_keeps_the_removing_phase(self):
+        e = self.make()
+        tip = self.merge(e)
+        run = FakeRun(hook=lambda a: proc.Result(128, "", "fatal: boom", False) if has(a, "worktree", "remove") else None)
+        self.assertEqual(self.sweep(run=run), [self.kept(e, "fatal: boom")])
+        [x] = self.entries()
+        self.assertEqual((x["phase"], x["tip"], x.get("partial")), ("removing", tip, True))
+        partly = self.kept(e, f"partly removed; check its contents, then run git worktree remove --force {e['path']}")
+        self.assertEqual(self.sweep(now=NOW + 60 + 25 * 3600), [partly])  # after the daily throttle
+        self.assertEqual(self.branch_sha(e["branch"]), tip)
+
+    def test_unlisted_folder_is_kept_with_the_repair_hint(self):
+        e = self.make()
+        self.merge(e)
+        aside = os.path.join(self.root, "admin-aside")
+        shutil.move(e["admin"], aside)  # git no longer lists the folder
+        self.assertNotIn(e["path"], git(self.main, "worktree", "list", "--porcelain"))
+        self.assertEqual(self.sweep(), [self.kept(e, f"git does not list it; run git worktree repair {e['path']}")])
+        self.assert_kept(e)
+
+    def test_unreadable_panel_json_keeps(self):
+        e = self.make()
+        self.merge(e)
+        key = worktree_key(e["path"])
+        p = pstate.create(self.state, key, {})
+        Path(pstate.work_dir(self.state, key, p["id"]), "panel.json").write_text("{half")
+        self.assertEqual(self.sweep(), [self.kept(e, "could not check: panels")])
+        self.assert_kept(e)
+
+    def test_logged_panel_is_not_read(self):
+        e = self.make()
+        self.merge(e)
+        key = worktree_key(e["path"])
+        p = pstate.create(self.state, key, {})
+        d = pstate.work_dir(self.state, key, p["id"])
+        Path(d, "panel.json").write_text("{half")
+        Path(d, pstate.LOGGED_MARK).write_text("")
+        self.assertEqual(self.sweep(), [self.removed(e, e["branch"] + " merged")])
+
+    def test_panel_ids(self):
+        key = "k1"
+        self.assertEqual(pstate.panel_ids(self.state, key), [])
+        p = pstate.create(self.state, key, {})
+        q = pstate.create(self.state, key, {})
+        Path(pstate.work_dir(self.state, key, q["id"]), pstate.LOGGED_MARK).write_text("")
+        os.makedirs(os.path.join(os.path.dirname(pstate.work_dir(self.state, key, p["id"])), "not-a-panel"))
+        self.assertEqual(pstate.panel_ids(self.state, key), [p["id"]])
+        root = os.path.dirname(pstate.work_dir(self.state, key, p["id"]))
+        shutil.rmtree(root)
+        Path(root).write_text("x")
+        self.assertIsNone(pstate.panel_ids(self.state, key))
+
+    def moved(self, e):
+        """`e` moved with git worktree move, and a user worktree made at its old path."""
+        git(self.main, "worktree", "move", e["path"], os.path.join(self.root, "moved"))
+        git(self.main, "worktree", "add", "-q", "-b", "u", e["path"])
+        self.assertTrue(tw.marker_matches(e))  # the marker moved with its admin dir: not enough on its own
+
+    def test_idle_skips_a_folder_whose_git_dir_is_not_the_entry(self):
+        e = self.make()
+        self.moved(e)
+        self.assertEqual(tw.idle(self.state, self.project, proc.run), [])
+
+    def test_is_task_checks_identity_and_head(self):
+        e = self.make()
+        self.assertIsNotNone(tw.is_task(self.state, self.task_project(e), FakeRun()))
+        git(e["path"], "checkout", "-q", "-b", "side")
+        self.assertIsNone(tw.is_task(self.state, self.task_project(e), FakeRun()))
+        git(e["path"], "checkout", "-q", e["branch"])
+        self.moved(e)
+        self.assertIsNone(tw.is_task(self.state, self.task_project(e), FakeRun()))
+
+    def test_long_git_steps_get_the_long_timeout(self):
+        e = self.make()
+        self.merge(e)
+        run = FakeRun()
+        self.sweep(run=run)
+        timeouts = dict(zip([tuple(a) for a, _ in run.calls], run.timeouts))
+        [remove] = run.git_calls("worktree", "remove")
+        self.assertEqual(timeouts[tuple(remove)], tw.GIT_LONG_TIMEOUT)
+        run = FakeRun()
+        tw.make(self.state, self.project, run, NOW, self.config)
+        [add] = run.git_calls("worktree", "add")
+        self.assertEqual(dict(zip([tuple(a) for a, _ in run.calls], run.timeouts))[tuple(add)], tw.GIT_LONG_TIMEOUT)
+
+    def assert_no_debris(self):
+        self.assertEqual(self.entries(), [])
+        bw_dir = os.path.join(self.root, "library.bw")
+        self.assertEqual(os.listdir(bw_dir) if os.path.isdir(bw_dir) else [], [])
+        self.assertEqual(git(self.main, "for-each-ref", "refs/heads/bw/"), "")
+        self.assertEqual(git(self.main, "worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def test_make_cleans_up_when_the_git_dir_probe_fails(self):
+        def hook(argv):
+            if has(argv, "rev-parse", "--absolute-git-dir"):
+                return proc.Result(128, "", "boom", False)
+            return None
+
+        with self.assertRaises(tw.TaskWorktreeError):
+            tw.make(self.state, self.project, FakeRun(hook=hook), NOW, self.config)
+        self.assert_no_debris()
+
+    def test_make_cleans_up_when_the_marker_write_fails(self):
+        real = tw.write_json_atomic
+
+        def failing(path, data):
+            if path.endswith(tw.MARKER):
+                raise OSError(28, "No space left on device")
+            return real(path, data)
+
+        with mock.patch.object(tw, "write_json_atomic", failing):
+            with self.assertRaises(tw.TaskWorktreeError) as cm:
+                self.make()
+        self.assertIn("No space left on device", str(cm.exception))
+        self.assert_no_debris()
+
+    def test_make_cleans_up_when_the_record_save_fails(self):
+        with mock.patch.object(tw.Record, "save", side_effect=OSError(13, "Permission denied")):
+            with self.assertRaises(tw.TaskWorktreeError):
+                self.make()
+        self.assert_no_debris()
+
+    def test_failed_default_branch_probe_is_could_not_check(self):
+        e = self.make()
+        self.merge(e)
+        for n, fail in enumerate((proc.Result(128, "", "boom", False), proc.Result(124, "", "", True))):
+            with self.subTest(fail=fail):
+                run = FakeRun(hook=lambda a: fail if has(a, "symbolic-ref", tw.REMOTE_HEAD) else None)
+                self.assertEqual(self.sweep(now=NOW + 60 + n * 2 * tw.NOTICE_S, run=run),
+                                 [self.kept(e, "could not check: default branch")])
+                self.assert_kept(e)
+
+    def test_missing_bw_folder_with_main_forgets_entries(self):
+        a, b = self.make(NOW), self.make(NOW + 60)
+        shutil.rmtree(os.path.join(self.root, "library.bw"))
+        self.assertEqual(self.sweep(), [])
+        self.assertEqual(self.entries(), [])
+        self.assertTrue(os.path.isdir(a["admin"]) and os.path.isdir(b["admin"]))
 
 
 class LockFreeTest(unittest.TestCase):

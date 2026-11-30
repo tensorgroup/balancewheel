@@ -13,7 +13,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import stat
 import time
 from typing import Optional
@@ -31,6 +30,7 @@ ID_DRAWS = 20
 ENTRY_KEYS = ("id", "path", "admin", "branch", "base", "created", "phase", "tip", "shown")
 PHASES = ("active", "removing", "branch-pending")
 GIT_TIMEOUT = 30  # seconds for each git call here
+GIT_LONG_TIMEOUT = 300  # seconds for `git worktree add` and `git worktree remove`: they copy or delete a whole tree
 MARKER = "bw-task"  # in the task worktree's own admin dir: {"id": ..., "base": ...}
 REMOTE_HEAD = "refs/remotes/origin/HEAD"
 REMOTE_PREFIX = "refs/remotes/origin/"
@@ -41,12 +41,25 @@ ONCE = "once"  # a keep line shown when it happens, outside the daily throttle
 NOTICE_S = 86400  # an actionable keep reason prints at most once in this many seconds per entry
 ID_RE = re.compile(r"[0-9]{6}-[0-9]{4}-[0-9a-f]{4}")  # ASCII digits only
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+FLAGGED = "files marked assume-unchanged or skip-worktree"
+SUBMODULES = "has submodules"
+UNLISTED = "git does not list it; run git worktree repair "
+# `host/owner/repo` from an https, ssh, or scp-style remote URL; anything else is not parsed.
+_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+_HOST = r"(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)"
+_PATH = r"(?P<owner>" + _NAME + r")/(?P<repo>" + _NAME + r"?)(?:\.git)?/?"
+_URL_RES = (
+    re.compile(r"https?://(?:[^@/\s]+@)?" + _HOST + r"(?::[0-9]+)?/" + _PATH),
+    re.compile(r"ssh://(?:[^@/\s]+@)?" + _HOST + r"(?::[0-9]+)?/" + _PATH),
+    re.compile(r"(?:[A-Za-z0-9._-]+@)?" + _HOST + r":" + _PATH),
+)
 # In the worktree's own admin dir while a merge, rebase, cherry-pick, revert, or bisect is under way.
 OPS = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
 
 Facts = collections.namedtuple("Facts", (
     "exists", "listed", "marker_ok", "lead_free", "panels_open", "branch", "head_ref", "branch_tip", "base",
-    "dirty", "op_in_progress", "ignored", "probe_failed", "default_ref", "gh", "ancestor", "created", "now"))
+    "dirty", "op_in_progress", "ignored", "probe_failed", "default_ref", "gh", "ancestor", "created", "now",
+    "submodules", "flagged", "path"), defaults=(False, False, ""))
 
 
 def _rand_hex():
@@ -90,8 +103,8 @@ def decide(f, patterns):
     """("drop" | "keep" | "remove", reason), by the rules of spec §4 in order."""
     if not f.exists:
         return "drop", "folder is gone"
-    if not f.listed:
-        return "drop", "git does not list it"
+    if not f.listed:  # the folder is there: a move by hand or a lost admin dir; git worktree repair can fix it
+        return "keep", UNLISTED + tilde(f.path)
     if not f.marker_ok:
         return "drop", "marker does not match"
     if not f.lead_free:
@@ -102,6 +115,10 @@ def decide(f, patterns):
         return "keep", f"HEAD is not on {f.branch}"
     if f.dirty:
         return "keep", "uncommitted changes"
+    if f.submodules:
+        return "keep", SUBMODULES
+    if f.flagged:
+        return "keep", FLAGGED
     if f.op_in_progress:
         return "keep", "a git operation is in progress"
     if f.probe_failed is not None:
@@ -112,7 +129,7 @@ def decide(f, patterns):
     if f.default_ref is None:
         return "keep", NO_DEFAULT
     if f.branch_tip == f.base:
-        if f.now - f.created >= EMPTY_MAX_S:
+        if f.now - f.created >= EMPTY_MAX_S and f.ancestor:  # its base is on the default branch: nothing to lose
             return "remove", "empty for 24 hours"
         return "keep", "no commits yet"
     if f.gh == "merged" or f.ancestor:
@@ -135,8 +152,8 @@ def _parse(raw):
 
 def usable(entry):
     """True for an entry that readers may act on: every ENTRY_KEYS key, a known phase, strings where a
-    path or a ref is built from the value, an id of the bw form, and full shas (`tip` may be None).
-    An unusable entry stays in the file untouched."""
+    path or a ref is built from the value, an id of the bw form, the branch `bw/<id>`, and full shas (`tip`
+    may be None). An unusable entry stays in the file untouched."""
     if not all(k in entry for k in ENTRY_KEYS):
         return False
     if not isinstance(entry["phase"], str) or entry["phase"] not in PHASES:
@@ -144,7 +161,8 @@ def usable(entry):
     created, tip = entry["created"], entry["tip"]
     return all(isinstance(entry[k], str) and entry[k] for k in ("id", "path", "admin", "branch", "base")) and \
         isinstance(created, (int, float)) and not isinstance(created, bool) and \
-        ID_RE.fullmatch(entry["id"]) is not None and SHA_RE.fullmatch(entry["base"]) is not None and \
+        ID_RE.fullmatch(entry["id"]) is not None and entry["branch"] == "bw/" + entry["id"] and \
+        SHA_RE.fullmatch(entry["base"]) is not None and \
         (tip is None or (isinstance(tip, str) and SHA_RE.fullmatch(tip) is not None))
 
 
@@ -213,21 +231,27 @@ def _ok(r):
     return r.rc == 0 and not r.timed_out
 
 
-def _git(run, d, *args, env=None):
-    return run(["git", "-C", d, *handoff.SAFE, *args], GIT_TIMEOUT, env=env if env is not None else handoff._env())
+def _git(run, d, *args, env=None, timeout=GIT_TIMEOUT):
+    return run(["git", "-C", d, *handoff.SAFE, *args], timeout, env=env if env is not None else handoff._env())
 
 
 def _first_line(text):
     return (text.strip().splitlines() or [""])[0]
 
 
-def default_ref(worktree, run) -> Optional[str]:
-    """The target of origin/HEAD (`refs/remotes/origin/main`), or None when it is not set."""
+def _default_ref(worktree, run):
+    """(the target of origin/HEAD or None, failed): failed when git timed out or failed for a reason other
+    than "not set" (`symbolic-ref -q` exits 1 for that)."""
     r = _git(run, worktree, "symbolic-ref", "-q", REMOTE_HEAD)
     ref = r.out.strip()
     if _ok(r) and ref.startswith(REMOTE_PREFIX) and len(ref) > len(REMOTE_PREFIX):
-        return ref
-    return None
+        return ref, False
+    return None, r.timed_out or r.rc not in (0, 1)
+
+
+def default_ref(worktree, run) -> Optional[str]:
+    """The target of origin/HEAD (`refs/remotes/origin/main`), or None when it is not set or git failed."""
+    return _default_ref(worktree, run)[0]
 
 
 def _short(ref):
@@ -279,6 +303,20 @@ def make(state, project, run, now, config):
         raise TaskWorktreeError(f"could not make the task worktree: {e.strerror or e}") from None
 
 
+def _branch_free(run, main, branch):
+    """True when no worktree that git lists (a stale one of a hand-deleted folder too) has `branch` checked
+    out; False when one has, or when git cannot tell."""
+    r = _git(run, main, "worktree", "list", "--porcelain", "-z")
+    return _ok(r) and ("branch refs/heads/" + branch) not in r.out.split("\0")
+
+
+def _undo_add(run, main, folder, branch, sha, env):
+    """Remove a task worktree that `make` just added and could not finish: it is new and empty."""
+    r = _git(run, main, "worktree", "remove", "--force", folder, env=env, timeout=GIT_LONG_TIMEOUT)
+    if _ok(r) and _branch_free(run, main, branch):
+        _git(run, main, "update-ref", "-d", "refs/heads/" + branch, sha)
+
+
 def _make_locked(state, project, run, now, main, sha, env):
     with Record(state, project.common_dir) as rec:
         def taken(tid):
@@ -302,7 +340,8 @@ def _make_locked(state, project, run, now, main, sha, env):
         def add(tid):
             folder = task_folder(main, tid)
             os.makedirs(os.path.dirname(folder), exist_ok=True)
-            return folder, _git(run, main, "worktree", "add", "-q", "-b", "bw/" + tid, folder, sha, env=env)
+            return folder, _git(run, main, "worktree", "add", "-q", "-b", "bw/" + tid, folder, sha, env=env,
+                                timeout=GIT_LONG_TIMEOUT)
 
         tid = draw()
         folder, r = add(tid)
@@ -310,18 +349,25 @@ def _make_locked(state, project, run, now, main, sha, env):
             tid = draw()
             folder, r = add(tid)
         if r.timed_out:
-            raise TaskWorktreeError(f"git worktree add timed out after {GIT_TIMEOUT} s")
+            raise TaskWorktreeError(f"git worktree add timed out after {GIT_LONG_TIMEOUT} s")
         if not _ok(r):
             raise TaskWorktreeError("git worktree add failed: " + (_first_line(r.err) or f"exit {r.rc}"))
-        g = _git(run, folder, "rev-parse", "--absolute-git-dir")
-        if not _ok(g) or not g.out.strip():
-            raise TaskWorktreeError("could not find the task worktree's git dir")
-        admin = os.path.realpath(g.out.strip())
-        write_json_atomic(os.path.join(admin, MARKER), {"id": tid, "base": sha})
-        entry = {"id": tid, "path": os.path.realpath(folder), "admin": admin, "branch": "bw/" + tid,
-                 "base": sha, "created": now, "phase": "active", "tip": None, "shown": None}
-        rec.entries.append(entry)
-        rec.save()
+        entry = None
+        try:
+            g = _git(run, folder, "rev-parse", "--absolute-git-dir")
+            if not _ok(g) or not g.out.strip():
+                raise TaskWorktreeError("could not find the task worktree's git dir")
+            admin = os.path.realpath(g.out.strip())
+            write_json_atomic(os.path.join(admin, MARKER), {"id": tid, "base": sha})
+            entry = {"id": tid, "path": os.path.realpath(folder), "admin": admin, "branch": "bw/" + tid,
+                     "base": sha, "created": now, "phase": "active", "tip": None, "shown": None}
+            rec.entries.append(entry)
+            rec.save()
+        except BaseException:  # the add worked, a later step did not: no half-made task worktree stays
+            if entry is not None and entry in rec.entries:
+                rec.entries.remove(entry)
+            _undo_add(run, main, folder, "bw/" + tid, sha, env)
+            raise
         return dict(entry)
 
 
@@ -354,12 +400,19 @@ def marker_matches(entry):
     return isinstance(m, dict) and m.get("id") == entry["id"] and m.get("base") == entry["base"]
 
 
+def _same_git_dir(run, entry):
+    """True when the folder's own git dir is the entry's admin dir (not so after a git worktree move)."""
+    g = _git(run, entry["path"], "rev-parse", "--absolute-git-dir")
+    return _ok(g) and bool(g.out.strip()) and os.path.realpath(g.out.strip()) == os.path.realpath(entry["admin"])
+
+
 def idle(state, project, run):
-    """Task worktrees to offer for resume: folder there, marker matches, lock free; newest first,
-    at most RESUME_MAX. Each is a copy with `commits` (None when git could not count them)."""
+    """Task worktrees to offer for resume: folder there, marker matches, its git dir is the entry's, lock
+    free; newest first, at most RESUME_MAX. Each is a copy with `commits` (None when git could not count them)."""
     free = [e for e in read_entries(state, project.common_dir)
             if e["phase"] == "active" and os.path.isdir(e["path"]) and marker_matches(e) and lock_free(state, worktree_key(e["path"]))]
     free.sort(key=lambda e: e["created"], reverse=True)
+    free = [e for e in free if _same_git_dir(run, e)]
     out = []
     for e in free[:RESUME_MAX]:
         r = _git(run, project.main_worktree, "rev-list", "--count", f"{e['base']}..refs/heads/{e['branch']}")
@@ -388,8 +441,21 @@ def tilde(path):
 
 def _gone(path):
     """True only when the folder is proven not to exist and its parent (`<main>.bw/`) is there: a
-    missing parent (an unmounted volume looks the same) is not a proof."""
+    missing parent (an unmounted volume looks the same) is not a proof. The branch delete needs this proof."""
     return _absent(path) and os.path.isdir(os.path.dirname(path)) and not os.path.islink(os.path.dirname(path))
+
+
+def _gone_or_parent(path):
+    """`_gone`, or `<main>.bw/` itself proven missing while `<main>` is there (one volume): the folder is
+    gone too. Enough to forget an entry; never enough to delete a branch."""
+    if _gone(path):
+        return True
+    parent = os.path.dirname(path)
+    name = os.path.basename(parent)
+    if not name.endswith(".bw") or len(name) <= len(".bw"):
+        return False
+    main = os.path.join(os.path.dirname(parent), name[:-len(".bw")])
+    return _absent(path) and _absent(parent) and os.path.isdir(main) and not os.path.islink(main)
 
 
 def _absent(path):
@@ -408,24 +474,19 @@ def _patterns(config):
 
 
 def _panels_open(state, key):
-    """True when a panel of this worktree is open, or when its panel dir is there but cannot be listed."""
+    """True when a panel of this worktree is open, or when its panel dir is there but cannot be listed;
+    None when a panel that is not marked logged cannot be read; False otherwise."""
     from panel import state as pstate
-    root = pstate._work_root(state, key)
-    if not pstate._no_links(state, root):
+    ids = pstate.panel_ids(state, key)
+    if ids is None:
         return True
-    try:
-        st = os.lstat(root)
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    if not stat.S_ISDIR(st.st_mode):
-        return True
-    try:
-        os.listdir(root)
-    except OSError:
-        return True
-    return bool(pstate.open_panels(state, key))
+    for pid in ids:
+        p = pstate.load(state, key, pid)
+        if p is None:
+            return None
+        if p.get("state") in pstate.OPEN:
+            return True
+    return False
 
 
 def _listed(out, path):
@@ -466,6 +527,55 @@ def _status_records(out):
     return dirty, ignored
 
 
+def _nonempty(path):
+    """True unless `path` is proven absent or an empty plain directory; an error is True (keep)."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if not stat.S_ISDIR(st.st_mode):
+        return True
+    try:
+        return bool(os.listdir(path))
+    except OSError:
+        return True
+
+
+def _scan(run, path, env):
+    """(dirty, ignored, submodules, flagged, failed) for the worktree at `path`: status (with `env`, its
+    filters off; no submodule is entered), the ignored files, gitlinks with content, and index entries
+    marked assume-unchanged or skip-worktree. `failed` names the scans that did not finish."""
+    failed, dirty, ignored, subs, flagged = [], False, (), False, False
+    s = _git(run, path, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all", env=env)
+    if _ok(s):
+        dirty = bool(s.out.strip("\0"))
+    else:
+        failed.append("status")
+    i = _git(run, path, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all",
+             "--ignore-submodules=all", env=env)
+    if _ok(i):
+        d, found = _status_records(i.out)
+        dirty, ignored = dirty or d, tuple(found)
+    else:
+        failed.append("ignored files")
+    ls = _git(run, path, "ls-files", "-s", "-z")
+    if _ok(ls):
+        for rec in ls.out.split("\0"):
+            meta, tab, name = rec.partition("\t")
+            if tab and meta.startswith("160000 ") and _nonempty(os.path.join(path, name)):
+                subs = True
+    else:
+        failed.append("submodules")
+    v = _git(run, path, "ls-files", "-v", "-z")
+    if _ok(v):
+        flagged = any(rec[:1].islower() or rec[:1] == "S" for rec in v.out.split("\0") if rec)
+    else:
+        failed.append("file flags")
+    return dirty, ignored, subs, flagged, failed
+
+
 def _facts1(state, entry, project, run, now, lead_free):
     """Facts for rules 1-6 of spec §4, with gh "unknown" and ancestor False."""
     main, path, admin, branch = project.main_worktree, entry["path"], entry["admin"], entry["branch"]
@@ -473,7 +583,7 @@ def _facts1(state, entry, project, run, now, lead_free):
     v = dict(exists=True, listed=True, marker_ok=True, lead_free=lead_free, panels_open=False, branch=branch,
              head_ref="refs/heads/" + branch, branch_tip=None, base=entry["base"], dirty=False,
              op_in_progress=False, ignored=(), probe_failed=None, default_ref=None, gh="unknown",
-             ancestor=False, created=entry["created"], now=now)
+             ancestor=False, created=entry["created"], now=now, submodules=False, flagged=False, path=path)
 
     def done():
         v["probe_failed"] = failed[0] if failed else None
@@ -484,7 +594,7 @@ def _facts1(state, entry, project, run, now, lead_free):
         if not stat.S_ISDIR(st.st_mode):
             failed.append("folder")
     except FileNotFoundError:
-        if not _gone(path):
+        if not _gone_or_parent(path):
             failed.append("folder")
             return done()
         v["exists"] = False
@@ -512,7 +622,11 @@ def _facts1(state, entry, project, run, now, lead_free):
         v["marker_ok"] = False  # the folder's git dir is not the one bw made: not bw's task worktree now
         return done()
 
-    v["panels_open"] = _panels_open(state, worktree_key(path))
+    panels = _panels_open(state, worktree_key(path))
+    if panels is None:
+        failed.append("panels")
+    else:
+        v["panels_open"] = panels
 
     h = _git(run, path, "symbolic-ref", "-q", "HEAD")
     if _ok(h):
@@ -534,19 +648,8 @@ def _facts1(state, entry, project, run, now, lead_free):
         failed.append("filters")
     else:
         env.update(off)
-        s = _git(run, path, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none",
-                 env=env)
-        if _ok(s):
-            v["dirty"] = bool(s.out.strip("\0"))
-        else:
-            failed.append("status")
-        i = _git(run, path, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", env=env)
-        if _ok(i):
-            dirty, ignored = _status_records(i.out)
-            v["dirty"] = v["dirty"] or dirty
-            v["ignored"] = tuple(ignored)
-        else:
-            failed.append("ignored files")
+        v["dirty"], v["ignored"], v["submodules"], v["flagged"], bad = _scan(run, path, env)
+        failed.extend(bad)
 
     for name in OPS:
         try:
@@ -557,14 +660,32 @@ def _facts1(state, entry, project, run, now, lead_free):
         except OSError:
             failed.append("git operation")
 
-    v["default_ref"] = default_ref(main, run)
+    v["default_ref"], bad = _default_ref(main, run)
+    if bad:
+        failed.append("default branch")
     return done()
 
 
-def _gh(run, main, branch, tip, short):
-    """"merged", "no", or "unknown" (an error, a timeout, no PR, bad JSON, or no gh: no answer)."""
-    r = run(["gh", "pr", "view", branch, "--json", "state,headRefOid,baseRefName"], GH_TIMEOUT, cwd=main,
-            env=handoff._env())
+def repo_slug(url) -> Optional[str]:
+    """`host/owner/repo` from an https, ssh, or scp-style remote URL (user info and a port dropped), or None."""
+    for pat in _URL_RES:
+        m = pat.fullmatch(url or "")
+        if m and m.group("repo"):
+            return f"{m.group('host')}/{m.group('owner')}/{m.group('repo')}"
+    return None
+
+
+def _origin_slug(run, main):
+    r = _git(run, main, "remote", "get-url", "origin")
+    return repo_slug(r.out.strip()) if _ok(r) else None
+
+
+def _gh(run, main, slug, branch, tip, short):
+    """"merged", "no", or "unknown" (an error, a timeout, no PR, bad JSON, or no gh: no answer). `gh` is
+    told the repository (`--repo`); GH_REPO and GH_HOST never choose another one."""
+    env = {k: v for k, v in handoff._env().items() if k not in ("GH_REPO", "GH_HOST")}
+    r = run(["gh", "pr", "view", branch, "--repo", slug, "--json", "state,headRefOid,baseRefName"], GH_TIMEOUT,
+            cwd=main, env=env)
     if not _ok(r):
         return "unknown"
     try:
@@ -590,7 +711,9 @@ def facts(state, entry, project, run, now, lead_free, patterns=TASK_WORKTREE_DIS
     asked at most once per GH_EVERY_S per entry: a call sets `entry["gh_at"] = now` (the caller saves
     it), and between calls `gh` is "unknown"."""
     f = _facts1(state, entry, project, run, now, lead_free)
-    if decide(f, patterns) != ("keep", "not merged"):
+    verdict = decide(f, patterns)
+    old_empty = verdict == ("keep", "no commits yet") and f.now - f.created >= EMPTY_MAX_S
+    if verdict != ("keep", "not merged") and not old_empty:
         return f
     main = project.main_worktree
     a = _git(run, main, "merge-base", "--is-ancestor", f.branch_tip, f.default_ref)
@@ -598,40 +721,29 @@ def facts(state, entry, project, run, now, lead_free, patterns=TASK_WORKTREE_DIS
         return f._replace(ancestor=True)
     if a.rc != 1 or a.timed_out:
         return f._replace(probe_failed="ancestry")
-    if not _gh_due(entry.get("gh_at"), now):
+    if old_empty or not _gh_due(entry.get("gh_at"), now):
+        return f
+    slug = _origin_slug(run, main)
+    if slug is None:  # gh could answer for another repository: no answer
         return f
     entry["gh_at"] = now
-    return f._replace(gh=_gh(run, main, f.branch, f.branch_tip, _short(f.default_ref)))
+    return f._replace(gh=_gh(run, main, slug, f.branch, f.branch_tip, _short(f.default_ref)))
 
 
 def _actionable(reason):
-    return reason == NO_DEFAULT or reason.startswith(("ignored file ", "HEAD is not on ", "could not check: "))
+    return reason in (NO_DEFAULT, SUBMODULES, FLAGGED) or \
+        reason.startswith(("ignored file ", "HEAD is not on ", "could not check: ", UNLISTED))
 
 
-def _drop_admin(entry, project):
-    """Remove the entry's admin dir only when it is bw's and its folder is proven gone: never a prune."""
-    admin, path = entry["admin"], entry["path"]
-    try:
-        if os.path.realpath(os.path.dirname(admin)) != os.path.realpath(os.path.join(project.common_dir, "worktrees")):
-            return
-        if os.path.islink(admin) or not os.path.isdir(admin) or not _gone(path):
-            return
-        if os.path.lexists(os.path.join(admin, "locked")):  # the user locked it with git worktree lock
-            return
-        with open(os.path.join(admin, "gitdir")) as f:
-            if os.path.realpath(f.read().strip()) != os.path.join(os.path.realpath(path), ".git"):
-                return
-        m, unreadable = _read_marker(admin)
-        if unreadable or not isinstance(m, dict) or m.get("id") != entry["id"] or m.get("base") != entry["base"]:
-            return
-        shutil.rmtree(admin)
-    except OSError:
-        return
+def _forget(state, rec, cur, key, runner):
+    """Drop the entry only. An admin dir is never deleted here: its index and HEAD reflog can hold the only
+    reference to a commit, and git's own prune (with its expiry) owns that cleanup."""
+    runner.write_pin(state, key, None)
+    rec.entries.remove(cur)
+    rec.save()
 
 
-def _finish(state, rec, cur, key, config, runner, project):
-    if _gone(cur["path"]):
-        _drop_admin(cur, project)  # a folder deleted by hand leaves its admin dir: no orphan stays
+def _finish(state, rec, cur, key, config, runner):
     runner.write_pin(state, key, None)
     rec.entries.remove(cur)
     rec.save()
@@ -644,19 +756,23 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
     main, path, branch = project.main_worktree, cur["path"], cur["branch"]
     if cur["phase"] != "active":
         if _gone(path) and cur["tip"] is not None:
+            if not _branch_free(run, main, branch):  # a worktree git lists has it checked out: kept, quietly
+                return None, None, False
             d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, cur["tip"])
             if _ok(d):
-                _finish(state, rec, cur, key, config, runner, project)
+                _finish(state, rec, cur, key, config, runner)
                 return None, None, False
             v = _git(run, main, "rev-parse", "-q", "--verify", "refs/heads/" + branch)
             if v.rc == 1 and not v.timed_out and not v.out.strip():  # the branch is proven gone
-                runner.write_pin(state, key, None)
-                rec.entries.remove(cur)
-                rec.save()
+                _forget(state, rec, cur, key, runner)
             return None, None, False  # the branch moved, or git failed: kept, quietly
-        if cur.get("partial") is True and cur["phase"] == "removing":
-            if _absent(path):
+        if _absent(path):
+            if cur.get("partial") is True and cur["phase"] == "removing":
                 return "kept", "could not check: folder", True
+            if _gone_or_parent(path):  # <main>.bw/ is gone: forget the entry; the branch stays
+                _forget(state, rec, cur, key, runner)
+            return None, None, False
+        if cur.get("partial") is True and cur["phase"] == "removing":
             return "kept", f"partly removed; check its contents, then run git worktree remove --force {tilde(path)}", True
         cur["phase"], cur["tip"] = "active", None  # its folder is still there: judge it again
         cur.pop("partial", None)
@@ -669,9 +785,7 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
         rec.save()
     verdict, reason = decide(f, patterns)
     if verdict == "drop":
-        _drop_admin(cur, project)
-        rec.entries.remove(cur)
-        rec.save()
+        _forget(state, rec, cur, key, runner)
         return "dropped", reason, False
     if verdict == "keep":
         return "kept", reason, _actionable(reason)
@@ -682,23 +796,46 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
     if off is None:
         return "kept", "could not check: filters", True
     env.update(off)
+    why = _recheck(run, cur, f, env, patterns)
+    if why is not None:
+        return "kept", why, _actionable(why)
     cur["phase"], cur["tip"] = "removing", tip
     rec.save()
-    r = _git(run, main, "worktree", "remove", path, env=env)
-    if r.timed_out:  # git may have deleted part of the folder: keep the phase and the tip
-        cur["partial"] = True
+    r = _git(run, main, "worktree", "remove", path, env=env, timeout=GIT_LONG_TIMEOUT)
+    if not _ok(r):  # git may have deleted part of the folder: keep the phase and the tip
+        if os.path.lexists(path):
+            cur["partial"] = True
         rec.save()
-        return "kept", f"git worktree remove timed out after {GIT_TIMEOUT} s", ONCE
-    if not _ok(r):
-        cur["phase"], cur["tip"] = "active", None
-        rec.save()
+        if r.timed_out:
+            return "kept", f"git worktree remove timed out after {GIT_LONG_TIMEOUT} s", ONCE
         return "kept", _first_line(r.err) or f"git worktree remove failed: exit {r.rc}", True
     cur["phase"] = "branch-pending"
     rec.save()
-    d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, tip)
-    if _ok(d):
-        _finish(state, rec, cur, key, config, runner, project)
+    if _branch_free(run, main, branch):
+        d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, tip)
+        if _ok(d):
+            _finish(state, rec, cur, key, config, runner)
     return "removed", reason, True
+
+
+def _recheck(run, cur, f, env, patterns):
+    """None when the worktree is still what the facts said right before `git worktree remove`; else the
+    keep reason. The scans and the identity check run again: a file made since then is never deleted."""
+    dirty, ignored, subs, flagged, failed = _scan(run, cur["path"], env)
+    if failed:
+        return "could not check: " + failed[0]
+    if not _same_git_dir(run, cur):  # the identity last: nothing slow runs between it and the remove
+        return "marker does not match"
+    m, unreadable = _read_marker(cur["admin"])
+    if unreadable:
+        return "could not check: marker"
+    if not isinstance(m, dict) or m.get("id") != cur["id"] or m.get("base") != cur["base"]:
+        return "marker does not match"
+    now = (dirty, set(ignored), subs, flagged)
+    if now == (f.dirty, set(f.ignored), f.submodules, f.flagged):
+        return None
+    verdict, reason = decide(f._replace(dirty=dirty, ignored=ignored, submodules=subs, flagged=flagged), patterns)
+    return reason if verdict == "keep" else "changed during the check"
 
 
 def _settle(state, entry, project, run, now, config, gate):
@@ -747,12 +884,13 @@ def remove_if_done(state, entry, project, run, now, config) -> Optional[str]:
 
 
 def sweep(state, project, run, now, config, skip) -> list:
-    """Every entry of the repo except those whose real path is in `skip`; the lines to print."""
+    """Every entry of the repo except those whose folder is, or holds, a path in `skip`; the lines to print."""
     try:
         skip = {os.path.realpath(p) for p in skip}
         lines = []
         for e in read_entries(state, project.common_dir):
-            if os.path.realpath(e["path"]) in skip:
+            real = os.path.realpath(e["path"])
+            if any(p == real or p.startswith(real.rstrip(os.sep) + os.sep) for p in skip):
                 continue
             line = _line(e["path"], *_settle(state, e, project, run, now, config, gate=True))
             if line:
@@ -768,13 +906,14 @@ def _own_entry(state, project):
 
 
 def is_task(state, project, run) -> Optional[dict]:
-    """The entry for `project.worktree` when the record and the marker agree, else None."""
+    """The entry for `project.worktree` when the record, the marker, and the folder's git dir agree and
+    HEAD is on the entry's branch, else None."""
     try:
         e = _own_entry(state, project)
-        if e is None or e["phase"] != "active" or not marker_matches(e):
+        if e is None or e["phase"] != "active" or not marker_matches(e) or not _same_git_dir(run, e):
             return None
-        g = _git(run, project.worktree, "rev-parse", "--absolute-git-dir")
-        if not _ok(g) or os.path.realpath(g.out.strip()) != os.path.realpath(e["admin"]):
+        h = _git(run, project.worktree, "symbolic-ref", "-q", "HEAD")
+        if not _ok(h) or h.out.strip() != "refs/heads/" + e["branch"]:
             return None
         return dict(e)
     except Exception:
@@ -791,6 +930,6 @@ def on_exit(state, project, run, config, say, now=None):
             return
         kind, reason, _ = _settle(state, e, project, run, now, config, gate=False)
         if kind == "removed":
-            say(f"bw: task worktree removed ({reason}); this shell's folder is gone — cd elsewhere")
+            say(f"bw: task worktree removed ({reason}). If a shell is in {tilde(e['path'])}, cd elsewhere.")
     except Exception:
         pass
