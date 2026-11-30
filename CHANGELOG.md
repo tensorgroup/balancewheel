@@ -15,6 +15,8 @@ not against the prose.
 
 ### Changed (bw start and the lead)
 
+- **A second task gets a task worktree.** When the target worktree already has a lead and you are at a terminal, `bw start` asks one question. Enter makes a task worktree (`<repo>.bw/<ID>`, branch `bw/<ID>`, from the local default branch) and starts a lead there. A number resumes an idle task worktree. `c` only runs the checks. bw removes a task worktree when its branch is merged into the default branch and nothing local would be lost. It checks at every `bw start` and when `bw lead` exits. New config key `task_worktrees.disposable` (schema 3; a list of patterns for ignored files that may go with the worktree; the default list is in `balancewheel.example.json`). New `task_worktree` log event (`phase`: `made`, `resumed`, `removed`). New live state under the state dir: `worktrees/<repo>.json` (a backup does not restore it; not in `setup/paths.txt`). The sandbox denies a lead writes to `<state>/worktrees` and to the `bw-task` marker. See `docs/leads.md`, "Second tasks and task worktrees".
+
 - **A quota line names when each window resets**, in local time: `24% left in the 7-day window (resets Tue 1 Dec 14:00)`. This applies to every plan with a reset time (Claude's 5-hour and 7-day windows, Codex, Orca, the OpenRouter month). A window with no reset time, or one already past, shows no reset.
 - **A new lead does not repeat bw start's summary.** The user already sees the `@bw start` first message, so the lead showed the summary twice. The block now says: "The user already sees this message, so do not repeat the summary. Reply in one short line, then wait for the user. Take no action on it."
 

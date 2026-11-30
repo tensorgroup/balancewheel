@@ -415,6 +415,12 @@ class Triage(unittest.TestCase):
         c = cfg.load_config(self.write({}))
         self.assertEqual(c["task_worktrees"]["disposable"], list(cfg.TASK_WORKTREE_DISPOSABLE))
 
+    def test_example_config_disposable_matches_default(self):
+        example = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "balancewheel.example.json")
+        with open(example) as fh:
+            raw = json.load(fh)
+        self.assertEqual(raw["task_worktrees"]["disposable"], list(cfg.TASK_WORKTREE_DISPOSABLE))
+
     def test_task_worktrees_override(self):
         c = cfg.load_config(self.write({"task_worktrees": {"disposable": ["out/"]}}))
         self.assertEqual(c["task_worktrees"], {"disposable": ["out/"]})

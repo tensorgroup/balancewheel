@@ -27,6 +27,7 @@ import store  # noqa: E402  (metrics/store.py)
 EMPTY_MAX_S = 86400  # an empty task worktree is removed after this many seconds
 RESUME_MAX = 5  # task worktrees offered for resume, newest first
 ID_DRAWS = 20
+# The entry field `partial` is optional and is not in ENTRY_KEYS on purpose.
 ENTRY_KEYS = ("id", "path", "admin", "branch", "base", "created", "phase", "tip", "shown")
 PHASES = ("active", "removing", "branch-pending")
 GIT_TIMEOUT = 30  # seconds for each git call here
@@ -656,7 +657,7 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
         if cur.get("partial") is True and cur["phase"] == "removing":
             if _absent(path):
                 return "kept", "could not check: folder", True
-            return "kept", f"partly removed; run git worktree remove --force {tilde(path)}", True
+            return "kept", f"partly removed; check its contents, then run git worktree remove --force {tilde(path)}", True
         cur["phase"], cur["tip"] = "active", None  # its folder is still there: judge it again
         cur.pop("partial", None)
         rec.save()

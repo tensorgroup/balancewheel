@@ -1,6 +1,6 @@
 # Task worktrees: a second lead in one project — design
 
-Date: 2026-11-29. Status: draft, revised after a builder check and a deep design panel (five
+Date: 2026-11-29 (updated 2026-11-29: §4 Output and the deviations follow the code). Status: built, revised after a builder check and a deep design panel (five
 seats, 72 raw findings, 25 after triage, all verified against the code). Approach 1 below was
 chosen by the user, and a prompt (§1, "Confirmation").
 
@@ -202,10 +202,22 @@ bw leaves the lock file (unlinking a flock file breaks mutual exclusion) and the
 per-worktree state (inbox records, handoffs, panel records): they are history and metrics.
 
 **Output.** One Also line per removal, `· removed task worktree ~/code/library.bw/… (bw/…
-merged)`. A kept entry prints nothing, except with `--verbose`, and except once per day for an
-entry kept for a reason the user must act on (an ignored non-disposable file, a detached or
-switched `HEAD`, no default branch, a submodule). A failure keeps the entry and never stops
-`bw start` or changes `bw lead`'s exit code.
+merged)`. A kept entry prints nothing. There is no `--verbose` flag. An entry kept for a reason the
+user can act on prints at most once in 24 hours for each entry (the `shown` time in the entry). The
+reasons are an ignored file that is not disposable, a detached or switched `HEAD`, no default
+branch, `could not check: <step>`, and a refusal by `git worktree remove` (git's first error line;
+initialised submodules cause one). A failure keeps the entry and never
+stops `bw start` or changes `bw lead`'s exit code.
+
+**Deliberate deviations from this design, as built.** The code is the authority:
+- The prompt runs after the self-update step. A prompt before it would run again in the
+  restarted process.
+- The `bw start` header keeps the path the user gave. The line `task worktree:` names the new one.
+- When the repository has no default branch bw can use, bw keeps even an empty task worktree. This
+  is more careful than rule 7.
+- End of input at the prompt takes `c`, not Enter. The user gets no lead that the user did not ask for.
+- A remove that times out, or that leaves a folder partly deleted, is kept with its own reason
+  and is not retried by a forced remove. The reason tells the user what to run.
 
 ### 5. Where it lives
 

@@ -565,7 +565,7 @@ class RemoveTest(RemoveCase):
         self.assertEqual(self.sweep(run=run), [self.kept(e, f"git worktree remove timed out after {tw.GIT_TIMEOUT} s")])
         [x] = self.entries()
         self.assertEqual((x["phase"], x["tip"], x.get("partial")), ("removing", tip, True))
-        partly = self.kept(e, f"partly removed; run git worktree remove --force {e['path']}")
+        partly = self.kept(e, f"partly removed; check its contents, then run git worktree remove --force {e['path']}")
         self.assertEqual(self.sweep(now=NOW + 120), [partly])
         self.assertEqual(self.sweep(now=NOW + 180), [])  # throttled like the other actionable reasons
         self.assertEqual(self.sweep(now=NOW + 120 + 25 * 3600), [partly])
