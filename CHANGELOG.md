@@ -19,8 +19,13 @@ not against the prose.
 
 ### Changed (bw start and the lead)
 
+- **`bw lead` no longer asks "how did that session go?" when a lead session ends.** The prompt was a stop at the end of every session, and few answers came back. The `rating` log event and `metrics/log.py rating` stay, so a rating can still be logged by hand, and `bw improve` and the cockpit still read it. `--no-rating` is still accepted but does nothing, and help no longer shows it.
 - **A quota line names when each window resets**, in local time: `24% left in the 7-day window (resets Tue 1 Dec 14:00)`. This applies to every plan with a reset time (Claude's 5-hour and 7-day windows, Codex, Orca, the OpenRouter month). A window with no reset time, or one already past, shows no reset.
 - **A new lead does not repeat bw start's summary.** The user already sees the `@bw start` first message, so the lead showed the summary twice. The block now says: "The user already sees this message, so do not repeat the summary. Reply in one short line, then wait for the user. Take no action on it."
+
+### Changed (user skills)
+
+- **`bw-new-project` drafts plainer instruction files.** Its drafts state each rule with its reason, uses no all-capital emphasis, and leaves out what the agent does by default or can read from the repo. Current models follow a shouted rule too broadly.
 
 ### Changed (docs)
 

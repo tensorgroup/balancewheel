@@ -195,7 +195,6 @@ window.USAGE_MAP_INFRA = {
         { id: 'cockpit', title: 'Cockpit', sub: 'Models · Usage · History · Now · Graph', usage: 'bw cockpit', desc: 'A loopback-only, read-only page in your browser.', files: ['cockpit/server.py', 'cockpit/views.py', 'cockpit/page.html'] },
         { id: 'registry', title: 'Registry', sub: 'The graph your config wires', usage: 'bw registry --print', files: ['lead/registry.py'] },
         { id: 'improve', title: 'bw improve', sub: 'How you work → changes worth making', usage: 'bw improve\nbw improve note "<text>"\nbw improve done <key>', files: ['lead/improve.py'] },
-        { id: 'rating', title: 'Session rating', sub: 'Asked when a lead session ends', desc: 'Logged as a rating event (skip with --no-rating).' },
       ],
     },
 
@@ -295,7 +294,6 @@ window.USAGE_MAP_INFRA = {
     { from: 'ccswitch', to: 'cockpit', label: 'usage' },
     { from: 'config', to: 'registry', label: 'derived from' },
     { from: 'metricslog', to: 'improve' },
-    { from: 'rating', to: 'metricslog', label: 'rating event' },
     // OpenEscapement
     { from: 'dashboard', to: 'modelseats', label: 'numbers justify' },
     { from: 'modelseats', to: 'escbin', label: 'shipped by' },

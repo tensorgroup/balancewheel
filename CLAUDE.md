@@ -8,7 +8,7 @@ Balancewheel is a **public repo for a moderated multi-model review panel whose r
 implementation is private**. It holds the design, the decision log, the extraction roadmap,
 and the setup a new user follows to build their own panel. The working implementation runs
 as the author's personal user-level tooling *outside* this repo and is being dogfooded;
-nothing is copied in from it, and code lands here only once the roadmap's criteria hold.
+nothing is copied in from it. Code lands here as a clean-room rewrite (see "Before a release").
 
 That split is the reason the privacy firewall below is not a formality: **everything here is
 world-readable**, and the thing it describes lives in someone's home directory.
@@ -156,8 +156,8 @@ learn from.
 - **Verification verdicts come from the moderator's code check, never model
   self-report** — that is the ground-truth signal the whole metrics loop rests on.
 
-## Before code lands here
+## Before a release
 
-All four extraction criteria in `docs/roadmap.md` must hold: design stable ~a month,
-no preview model id in any interface, clean-room rewrite, and a second user has run the
-setup from the README and the skills alone. Until then, contributions are to the docs.
+Every planned directory has landed under the roadmap's amendments. Criterion 4 (a second
+user has run the setup from the README and the skills alone) still gates the first tagged
+release that calls the extraction complete; `docs/roadmap.md` owns the criteria.
