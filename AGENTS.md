@@ -16,9 +16,9 @@ home-directory paths a setup touches) and the `backup.sh` / `restore.sh` pair ar
 `tests/test_setup_scripts.py` runs both against a temporary `HOME`.
 `skills/` holds the user skills; `bw setup skills` links them. `.claude/skills/` holds the maintainer skills.
 
-This is a **design repo, pre-extraction**: the reference implementation runs outside this repo
-and is being dogfooded, and code lands here only once the four criteria in `docs/roadmap.md`
-hold. Until then, contributions are to the docs.
+`lead/` (with `lead/guard/`), `cockpit/`, `packs/`, `bin/`, and `claude/` hold the rest; `CLAUDE.md`
+has the full module map. The reference implementation still runs outside this repo and is
+dogfooded; code here is a clean-room rewrite, and `docs/roadmap.md` owns the release criteria.
 
 ## Build, Test, and Development Commands
 

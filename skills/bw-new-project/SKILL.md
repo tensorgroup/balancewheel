@@ -33,7 +33,7 @@ Skip this question when the repo has a remote. Ask the human whether to create t
 
 ## 2. Instruction files
 
-Draft `AGENTS.md` from the step 0b paragraph. It says what the project is and how to build and test. It also gives the branch and pull request conventions and the commit prefix. Draft a `CLAUDE.md` that holds one line, `@AGENTS.md`, so every agent reads one source. Keep the panel and seat rules out of the project files: they are user-level.
+Draft `AGENTS.md` from the step 0b paragraph. It says what the project is and how to build and test. It also gives the branch and pull request conventions and the commit prefix. Draft a `CLAUDE.md` that holds one line, `@AGENTS.md`, so every agent reads one source. Keep the panel and seat rules out of the project files: they are user-level. In the drafts, state each rule plainly, with its reason. Do not use all-capital emphasis such as "NEVER" or "MUST": current models follow a shouted rule too broadly. Leave out what the agent does by default and what it can read from the repo.
 
 Before any edit, copy each existing file that the merge or esc sync will touch. These are `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.mcp.json`, `.claude/skills`, `.agents/skills`, and `.escapement`, in any directory of the repo. Copy each one into `~/.balancewheel/project-backups/<repo name>-<UTC stamp>/`, at its path relative to the repo root. From the repo root, run `rsync -aR <path> <backup dir>/` for each one, so two files with one name do not collide. Keep this copy out of `~/.balancewheel/backups`, because the machine restore reads that directory. Tell the human the backup path. The repo's git does not hold an untracked file, so this copy is the only undo.
 
