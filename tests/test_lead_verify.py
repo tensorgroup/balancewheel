@@ -292,7 +292,9 @@ class Reverify(unittest.TestCase):
         ad = verify.ADAPTERS[runtime]
         run = FakeRun("PASS")
         if kind == "containment":
-            key = containment.verification_key(runtime, ad.version_argv, "sandbox-exec", run=run)
+            lead = next(l for l in REVERIFY_CONFIG["leads"].values() if l["runtime"] == runtime)
+            key = containment.verification_key(runtime, ad.version_argv, "sandbox-exec", run=run,
+                                               grants=ad.verify_flags(lead))
             containment.record_pass(self.state, runtime, key, "/e")
         else:
             key = containment.guard_key(runtime, ad.version_argv, "sandbox-exec", ad.guard_hook_files(), run=run)

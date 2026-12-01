@@ -66,7 +66,8 @@ def _runtime_verification(state, runtime, leads, run, ports=None) -> str:
     states = []
     try:
         if ad.contained_by == "bw":
-            key = containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports)
+            key = containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports,
+                                               grants=ad.verify_flags(leads[0]) if leads else ())
             states.append(containment.is_verified(state, runtime, key))
         if ad.guard_argv is not None and any(_guarded(l) for l in leads):
             key = containment.guard_key(runtime, ad.version_argv, which, ad.guard_hook_files(), run=run, ports=ports)

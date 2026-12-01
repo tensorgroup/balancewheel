@@ -40,8 +40,20 @@ sha_file = _sha
 first_line = _first_line
 
 
-def verification_key(runtime, version_argv, backend, run=proc.run, ports=None):
-    """`ports`: the denied ports (`sandbox.denied_ports(config)`); None means the defaults."""
+ATTACK_SCRIPTS = [os.path.join(os.path.dirname(HERE), "tests", "attack", n) for n in ("lead_containment.sh", "shell_lead.sh")]
+
+
+def _shas(paths):
+    h = hashlib.sha256()
+    for p in paths:
+        h.update(p.encode() + b"\0" + (_sha(p) or "absent").encode() + b"\0")
+    return h.hexdigest()[:16]
+
+
+def verification_key(runtime, version_argv, backend, run=proc.run, ports=None, grants=()):
+    """`ports`: the denied ports (`sandbox.denied_ports(config)`); None means the defaults. `grants`: the
+    runtime's verify flags for the lead (what the attack granted), so a pass names the grants it attacked;
+    the attack scripts are in the key too."""
     if backend == "nono" and shutil.which("nono"):
         backend_version = _first_line(["nono", "--version"], run)
     else:
@@ -50,7 +62,9 @@ def verification_key(runtime, version_argv, backend, run=proc.run, ports=None):
             "backend_version": backend_version, "sandbox_sha": _sha(os.path.join(HERE, "sandbox.py")),
             "adapter_sha": _sha(os.path.join(HERE, "runtimes.py")),
             "codepaths_sha": _sha(os.path.join(HERE, "codepaths.py")),
-            "denied_ports": sorted(sandbox.denied_ports() if ports is None else ports)}
+            "denied_ports": sorted(sandbox.denied_ports() if ports is None else ports),
+            "attack_sha": _shas(ATTACK_SCRIPTS),
+            "grants_sha": hashlib.sha256(json.dumps(list(grants)).encode()).hexdigest()[:16]}
 
 
 def _manifest(path, seen=()):

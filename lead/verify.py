@@ -110,7 +110,8 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     deny = [a for p in ports for a in ("--deny-port", str(p))]
     argv = [script, "--backend", which, *deny, *ad.verify_flags(lead), "--", *ad.verify_argv(lead)]
     def real_key():
-        return containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports)
+        return containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports,
+                                            grants=ad.verify_flags(lead))
 
     def attack(key_fn):
         return _attack(state, run, argv, key_fn, lambda key, ev: containment.record_pass(state, runtime, key, ev),
@@ -278,7 +279,8 @@ def _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack
         which = sandbox.backend()
         if kind == "containment":
             key, store, attack = containment.verification_key(runtime, ad.version_argv, which, run=run,
-                                                              ports=sandbox.denied_ports(config)), \
+                                                              ports=sandbox.denied_ports(config),
+                                                              grants=ad.verify_flags(config["leads"][lead_name])), \
                 "containment.json", sandbox_verify
         else:
             key, store, attack = containment.guard_key(runtime, ad.version_argv, which, ad.guard_hook_files(), run=run,

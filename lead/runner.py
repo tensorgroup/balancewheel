@@ -779,7 +779,7 @@ def _verified(ctx, lead_name):
     if ad.contained_by != "bw":
         return True
     key = containment.verification_key(lead["runtime"], ad.version_argv, ctx.backend,
-                                       ports=sandbox.denied_ports(ctx.config))
+                                       ports=sandbox.denied_ports(ctx.config), grants=ad.verify_flags(lead))
     return containment.is_verified(ctx.state, lead["runtime"], key)
 
 
