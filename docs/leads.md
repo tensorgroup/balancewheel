@@ -341,12 +341,17 @@ once for each bw-contained lead runtime.
     ```
 
     On another branch, Enter works here (`[Enter] work here (on feat/x)`) and `n` makes a task
-    worktree. On a detached `HEAD`, Enter works here. Idle task worktrees are listed as numbers,
-    as below. `c`, any other answer, and end of input only run the checks (`just running the
-    checks`). A linked worktree with no lead (a task worktree, or one you made) gets no question.
-    A repository with no default branch and no idle task worktree gets no question either; the
-    lead starts here. `--dry-run` prints `would offer a new task: git worktree add …` or
-    `would ask; Enter works here (on <branch>)`.
+    worktree; `h` also works here. On a detached `HEAD`, or when bw cannot read the branch, Enter
+    works here too. Idle task worktrees are listed as numbers, as below. `c`, any other answer
+    (spaces alone, too), and end of input only run the checks (`just running the checks`). A
+    linked worktree with no lead (a task worktree, or one you made) gets no question. A
+    repository with no `origin/HEAD` and no idle task worktree gets no question either; the lead
+    starts here. When bw cannot read the default branch (a git error or a timeout), it still
+    asks, and Enter works here. A named lead that cannot start now (`bw start <lead>`) is refused
+    before the question, so no task worktree is made for it. Enter makes the worktree from the
+    committed default branch: uncommitted edits stay in the checkout, so press `h` to work on
+    them. `--dry-run` prints `would offer a new task: git worktree add …`, or, when Enter would
+    work here, `would ask; Enter would work here (on <branch>)` first.
   - **The question.** `bw start` prints the holder line and the choices, before any slow step.
     Enter makes a new task worktree. A number resumes an idle task worktree. `c` only runs the
     checks. Any other answer takes `c`. End of input also takes `c`; it is never Enter. bw discards
@@ -699,8 +704,12 @@ during the session hands over to the next lead.
 `bw start` makes the worktree before the lead starts (see "Second tasks and task worktrees"). The lead
 protocol tells every lead: in a linked worktree (a bw task worktree, for one; `git rev-parse
 --path-format=absolute --git-dir --git-common-dir` prints two different paths), work on its branch. In the
-main checkout, make only a quick, small fix on the branch that is checked out, and create no branch or
-worktree. For any other change, the lead asks you to run `bw start` and press Enter for a new task worktree.
+main checkout, create no branch or worktree. There, on a branch other than the default branch, work on that
+branch (you chose it at `bw start`); on the default branch, make only a quick, small fix; on a detached
+`HEAD`, ask before a commit. For any other change, the lead asks you to run `bw start` and press Enter for a
+new task worktree. In a repository with no `origin/HEAD`, bw cannot make one: the lead recommends `git
+remote set-head origin -a`, or, with no `origin` remote, a worktree under `.claude/worktrees/` that it adds
+after you agree.
 Until 2026-11-30 a lead made its own worktree under `.claude/worktrees/`; then bw's lock, panels, and
 handoffs named the main checkout, not the folder with the edits. Worktrees made that way stay yours.
 

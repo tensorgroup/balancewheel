@@ -335,7 +335,7 @@ window.USAGE_MAP_INFRA = {
       steps: [
         { node: 'bwstart', text: 'bw start updates the tools in parallel, re-verifies containment, and reads quota.', command: 'bw start ~/code/<project>' },
         { node: 'rotation', text: 'Rotation picks the lead from the profile\'s lead_order, quota and caps.' },
-        { node: 'worktree', text: 'On a terminal, bw start asks one question when the worktree already has a lead, or when the main checkout has no lead. Enter makes a task worktree (on another branch, Enter works here). A number resumes an idle one. c only runs the checks.' },
+        { node: 'worktree', text: 'On a terminal, bw start asks one question when the worktree already has a lead, or when the main checkout has no lead. Enter makes a task worktree; on a main checkout with no lead that is on another branch, Enter works here. A number resumes an idle one. c only runs the checks.' },
         { node: 'orca', text: 'With no path (or a path in this worktree) on a terminal, the lead starts in this terminal. Otherwise it opens in a Terminal tab (a Ghostty tab with canvas: ghostty, an Orca pane with canvas: orca).' },
         { node: 'runner', text: 'bw lead holds the worktree lock and the runtime lock for the session. Plain bw in a worktree does the same.', command: 'bw' },
         { node: 'lead', text: 'You work in the lead. It keeps a checkpoint current at every task boundary.' },

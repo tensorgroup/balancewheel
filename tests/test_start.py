@@ -1873,11 +1873,62 @@ class TaskWorktreeStartTest(StartBase):
         self.assertEqual(calls["chdir"], [e["path"]])
         self.assertEqual(tgit(e["path"], "rev-parse", "HEAD"), self.sha)  # from main, not from feat/x
 
-    def test_free_main_h_on_other_branch_runs_the_checks(self):  # `h` is not listed there
+    def test_free_main_h_on_other_branch_works_here(self):  # `h` means here in both free menus
         tgit(self.repo, "checkout", "-qb", "feat/x")
         code, out, calls = self.task_start("h\n")
-        self.assertEqual(calls["execve"], [])
-        self.assertIn("just running the checks", flat(out))
+        self.assertEqual(calls["chdir"], [str(self.repo)])
+        self.assertEqual(self.entries(), [])
+
+    def test_free_main_whitespace_is_no_enter(self):
+        for text in (" \n", "\t\n"):
+            code, out, calls = self.task_start(text)
+            self.assertEqual(calls["execve"], [], repr(text))
+            self.assertEqual(self.entries(), [], repr(text))
+            self.assertIn("just running the checks", flat(out))
+        self.hold()
+        code, out, calls = self.task_start(" \n")  # the held menu too
+        self.assertEqual(self.entries(), [])
+        self.assertIn("not opening another", flat(out))
+
+    def test_free_main_tag_named_like_the_branch_still_makes_a_task(self):
+        tgit(self.repo, "tag", "main")
+        code, out, calls = self.task_start("\n")
+        self.assertIn("~/app is on main", out)
+        self.assertIn("[Enter] start a new task in a new worktree (from main)", out)
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_free_main_git_failure_is_not_a_detached_head(self):
+        class Fail(FakeRun):
+            def __call__(inner, argv, timeout, cwd=None, env=None, stdin=None):
+                if argv[0] == "git" and argv[-2:] == ["-q", "HEAD"] and "symbolic-ref" in argv:
+                    return Result(128, "", "fatal: boom", False)
+                return super().__call__(argv, timeout, cwd, env, stdin)
+        code, out, calls = self.task_start("\n", run=Fail())
+        self.assertIn("~/app is on a branch bw could not read", out)
+        self.assertNotIn("detached", out)
+        self.assertIn("[Enter] work here", out)
+        self.assertIn("[n]     start a new task in a new worktree (from main)", out)
+        self.assertEqual(calls["chdir"], [str(self.repo)])
+
+    def test_free_main_default_branch_failure_still_asks(self):  # a timeout is not a local-only repo
+        class Slow(FakeRun):
+            def __call__(inner, argv, timeout, cwd=None, env=None, stdin=None):
+                if argv[0] == "git" and "refs/remotes/origin/HEAD" in argv:
+                    return Result(-9, "", "", True)
+                return super().__call__(argv, timeout, cwd, env, stdin)
+        code, out, calls = self.task_start("", run=Slow())
+        self.assertIn("[Enter] work here (on main) (no new task worktree: could not check: default branch)", out)
+        self.assertEqual(calls["execve"], [])  # end of input: no lead
+
+    def test_free_main_refused_named_lead_makes_no_task_worktree(self):
+        from lead import quota
+        quota.record_cap(self.state, "pk", NOW, resets_at=NOW + 3600)
+        code, out, calls = self.task_start("\n", use="lk")
+        self.assertEqual(code, 1, out)
+        self.assertIn("lk cannot start now", out)
+        self.assertNotIn("[Enter]", out)  # refused before the question, as the dry run says
+        self.assertEqual(self.entries(), [])
+        self.assertFalse(os.path.exists(self.root / "app.bw"))
 
     def test_free_main_detached_enter_works_here(self):
         tgit(self.repo, "checkout", "-q", "--detach")
@@ -1909,9 +1960,12 @@ class TaskWorktreeStartTest(StartBase):
         e = self.make()
         tgit(self.repo, "remote", "set-head", "origin", "-d")
         code, out, calls = self.task_start("2\n")
-        self.assertIn("[Enter] work here (no new task worktree: no default branch; run git remote set-head origin -a)", out)
+        self.assertIn("[Enter] work here (on main) (no new task worktree: no default branch; run git remote set-head origin -a)", out)
         self.assertNotIn("[n]", out)
         self.assertEqual(calls["chdir"], [e["path"]])
+        code, out, calls = self.task_start("\n")  # Enter: the lead starts in the main checkout
+        self.assertEqual(calls["chdir"], [str(self.repo)])
+        self.assertEqual(len(calls["execve"]), 1)
 
     def test_free_main_resume_number(self):
         e = self.make()
@@ -1956,7 +2010,7 @@ class TaskWorktreeStartTest(StartBase):
         self.assertFalse(os.path.exists(self.state))
         tgit(self.repo, "checkout", "-qb", "feat/x")
         code, out, calls = self.task_start("\n", dry_run=True)
-        self.assertIn("would ask; Enter works here (on feat/x)", out)
+        self.assertIn("would ask; Enter would work here (on feat/x)", out)
         self.assertFalse(os.path.exists(self.state))
 
     def merge(self, e, name):

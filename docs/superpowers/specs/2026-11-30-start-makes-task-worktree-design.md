@@ -87,3 +87,18 @@ task worktree. `docs/leads.md` "Where a lead works" and the CHANGELOG follow.
 The exact line wording follows `startout.py` and the 2026-11-29 lines. Tests extend
 `tests/test_start.py` (the prompt with fake stdin and a temp repo). Docs: `docs/leads.md`, `docs/start/`
 if its output changes, the usage map, and `CHANGELOG.md`.
+
+## Review
+
+Code review (2026-11-30, `code-reviewer` and panel pa2e1571: astra, opus, kimi; flash timed out). Fixed: a
+named lead that cannot start is checked from disk before the question, so no task worktree is made for it,
+and `c` never ends in that refusal; the branch is read as a full ref (a tag named `main` made `--short` print
+`heads/main`), and a git failure reads as "a branch bw could not read", not a detached HEAD; a failed
+default-branch read still asks (only a missing `origin/HEAD` skips the question); spaces alone are not Enter;
+`h` works here in both free menus. The protocol now lets a lead work on a non-default branch the user chose,
+asks before a commit on a detached HEAD, and gives a route when there is no `origin/HEAD`.
+
+Left: whether a Codex lead (workspace-write) can commit in a linked worktree, whose git admin dir is under the
+main checkout's `.git/worktrees/` (outside its writable roots); verify on a real Codex run and grant the admin
+dir if needed. The `--tab --dry-run` preview shows the launch file for the original checkout (as for a held
+checkout before this change).
