@@ -8,3 +8,13 @@ refresh stay writable.
 
 KIMI_CODE = ["bin", "config.toml", "tui.toml", "mcp.json", "AGENTS.md", "skills", "plugins", "hooks", "agents"]
 PI_CODE = ["extensions", "settings.json", "models.json", "skills", "prompts", "themes", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md"]
+# A Codex bypass lead's private home (lead/codexhome.py): names that load as code or config. They stay
+# read-only to the lead; bw rewrites config.toml and AGENTS.md at each start. `.env` and
+# `managed_config.toml` load at startup too; `packages` and `bin` hold a Codex install.
+CODEX_LEAD_CODE = ["config.toml", "managed_config.toml", ".env", "AGENTS.md", "AGENTS.override.md", "prompts",
+                   "hooks.json", "hooks", "skills", "rules", "plugins", "packages", "bin", "computer-use"]
+# Codex 0.172 features that act through a process outside the lead's sandbox (a browser, the desktop, a
+# remote plugin, an app connector) or load code bw does not see. A bypass lead runs with each off, and
+# bw checks from inside the sandbox that each stays off.
+CODEX_OUTSIDE_FEATURES = ["computer_use", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
+                          "in_app_browser", "in_app_local_automation", "apps", "plugins", "remote_plugin"]
