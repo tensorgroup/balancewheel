@@ -442,6 +442,16 @@ class Triage(unittest.TestCase):
             cfg.load_config(self.write({"schema_version": 2, "task_worktrees": {"disposable": ["out/"]}}))
         self.assertIn("needs schema_version 3", str(e.exception))
 
+    def test_instructions(self):
+        self.assertEqual(cfg.load_config(self.write({}))["instructions"], {})
+        c = cfg.load_config(self.write({"instructions": {"source": "~/a.md", "targets": {"codex": False, "pi": "~/p.md"}}}))
+        self.assertEqual(c["instructions"], {"source": "~/a.md", "targets": {"codex": False, "pi": "~/p.md"}})
+        for bad in ({"instructions": []}, {"instructions": {"nope": 1}}, {"instructions": {"source": "a\nb"}},
+                    {"instructions": {"targets": {"vim": "/x"}}}, {"instructions": {"targets": {"pi": True}}},
+                    {"instructions": {"source": "CLAUDE.md"}}, {"instructions": {"targets": {"pi": "rel/p.md"}}}):
+            with self.assertRaises(cfg.ConfigError, msg=bad):
+                cfg.load_config(self.write(bad))
+
     def test_the_two_threshold_tables_agree(self):
         sys.path.insert(0, str(HERE.parent))
         from lead import triage as tr

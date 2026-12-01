@@ -3,13 +3,17 @@
 
   bw                                              in a worktree: lead it here (same as bw lead; lead flags
                                                   work too, e.g. bw --use <lead>); elsewhere: bw status
-  bw start [path] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]
-                                                  update bw and the tools, re-verify, pick the lead, then start it:
+  bw start [path] [--use <lead>] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]
+  bw start <lead> [path] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]
+                                                  update bw and the tools, re-verify, pick the lead (or start
+                                                  the lead you name, for this start only: a lead name, one
+                                                  part of it such as neon, or its runtime), then start it:
                                                   in this terminal when you run it there with no path (or a
                                                   path in this worktree); otherwise in a Terminal tab (a
                                                   Ghostty tab with canvas: ghostty, an Orca pane with
                                                   canvas: orca). --tab: always use the canvas
-  bw lead [--use <lead> | --auto]                 start the right lead for this worktree
+  bw lead [--use <lead> [--once] | --auto]        start the right lead for this worktree (--use pins a lead
+                                                  here; --once: this session only, no pin)
   bw status                                       leads, quota, caps, pins, cc-switch checks, and Orca checks when Orca is in use
   bw probe [plan...]                              read quota now (OpenRouter key; Orca for mapped plans; agy
                                                   awaits its shape), one line per plan
@@ -26,6 +30,9 @@
   bw setup cc-switch                              pre-write cc-switch's settings (before its first launch)
   bw setup skills [--check]                       link the user skills from this clone into ~/.claude/skills and ~/.agents/skills
   bw setup commands [--check]                     link bw and bw-statusline from this clone into ~/.local/bin
+  bw setup instructions [--check] [--force]       copy ~/.claude/CLAUDE.md (instructions.source) into each lead
+                                                  runtime's own instructions file, in a block bw start keeps
+                                                  current (--force: replace a hand-edited block, after a backup)
   bw setup claude-pane [--remove]                 install the live pane plugin for Claude Code from this checkout
                                                   (--remove: take out only what this setup added)
   bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"   run one read-only seat (the panel runs seats for you)
@@ -75,7 +82,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from cockpit import server as cockpit_server, views as cockpit_views  # noqa: E402
-from lead import ccswitch, claude_pane, inbox, probes, quota, registry, runner, sandbox, setuplinks, start, status, verify  # noqa: E402
+from lead import ccswitch, claude_pane, inbox, instructions, probes, quota, registry, runner, sandbox, setuplinks, start, status, verify  # noqa: E402
 from lead.guard import AGY_AWAITS, AGY_SPIKE_PASSED, evaluate as guard_eval, install as guard_install, review as guard_review  # noqa: E402
 from lead.guard.review import safe  # noqa: E402
 from lead import improve, live, run_cli, triage_install  # noqa: E402
@@ -165,7 +172,44 @@ def _count(s):
 def cmd_lead(a, config, state):
     for line in lead_nudges(state, os.getcwd(), time.time(), config):
         print(line, file=sys.stderr)
-    return runner.run(config, state, os.getcwd(), use=a.use, auto=a.auto)
+    use = None
+    if a.use is not None:
+        try:
+            use = runner.resolve_lead(config["leads"], a.use)
+        except runner.LeadNameError as e:
+            print(f"bw: {e}", file=sys.stderr)
+            return 2
+    elif a.once:
+        print("bw: --once needs --use <lead>", file=sys.stderr)
+        return 2
+    return runner.run(config, state, os.getcwd(), use=use, auto=a.auto, once=a.once)
+
+
+def start_target(leads, words, use=None, isdir=os.path.isdir, exists=os.path.exists):
+    """(lead or None, path or None) from `bw start`'s words. Two words: a lead, then a path. One word: a
+    path when it has a `/` or is `.`/`..`; else a lead when it names one (refused when a folder of that
+    name is here too); else a path when it exists. Raises runner.LeadNameError with the fix."""
+    if len(words) > 2 or (use is not None and len(words) > 1):
+        raise runner.LeadNameError("give at most a lead and a path")
+    if use is not None:
+        return runner.resolve_lead(leads, use), (words[0] if words else None)
+    if len(words) == 2:
+        return runner.resolve_lead(leads, words[0]), words[1]
+    if not words:
+        return None, None
+    w = words[0]
+    if "/" in w or w in (".", "..") or w.startswith("~"):
+        return None, w
+    try:
+        lead = runner.resolve_lead(leads, w)
+    except runner.LeadNameError as e:
+        if e.unknown and exists(w):
+            return None, w
+        raise
+    if isdir(w):
+        raise runner.LeadNameError(f"{w!r} is both a lead and a folder here; write ./{w} for the folder "
+                                   f"or --use {w} for the lead")
+    return lead, None
 
 
 def cmd_start(a, config, state):
@@ -180,8 +224,13 @@ def cmd_start(a, config, state):
                   "run bw start again", file=sys.stderr)
             sys.exit(1)
 
-    return start.start(config, state, a.path, dry_run=a.dry_run, verify=not a.no_verify, update=not a.no_update,
-                       bw_path=bw, tab=a.tab, self_update=not a.no_self_update, restart=restart)
+    try:  # before any update: a wrong name fails now
+        use, path = start_target(config["leads"], a.words, a.use)
+    except runner.LeadNameError as e:
+        print(f"bw start: {e}", file=sys.stderr)
+        return 2
+    return start.start(config, state, path, dry_run=a.dry_run, verify=not a.no_verify, update=not a.no_update,
+                       bw_path=bw, tab=a.tab, self_update=not a.no_self_update, restart=restart, use=use)
 
 
 def cmd_status(a, config, state):
@@ -519,6 +568,19 @@ def cmd_pack(a, config, state):
 
 
 def cmd_setup(a):
+    if a.what == "instructions":
+        if a.remove:
+            print("bw: --remove applies to bw setup claude-pane only", file=sys.stderr)
+            return 2
+        try:
+            config = load_config()
+        except ConfigError as e:
+            print(f"bw setup: config error: {e}", file=sys.stderr)
+            return 2
+        return instructions.sync(config, state_dir(config), check=a.check, force=a.force)
+    if a.force:
+        print("bw setup: --force applies to instructions only", file=sys.stderr)
+        return 2
     if a.what in ("skills", "commands"):
         if a.remove:
             print("bw: --remove applies to bw setup claude-pane only", file=sys.stderr)
@@ -575,12 +637,14 @@ def main(argv=None):
     ld = sub.add_parser("lead")
     g = ld.add_mutually_exclusive_group()
     g.add_argument("--use"); g.add_argument("--auto", action="store_true")
+    ld.add_argument("--once", action="store_true")
     # bw no longer asks for a rating; --no-rating stays accepted so old aliases do not break
     ld.add_argument("--no-rating", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("status")
     sub.add_parser("registry").add_argument("--print", action="store_true")
     sub.add_parser("probe").add_argument("plans", nargs="*")
-    sa = sub.add_parser("start"); sa.add_argument("path", nargs="?", default=None)
+    sa = sub.add_parser("start"); sa.add_argument("words", nargs="*", metavar="[lead] [path]")
+    sa.add_argument("--use", default=None)
     for flag in ("--dry-run", "--no-update", "--no-self-update", "--no-verify", "--tab"):
         sa.add_argument(flag, action="store_true")
     ib = sub.add_parser("inbox"); ib.add_argument("--project", action="store_true"); ib.add_argument("--all", action="store_true")
@@ -608,8 +672,8 @@ def main(argv=None):
     pk = sub.add_parser("pack"); pks = pk.add_subparsers(dest="sub", required=True)
     pe = pks.add_parser("export"); pe.add_argument("--to", required=True, metavar="DIR")
     pe.add_argument("--dry-run", action="store_true")
-    st = sub.add_parser("setup"); st.add_argument("what", choices=["cc-switch", "skills", "commands", "claude-pane"])
-    st.add_argument("--check", action="store_true")
+    st = sub.add_parser("setup"); st.add_argument("what", choices=["cc-switch", "skills", "commands", "claude-pane", "instructions"])
+    st.add_argument("--check", action="store_true"); st.add_argument("--force", action="store_true")
     st.add_argument("--remove", action="store_true")
     sub.add_parser("seat", add_help=False)  # listed for --help; `bw seat` parses its own argv
     sub.add_parser("panel", add_help=False)  # likewise
@@ -618,7 +682,11 @@ def main(argv=None):
     argv, outside = default_argv(sys.argv[1:] if argv is None else argv, os.getcwd())
     if argv and argv[0] in ("seat", "panel", "run", "live"):
         return _dispatch(argparse.Namespace(cmd=argv[0], rest=argv[1:]))
-    a = ap.parse_args(argv)
+    a, extra = ap.parse_known_args(argv)
+    if extra and a.cmd == "start" and not any(x.startswith("-") for x in extra):
+        a.words += extra  # `bw start neon --tab ~/code/x`: argparse stops the words at the first flag
+    elif extra:
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
     if outside:
         code = _dispatch(a)
         sys.stdout.flush()  # the hint follows the status, also when stdout is a pipe
@@ -647,8 +715,6 @@ def _dispatch(a):
     state = state_dir(config)
     if a.cmd == "guard":
         return cmd_guard(a, config, state)
-    if a.cmd == "lead" and a.use and a.use not in config["leads"]:
-        sys.exit(f"bw: unknown lead {a.use!r}")
     return {"lead": cmd_lead, "start": cmd_start, "status": cmd_status, "cap": cmd_cap, "registry": cmd_registry, "probe": cmd_probe,
             "cockpit": cmd_cockpit,
             "sandbox": cmd_verify, "inbox": cmd_inbox, "answer": cmd_answer, "improve": cmd_improve,

@@ -3,6 +3,9 @@
   "schema_version": 3,
   "canvas": "terminal",
   "claude_pane": true,
+  "instructions": {
+    "source": "~/.claude/CLAUDE.md"
+  },
   "local": {
     "seats": [
       {"name": "my-seat", "model": "<model label>", "match": "my-seat.sh", "metric": "my-seat", "color": "#2dd4bf"}

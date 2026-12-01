@@ -336,7 +336,9 @@ bw: nothing to change yet; the evidence builds as you work
 | Start a second task in a project that already has a lead | `bw start` (in a terminal) | asks once: Enter makes a task worktree (`<repo>.bw/<ID>`) and starts a lead there; bw removes it after its branch is merged ([details](docs/leads.md)) |
 | See plans, leads, and asks | `bw status` | plans, worktrees, leads, inbox, guard |
 | Answer a lead's question | `bw inbox`, then `bw answer <id> "<text>"` | the open asks; then `… tell it to look`: tell the lead to read its inbox |
+| Start with a given lead, this time only | `bw start <lead>` (for example `bw start neon`, `bw start codex`) | the same sections; the lead line says `named at bw start, for this start only` |
 | Use a different lead here | `bw lead --use <lead>` (undo: `bw lead --auto`) | that lead starts here; a change from the profile order is logged |
+| Give every lead your own instructions | `bw setup instructions` | one line per runtime file: `added to`, `refreshed in`, or `is current`; `bw start` keeps it current |
 | Record that a plan ran out | `bw cap <plan>` | `bw: <plan> capped until …`; the running lead switches at the next check |
 | Check the seats | `bw seat list` | one line per seat: `verified=`, `capped=` |
 | Re-test a seat after an upgrade | `bw seat verify <id>` | `bw: recorded a seat pass for …` |
@@ -512,6 +514,7 @@ is a liability. In the reference setup the paths are:
 | `~/.claude/state/` | metrics JSONL, session tables, seat agent dirs, dashboard | creates; grows. The directory is not backed up wholesale — dashboards and indexes rebuild, and seat agent dirs hold credentials — but **the metrics log inside it is**, resolved from your config's `metrics_log`. It is the one thing here you cannot regenerate |
 | `~/.codex/config.toml`, `~/.codex/review.config.toml` | default profile, read-only review profile | edits / creates |
 | `~/.pi/agent/settings.json`, `~/.pi/agent/models.json` | pi defaults and model pins | edits — *only if pi runs from its default agent dir; the reference setup gives each pi seat its own agent dir under the state dir, so these stay untouched there* |
+| `~/.codex/AGENTS.md`, `~/.pi/agent/AGENTS.md`, `~/.kimi-code/AGENTS.md`, `~/.gemini/GEMINI.md` | each lead runtime's own user instructions | `bw setup instructions` adds a marked block copied from `~/.claude/CLAUDE.md` (backs the file up first; text outside the block stays yours); `bw start` keeps the block current |
 | `~/.config/git/ignore` | tool-litter patterns | appends |
 | `~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.gemini/config/hooks.json`, `~/.kimi-code/config.toml`, `~/.pi/agent/extensions` | vendor hook config | *nothing* — listed because [Orca](docs/orca.md), an optional canvas, adds its status hooks here (and to the Claude Code settings and Codex config above, plus pi extensions) on first launch; back up before installing it |
 | `~/.cc-switch/settings.json` | [cc-switch](docs/stack.md)'s settings (usage view; optional) | creates, only when absent, before its first launch (`bw setup cc-switch`); refuses to overwrite a file that differs |

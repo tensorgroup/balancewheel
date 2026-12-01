@@ -1,6 +1,6 @@
 """Drive lead.runner.run with fake adapters (tests only).
 
-argv: run_runner.py <config.json> <worktree> [--use LEAD] [--auto] [--contained-by-bw RUNTIME]
+argv: run_runner.py <config.json> <worktree> [--use LEAD] [--once] [--auto] [--contained-by-bw RUNTIME]
                     [--guard RUNTIME [--no-hook] [--no-spike]] [--fail-after-launch] [--no-client] [--fail-in-poll]
                     [--verified] [--fail-in-caps] [--probe-lock-in-verify] [--orca-payload FILE] [--orca-raise]
                     [--count-refresh] [--prompt-file] [--missing-binary RUNTIME]
@@ -52,6 +52,7 @@ os.environ.setdefault("BW_CLAUDE_CMD", json.dumps([sys.executable, str(HERE / "f
 os.environ.setdefault("FAKE_CLAUDE_LOG", os.path.join(os.environ["FAKE_OUT"], "claude-calls.jsonl"))
 use = args[args.index("--use") + 1] if "--use" in args else None
 auto = "--auto" in args
+once = "--once" in args
 bw_rt = args[args.index("--contained-by-bw") + 1] if "--contained-by-bw" in args else None
 guard_rt = args[args.index("--guard") + 1] if "--guard" in args else None
 missing_rt = args[args.index("--missing-binary") + 1] if "--missing-binary" in args else None
@@ -217,5 +218,5 @@ def fake_run(argv, timeout, **kw):
         return Result(0, f.read(), "", False)
 
 
-sys.exit(runner.run(config, config["state_dir"], worktree, use=use, auto=auto,
+sys.exit(runner.run(config, config["state_dir"], worktree, use=use, auto=auto, once=once,
                     adapters=adapters, backend="sandbox-exec", run=fake_run))

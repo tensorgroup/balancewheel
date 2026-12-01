@@ -107,7 +107,7 @@ class DefaultCommand(Case):
             self.bw.main(["--help"])
         self.assertEqual(e.exception.code, 0)
         self.assertIn("\n  bw seat verify [<id>...] [--all]", out.getvalue())
-        self.assertIn("\n  bw lead [--use <lead> | --auto]", out.getvalue())
+        self.assertIn("\n  bw lead [--use <lead> [--once] | --auto]", out.getvalue())
 
     def test_run_skips_the_config_exit(self):
         self.cfg.write_text("{ broken")

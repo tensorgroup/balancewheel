@@ -1,6 +1,7 @@
 // docs/usage-map/infra.js — the hand-written layer of the Balancewheel usage map.
 // Written 2026-11-22 against the README, docs/architecture.md, docs/roadmap.md and the code.
 // Updated 2026-11-24: seats/ shipped as the bw seat runner, so the Planned box became Seat runner.
+// Updated 2026-11-30: bw start <lead> (one-run lead), bw lead --once, and lead/instructions.py (bw setup instructions).
 // Updated 2026-11-27: the live pane (shipped): bw run, bw live, and the Claude Code plugin; a journey for a wrapped local seat.
 // Updated 2026-11-27: the setup journey logs the seats in (bw seat login kimi) before it attack-tests them.
 // Updated 2026-11-28: the install journey starts with the agent sentence; the pack journey ends with a signed tag.
@@ -125,8 +126,8 @@ window.USAGE_MAP_INFRA = {
       desc: 'A profile orders a project\'s leads. bw lead runs one locked session per worktree. When the current lead\'s plan is capped, bw stops it, writes a handoff, and starts the next eligible lead; the preferred lead returns after its plan resets. It never switches mid-turn for a plan that is merely low.',
       files: ['lead/runner.py', 'lead/rotation.py'],
       nodes: [
-        { id: 'bwstart', title: 'bw start', sub: 'Update, re-verify, read quota, open the lead', usage: 'bw start [path]', files: ['lead/start.py', 'lead/updates.py'] },
-        { id: 'runner', title: 'bw lead', sub: 'One locked lead session per worktree', usage: 'bw lead [--use <lead> | --auto]', files: ['lead/runner.py', 'lead/locks.py'] },
+        { id: 'bwstart', title: 'bw start', sub: 'Update, re-verify, read quota, open the lead', usage: 'bw start [path]\nbw start <lead> [path]', files: ['lead/start.py', 'lead/updates.py', 'lead/instructions.py'] },
+        { id: 'runner', title: 'bw lead', sub: 'One locked lead session per worktree', usage: 'bw lead [--use <lead> [--once] | --auto]', files: ['lead/runner.py', 'lead/locks.py'] },
         { id: 'worktree', title: 'Worktree', sub: 'Where the lead writes; one lead at a time', desc: 'A git worktree resolves to its repository and profile. A lock the lead holds keeps a second writable agent out. For a second task, bw start makes a task worktree (<repo>.bw/<ID>), and removes it after its branch is merged.', files: ['lead/projects.py'] },
         { id: 'rotation', title: 'Rotation', sub: 'Pure choice from quota, caps and time', files: ['lead/rotation.py'] },
         { id: 'quota', title: 'Quota sources', sub: 'statusline · probe · cli · Orca', usage: 'bw probe [plan...]\nbw cap <plan> [--resets-at <epoch>]',

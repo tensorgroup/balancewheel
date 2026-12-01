@@ -52,7 +52,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import bgchecks, handoff, selfupdate, startview
-from . import ccswitch, checks, inbox, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
+from . import ccswitch, checks, inbox, instructions, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
 from .status import orca_checks
 from .locks import NON_RUNTIME_TOOLS, runtime_tools, tool_runtime
 from .paths import ROOT, read_json, write_json_atomic
@@ -98,16 +98,21 @@ def _passed(env):
     return [(k, os.path.abspath(os.path.expanduser(env[k]))) for k in PASSED_ENV if env.get(k)]
 
 
-def _lead_command(bw, env):
+def _lead_args(use):
+    """`bw lead`'s arguments: a lead named at `bw start` leads this session only (no pin is written)."""
+    return ["lead", f"--use={use}", "--once"] if use else ["lead"]  # one word: a name may start with "-"
+
+
+def _lead_command(bw, env, use=None):
     assignments = [f"{k}={v}" for k, v in _passed(env)]
-    return shlex.join(["env", *assignments, bw, "lead"])
+    return shlex.join(["env", *assignments, bw, *_lead_args(use)])
 
 
-def _command_file(state, project, bw, env):
+def _command_file(state, project, bw, env, use=None):
     path = os.path.join(state, "start", f"{project.worktree_key}.command")
     lines = ["#!/bin/sh"]
     lines += [f"export {k}={shlex.quote(v)}" for k, v in _passed(env)]
-    lines += [f"cd {shlex.quote(project.worktree)} || exit 1", f"exec {shlex.quote(bw)} lead"]
+    lines += [f"cd {shlex.quote(project.worktree)} || exit 1", f"exec {shlex.join([bw, *_lead_args(use)])}"]
     return path, "\n".join(lines) + "\n"
 
 
@@ -182,7 +187,7 @@ def _tool_plan_line(name, tcfg, update):
 
 
 KIND_WORDS = {"containment": "sandbox", "guard": "guard"}
-LEAD_REASONS = {"pinned": "pinned to this worktree", "order": "first in the profile's lead order",
+LEAD_REASONS = {"chosen": "named at bw start, for this start only", "pinned": "pinned to this worktree", "order": "first in the profile's lead order",
                 "capped": "an earlier lead's plan is capped", "quota-low": "an earlier lead's quota is low",
                 "pool-full": "an earlier lead is in a full quota pool"}
 
@@ -434,14 +439,16 @@ def _second_task(config, state, project, run, rep, stdin, offerable, now, bw):
 def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=False, verify=True, update=True,
           bw_path=None, env=os.environ, fetch=probes._fetch, clock=None, stdin=None, tty=None, width=None,
           cwd=None, chdir=os.chdir, execve=os.execve, foreground=_foreground, tab=False, self_update=False,
-          restart=None) -> int:
+          restart=None, use=None) -> int:
     """`clock` (default time.time; a fixed `now` freezes it) is read at the start (quota and the lead
     decision, before the updates and checks), again for the second decision after the front checks,
     and again before the registry.
     `tty` (default: `out` is a terminal) picks the sectioned layout; `width` its line width.
     With stdin and stdout on a terminal and the target the worktree of `cwd` (default: the current
     directory) and `tab` is not set, the lead starts in this process (`chdir`, then `execve`, as the last step) instead of
-    in a new tab."""
+    in a new tab.
+    `use`: a lead the user named (`bw start <lead>`), used in place of this worktree's pin for this start
+    and passed to `bw lead --use <lead> --once`; no pin is written."""
     if clock is None:
         clock = time.time if now is None else (lambda: now)
     now = clock()
@@ -468,7 +475,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     runtimes = verifymod.lead_runtimes(config)
     rt_tool = runtime_tools(config)
     tools = orca.active_tools(config)
-    plans = rotation.plans_touched(config, profile, runner.read_pin(state, project.worktree_key))
+    plans = rotation.plans_touched(config, profile, use or runner.read_pin(state, project.worktree_key))
     stdin = stdin or sys.stdin
     # `here` is decided on the target the user named: after a swap to a task worktree it stays as it was.
     # The current directory's worktree (a path inside it counts), resolved once: for `here` and the sweep.
@@ -481,7 +488,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     bw_root = os.path.dirname(os.path.dirname(bw))
     if dry_run:
         return _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, run, now, update, verify,
-                        bw, env, rep, here, bw_root if self_update else None, offerable=offerable)
+                        bw, env, rep, here, bw_root if self_update else None, offerable=offerable, use=use)
     if not restarted:  # a restarted bw start goes on under the header its first run printed
         rep.header(project.worktree)
     if update and self_update and (config.get("updates") or {}).get("self_update", True):
@@ -495,7 +502,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         return code
     if project is not target:  # the pin was copied first: plans_touched reads the new key's pin
         profile = (config.get("profiles") or {}).get(project.profile) or {}
-        plans = rotation.plans_touched(config, profile, runner.read_pin(state, project.worktree_key))
+        plans = rotation.plans_touched(config, profile, use or runner.read_pin(state, project.worktree_key))
     # A cwd that could not be resolved skips the sweep: it might be a task worktree a shell is in.
     swept = [] if cwd_skip is None else taskworktree.sweep(state, project, run, now, config,
                                                            {project.worktree, target.worktree} | cwd_skip)
@@ -512,7 +519,11 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         rep.begin("Updates")
     started = now
     later = _Later()  # the Quota lines print after the checks, in both layouts, as they always did
-    decision, quota_rows = _refresh_and_decide(config, state, project, profile, plans, run, fetch, env, now, later)
+    decision, quota_rows = _refresh_and_decide(config, state, project, profile, plans, run, fetch, env, now, later, use)
+    if use and decision.lead != use:  # refused before any update or check: no other lead's work is done
+        later.replay(rep)
+        rep.bad("Lead", _refusal(use, decision))
+        return 1
     lead_rt = config["leads"][decision.lead]["runtime"] if decision.lead else None
     back = [rt for rt in runtimes if verify and lead_rt and rt != lead_rt and verifymod.items_for_runtime(config, rt)]
     all_runtimes, runtimes = runtimes, [rt for rt in runtimes if rt not in back]
@@ -586,7 +597,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         # The decision again, on what is on disk now: `bw lead` decides once more in a moment, and a cap
         # that came or went during the updates and checks can change it. A lead on a runtime sent to the
         # background would then be refused; check that runtime here too.
-        decision, quota_rows = _redecide(config, state, project, profile, plans, clock(), decision, quota_rows, later)
+        decision, quota_rows = _redecide(config, state, project, profile, plans, clock(), decision, quota_rows, later, use)
         moved = config["leads"][decision.lead]["runtime"] if decision.lead else None
         if moved in back:
             back.remove(moved)
@@ -631,9 +642,12 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         except Exception as e:  # never the start's end, and never the exception's text
             rep.bad("Also", f"guard review offer: failed to run ({type(e).__name__})")
 
+    # the instructions copies are refreshed before a lead can read them; their lines print with the checks
+    instruction_lines = instructions.refresh(config, state, env=env, now=now)
+
     # 6. the workspace
     code, launch = _workspace(state, project, run, bw, env, rep, orca.canvas(config), decision, here, chdir, execve,
-                              open_lead=mode != "checks")
+                              open_lead=mode != "checks", use=use)
     rep.end("Lead")
 
     # 7. the seats, in the background (a tab is already open by now; with the lead to start here, the check
@@ -646,7 +660,8 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         rep.line("Also", line)
     rep.line("Also", "cockpit: run `bw cockpit` to see all of this in a browser")
     orca_lines = checks.marked("orca", orca_checks(state, run)) if orca.in_use(config) else []
-    for state_, text in orca_lines + checks.marked("cc-switch", ccswitch.check_settings()):
+    for state_, text in orca_lines + checks.marked("cc-switch", ccswitch.check_settings()) \
+            + instruction_lines:
         (rep.bad if state_ == "warn" else rep.line)("Also", text)  # only a warning is a failure
     registry_line[0]("Also", registry_line[1])
     for w in config.get("warnings", []):
@@ -706,7 +721,7 @@ def _seats(config, state, verify, bw, rep, env):
     rep.line("Also", f"seats: checking in the background. Log: {log}" if started else "seats: a verify is already running")
 
 
-def _quota_and_lead(config, state, project, profile, plans, now, rep):
+def _quota_and_lead(config, state, project, profile, plans, now, rep, use=None):
     """Print the plans' quota; return the lead decision (printed by `_announce`, once the lead is certain)."""
     snaps = quota.read_quota(state, config, now)
     rot = config.get("rotation") or {}
@@ -719,8 +734,10 @@ def _quota_and_lead(config, state, project, profile, plans, now, rep):
         summary.append((p, _summary_quota(snaps.get(p), pcfg)))
     rep.rows("Quota", rows, "quota")
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5), include_expired=True)
-    pinned = runner.read_pin(state, project.worktree_key)
+    pinned = use or runner.read_pin(state, project.worktree_key)
     d = decide(profile, config["leads"], rot, None, pinned, snaps, caps, now, "start")
+    if use and d.reason == "pinned":
+        d = d._replace(reason="chosen")
     return d._replace(reason=_lead_reason(d, profile)), rows  # words from here on
 
 
@@ -733,11 +750,11 @@ def _lead_running(state, project):
         os.close(lock.fd)
 
 
-def _redecide(config, state, project, profile, plans, now, decision, quota_rows, later):
+def _redecide(config, state, project, profile, plans, now, decision, quota_rows, later, use=None):
     """The lead decision again from the files on disk (no probe: bw lead refreshes its own). When it
     changed, its Quota and decision lines replace the first ones."""
     trial = _Later()
-    d2, rows2 = _quota_and_lead(config, state, project, profile, plans, now, trial)
+    d2, rows2 = _quota_and_lead(config, state, project, profile, plans, now, trial, use)
     if d2.lead == decision.lead:
         return decision, quota_rows
     later.calls = [c for c in later.calls if c[0] != "rows"] + [c for c in trial.calls if c[0] == "rows"]
@@ -762,7 +779,7 @@ class _Later:
         self.calls = []
 
 
-def _refresh_and_decide(config, state, project, profile, plans, run, fetch, env, now, rep):
+def _refresh_and_decide(config, state, project, profile, plans, run, fetch, env, now, rep, use=None):
     """Step 4 before the checks: refresh quota (probes, one Orca read; expired caps cleared), print its
     lines (held until Checks ends), and decide the lead. -> (decision, the quota rows)."""
     orca_version = orca.app_version() if orca.in_use(config) else None
@@ -773,7 +790,7 @@ def _refresh_and_decide(config, state, project, profile, plans, run, fetch, env,
         refreshed = {"notes": [f"quota refresh failed ({type(e).__name__}); deciding on what is on disk"]}
     for line in refreshed["notes"]:
         rep.line("Quota", line)
-    return _quota_and_lead(config, state, project, profile, plans, now, rep)
+    return _quota_and_lead(config, state, project, profile, plans, now, rep, use)
 
 
 TASK_LINE = ("This is a bw task worktree on branch {branch}. bw removes it after the branch is merged into the "
@@ -842,6 +859,11 @@ def _pane_line(rep, config, lead):
                          "(an unsafe bw checkout uninstalls the pane)")
 
 
+def _refusal(use, d):
+    return (f"{use} cannot start now ({d.notice or 'not available'}); no other lead starts. "
+            f"Run bw start without a lead to rotate")
+
+
 def _announce(rep, d, here=False):
     """The lead decision's lines (the Lead section opens here). `here`: the lead starts in this terminal."""
     if d.notice:
@@ -853,7 +875,7 @@ def _announce(rep, d, here=False):
         rep.bad("Lead", f"no lead would start — {d.notice or 'no lead available'}")
 
 
-def _start_here(project, bw, env, rep, chdir, execve):
+def _start_here(project, bw, env, rep, chdir, execve, use=None):
     """The step that replaces this process with the lead: what the .command file does (`cd`, the
     exported config and state dir, `exec bw lead`). It returns only when `execve` does (a test's)
     or fails."""
@@ -861,10 +883,10 @@ def _start_here(project, bw, env, rep, chdir, execve):
         # Everything that reads the current directory comes before the chdir: a relative
         # BALANCEWHEEL_CONFIG or BW_STATE_DIR means the directory the user typed `bw start` in.
         lead_env = {**os.environ, **dict(_passed(env))}
-        by_hand = f"cd {shlex.quote(project.worktree)} && {_lead_command(bw, env)}"
+        by_hand = f"cd {shlex.quote(project.worktree)} && {_lead_command(bw, env, use)}"
         try:
             chdir(project.worktree)
-            execve(bw, [bw, "lead"], lead_env)
+            execve(bw, [bw, *_lead_args(use)], lead_env)
         except OSError as e:
             rep.bad("Also", f"could not start the lead here ({type(e).__name__}); run it yourself: {by_hand}", raw=True)
             return 1
@@ -873,7 +895,7 @@ def _start_here(project, bw, env, rep, chdir, execve):
 
 
 def _workspace(state, project, run, bw, env, rep, canvas, decision, here=False, chdir=os.chdir, execve=os.execve,
-               open_lead=True):
+               open_lead=True, use=None):
     """Open the worktree. -> (exit code, the launch step when the lead starts in this terminal, else None).
     `open_lead` False (the user chose the checks only): nothing opens and nothing prints, even when the
     lead that held the lock has ended meanwhile."""
@@ -886,15 +908,18 @@ def _workspace(state, project, run, bw, env, rep, canvas, decision, here=False, 
             return 0, None
     finally:
         os.close(lock.fd)  # closing releases the flock taken just to test it
+    if use and decision.lead != use:  # the decision after the checks: the named lead cannot start now
+        rep.bad("Lead", _refusal(use, decision))
+        return 1, None
     _announce(rep, decision, here)
     if here:
-        return 0, _start_here(project, bw, env, rep, chdir, execve)
-    code = _open_tab(state, project, run, bw, env, rep, canvas)
+        return 0, _start_here(project, bw, env, rep, chdir, execve, use)
+    code = _open_tab(state, project, run, bw, env, rep, canvas, use)
     return code, None
 
 
-def _open_tab(state, project, run, bw, env, rep, canvas):
-    cmd = _lead_command(bw, env)
+def _open_tab(state, project, run, bw, env, rep, canvas, use=None):
+    cmd = _lead_command(bw, env, use)
     if canvas == "orca":
         up, why = orca.running(run)
         if up:
@@ -905,7 +930,7 @@ def _open_tab(state, project, run, bw, env, rep, canvas):
             rep.bad("Lead", f"orca terminal create failed ({'timed out' if r.timed_out else _detail(r)}); opening a Terminal tab instead")
         else:
             rep.line("Lead", f"orca: {why}; opening a Terminal tab")
-    path, content = _command_file(state, project, bw, env)
+    path, content = _command_file(state, project, bw, env, use)
     _write_command_file(path, content)
     if canvas == "ghostty":
         r = run(_ghostty_argv(path, project.worktree), GHOSTTY_TIMEOUT_S)
@@ -970,7 +995,7 @@ def _dry_offer(state, project, run, now):
 
 
 def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, run, now, update, verify, bw, env, rep,
-             here=False, bw_root=None, offerable=False):
+             here=False, bw_root=None, offerable=False, use=None):
     rep.header(project.worktree, dry_profile=project.profile)
     if update and bw_root and (config.get("updates") or {}).get("self_update", True):
         rep.line("Updates", f"would update bw: {shlex.join(selfupdate.pull_argv(bw_root))} (only when its checkout "
@@ -982,7 +1007,7 @@ def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, r
     later = _Later()  # the decision comes first, as in a real start; its Quota lines print after Checks
     for p in plans:
         later.line("Quota", f"would read quota for plan {p}")
-    decision, _ = _quota_and_lead(config, state, project, profile, plans, now, later)
+    decision, _ = _quota_and_lead(config, state, project, profile, plans, now, later, use)
     lead_rt = config["leads"][decision.lead]["runtime"] if decision.lead else None
     for rt in runtimes:
         kinds = [KIND_WORDS.get(k, k) for k, _ in verifymod.items_for_runtime(config, rt)]
@@ -991,19 +1016,22 @@ def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, r
                  + (" (--no-verify: a changed key stays pending)" if kinds and not verify else "")
                  + (" in the background (not the lead's runtime)" if bg else ""))
     later.replay(rep)
+    if use and decision.lead != use:
+        rep.bad("Lead", "would refuse: " + _refusal(use, decision))
+        return 1
     if offerable and not taskworktree.lock_free(state, project.worktree_key):
         for text, raw in _dry_offer(state, project, run, now):
             rep.line("Lead", text, raw=raw)
     _announce(rep, decision)
     _pane_line(rep, config, decision.lead)
-    cmd = _lead_command(bw, env)
+    cmd = _lead_command(bw, env, use)
     up, why = orca.running(run) if orca.canvas(config) == "orca" and not here else (False, None)
     if here:
         rep.line("Lead", f"would start the lead here: {cmd}", raw=True)
     elif up:
         rep.line("Lead", f"would run: {shlex.join(_orca_argv(project, cmd))}", raw=True)
     else:
-        path, content = _command_file(state, project, bw, env)
+        path, content = _command_file(state, project, bw, env, use)
         rep.line("Lead", f"orca: {why}; would write {path}:" if why else f"would write {path}:")
         for line in content.splitlines():
             rep.detail("Lead", line)

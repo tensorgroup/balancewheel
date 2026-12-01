@@ -10,6 +10,7 @@
      `bw seat login kimi`, a one-time login on a terminal, after the token step).
      Terminal output on this page is copied from real runs of bw on the example config;
      the panel, the timeline, and the scoreboard are illustrations with synthetic data.
+     Updated 2026-11-30: two cheat-sheet rows (bw start <lead>, bw setup instructions).
      Updated 2026-11-28: the Quick start leads with the sentence to give your agent; the manual steps moved into a "Do it by hand" panel.
      The tokens go in the OS keychain or a mode-600 file that the shell profile reads; the dry run output
      was recaptured after the merge of main (the quota column fits the longest plan name). -->
@@ -678,7 +679,9 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
     ['Update, check, and start a project', 'bw start (inside the project) or bw start ~/code/my-project', 'Sections for updates, checks, quota, and the lead. With no path in a terminal: the lead starts in this terminal. With a path: "opened a Terminal tab". --tab forces the tab.'],
     ['See plans, leads, and asks', 'bw status', 'Plans, worktrees, leads, inbox, and guard.'],
     ['Answer a lead', 'bw inbox\nbw answer <id> "<text>"', 'The open asks. Then tell the lead to read its inbox.'],
+    ['Start with a given lead, once', 'bw start neon\nbw start codex ~/code/my-project', 'The lead you name (a lead name, one part of it, or its runtime) starts for this start only. The next bw start rotates again.'],
     ['Use another lead here', 'bw lead --use <lead>', 'Undo with bw lead --auto.'],
+    ['Same instructions for every lead', 'bw setup instructions', 'Copies ~/.claude/CLAUDE.md into each lead runtime\'s own file. bw start keeps it current.'],
     ['Record a capped plan', 'bw cap <plan>', '"bw: <plan> capped until …". For leads that do not report usage.'],
     ['Check the seats', 'bw seat list', 'One line per seat: verified=, capped=.'],
     ['Re-test after an upgrade', 'bw seat verify', '"bw: recorded a seat pass for …" per seat.'],
