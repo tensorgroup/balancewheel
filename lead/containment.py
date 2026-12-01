@@ -50,7 +50,7 @@ def _shas(paths):
     return h.hexdigest()[:16]
 
 
-def verification_key(runtime, version_argv, backend, run=proc.run, ports=None, grants=()):
+def verification_key(runtime, version_argv, backend, run=proc.run, ports=None, grants=None):
     """`ports`: the denied ports (`sandbox.denied_ports(config)`); None means the defaults. `grants`: the
     runtime's verify flags for the lead (what the attack granted), so a pass names the grants it attacked;
     the attack scripts are in the key too."""
@@ -63,8 +63,8 @@ def verification_key(runtime, version_argv, backend, run=proc.run, ports=None, g
             "adapter_sha": _sha(os.path.join(HERE, "runtimes.py")),
             "codepaths_sha": _sha(os.path.join(HERE, "codepaths.py")),
             "denied_ports": sorted(sandbox.denied_ports() if ports is None else ports),
-            "attack_sha": _shas(ATTACK_SCRIPTS),
-            "grants_sha": hashlib.sha256(json.dumps(list(grants)).encode()).hexdigest()[:16]}
+            **({} if grants is None else {"attack_sha": _shas(ATTACK_SCRIPTS),
+                                          "grants_sha": hashlib.sha256(json.dumps(list(grants)).encode()).hexdigest()[:16]})}
 
 
 def _manifest(path, seen=()):

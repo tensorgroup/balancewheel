@@ -87,13 +87,15 @@ def check(config, state, project, lead, backend, run=proc.run, user_codex_home=N
         if still:
             raise NotReady(f"codex MCP server {still[0]} could not be turned off; a Codex bypass lead runs with "
                            "no MCP servers")
-        on = []
+        seen = {}
         for line in codex(off, "features", "list").splitlines():
             parts = line.split()
-            if len(parts) >= 3 and parts[0] in CODEX_OUTSIDE_FEATURES and parts[-1] == "true":
-                on.append(parts[0])
-        if on:
-            raise NotReady(f"codex feature {on[0]} is still on; it acts outside the lead's sandbox")
+            if len(parts) >= 3 and parts[0] in CODEX_OUTSIDE_FEATURES:
+                seen[parts[0]] = parts[-1]
+        for f in CODEX_OUTSIDE_FEATURES:  # fail closed: each one listed, and off
+            if seen.get(f) != "false":
+                why = "is still on" if seen.get(f) == "true" else "is not listed as off"
+                raise NotReady(f"codex feature {f} {why}; it acts outside the lead's sandbox")
         return off
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

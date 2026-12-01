@@ -197,7 +197,8 @@ class CodexBypassAdapter(unittest.TestCase):
         self.assertEqual(g.write, [home])
         self.assertIn(os.path.join(home, "config.toml"), g.deny_write)
         self.assertIn(os.path.join(home, "packages"), g.deny_write)
-        self.assertIn("/w/.codex/config.toml", g.deny_write)
+        self.assertIn("/w/.codex", g.deny_write)
+        self.assertIn("/w/.agents", g.deny_write)
         self.assertEqual(g.env["CODEX_HOME"], home)
         self.assertFalse(g.private_home)
 
@@ -214,6 +215,23 @@ class CodexBypassAdapter(unittest.TestCase):
         flags = runtimes.verify_flags_for(runtimes.ADAPTERS["codex"], self.LEAD, "/s")
         self.assertIn("--write", flags)
         self.assertIn("--deny-write", flags)
+
+
+class CodexInstallAndDaemon(unittest.TestCase):
+    def test_install_root_holding_the_user_codex_home_refuses(self):
+        import tempfile
+        from unittest import mock as m
+        home = os.path.realpath(tempfile.mkdtemp())
+        with m.patch.dict(os.environ, {"CODEX_HOME": os.path.join(home, ".codex")}), \
+                m.patch("seats.grants._install_reads", return_value=[home]):
+            with self.assertRaises(ValueError):
+                runtimes._codex_install_reads()
+
+    def test_every_lead_profile_denies_the_codex_daemon_sockets(self):
+        from lead import sandbox
+        rules = " ".join(sandbox.canvas_denies([]))
+        self.assertIn(".codex/app-server-daemon", rules)
+        self.assertIn("unix-socket", rules)
 
 if __name__ == "__main__":
     unittest.main()

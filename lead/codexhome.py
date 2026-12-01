@@ -32,9 +32,11 @@ def has_login(state):
     return os.path.isfile(p) and not os.path.islink(p)
 
 
-def config_text(worktree):
-    lines = ["# Written by bw at each start of a Codex bypass lead; an edit here does not last.", "",
-             f"[projects.{json.dumps(worktree, ensure_ascii=False)}]", 'trust_level = "trusted"', "", "[features]"]
+def config_text(worktree=None):
+    lines = ["# Written by bw at each start of a Codex bypass lead; an edit here does not last.", ""]
+    if worktree:
+        lines += [f"[projects.{json.dumps(worktree, ensure_ascii=False)}]", 'trust_level = "trusted"', ""]
+    lines += ["[features]"]
     lines += [f"{f} = false" for f in codepaths.CODEX_OUTSIDE_FEATURES]
     return "\n".join(lines) + "\n"
 
@@ -47,9 +49,10 @@ def _user_agents(user_codex_home):
         return f.read()
 
 
-def seed(state, user_codex_home, worktree):
-    """Make the home (0700) and write its config, and the user's AGENTS.md when present. Raises
-    seats.verify.Tampered when a link or a non-regular file is in the way."""
+def seed(state, user_codex_home, worktree=None):
+    """Make the home (0700), remove every other code name in it (a lead could have moved the home away
+    and made a new one with planted files), and write its config, and the user's AGENTS.md when present.
+    Raises seats.verify.Tampered when a link or a non-regular file is in the way."""
     from seats import seed as seedmod  # late: seats imports lead modules
     fd = seedmod.open_dir(state, PARTS)
     try:
@@ -57,6 +60,11 @@ def seed(state, user_codex_home, worktree):
         agents = _user_agents(user_codex_home)
         if agents is not None:
             files["AGENTS.md"] = agents
+        for name in codepaths.CODEX_LEAD_CODE:  # bw's own files too: a planted link is unlinked, not followed
+            try:
+                seedmod.remove_at(fd, name)
+            except FileNotFoundError:
+                pass
         seedmod.write_seeds(state, SEED_NAME, home(state), files, home_fd=fd)
     finally:
         os.close(fd)

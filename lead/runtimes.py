@@ -94,7 +94,9 @@ def verify_flags_for(adapter, lead, state):
 
 # ---- codex bypass: under bw sandbox, Codex's own sandbox and approvals off, a private Codex home ----
 CODEX_CA_BUNDLE = "/etc/ssl/cert.pem"  # codex under a Seatbelt sandbox cannot load the macOS root store
-CODEX_PROJECT_CODE = [".codex/config.toml", ".codex/hooks.json", ".codex/skills", ".codex/rules", ".codex/agents"]
+# The worktree's Codex config dirs stay read-only to a bypass lead, whole: the user's own Codex loads them
+# later, outside any sandbox, and a write of the dir node (a rename) would get around a deny on its files.
+CODEX_PROJECT_CODE = [".codex", ".agents"]
 
 
 def _codex_bypass(lead):
@@ -110,8 +112,16 @@ def _codex_env(state):
 
 
 def _codex_install_reads():
+    """Codex's install root, read only, unless it holds the user's Codex home (an install under
+    `~/.codex/bin` would make the user's login readable): then the lead does not start."""
     from seats.grants import _install_reads  # late: seats imports lead modules
-    return _install_reads(["codex"], os.path.expanduser("~"), [])
+    user_home = _real(os.environ.get("CODEX_HOME") or "~/.codex")
+    reads = _install_reads(["codex"], os.path.expanduser("~"), [])
+    for r in reads:
+        if user_home == r or user_home.startswith(r.rstrip("/") + "/"):
+            raise ValueError(f"Codex is installed in {r}, which holds your own Codex home; a Codex bypass lead "
+                             "would read your login. Install Codex elsewhere, or keep this lead native")
+    return reads
 
 
 def _codex_grants(lead, client_dir=None, state=None, worktree=None):
@@ -134,7 +144,9 @@ def _codex_verify_flags(lead, state=None):
     g = _codex_grants(lead, state=state)
     out = [a for p in g.read for a in ("--read", p)] + [a for p in g.write for a in ("--write", p)]
     out += [a for p in g.deny_write for a in ("--deny-write", p)]
-    return out + [a for k, v in sorted(g.env.items()) for a in ("--env", f"{k}={v}")]
+    # CODEX_HOME only: the shell lead needs no CA bundle, and an env that depends on the caller's
+    # shell would change the key between a verify and a start.
+    return out + ["--env", f"CODEX_HOME={g.env['CODEX_HOME']}"]
 
 
 def autonomy_flags(runtime, lead, client_dir):

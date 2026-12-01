@@ -115,12 +115,15 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
         return False, f"bw: {runtime} is not a known runtime"
     _, lead = _bw_lead(config, runtime, lead_name)
     if not lead:
-        which = f"lead {lead_name}" if lead_name else f"no lead of runtime {runtime}"
-        return False, (f"bw: {which} is not contained by bw" if lead_name else f"bw: {which} is contained by bw")
+        return False, (f"bw: lead {lead_name} is not contained by bw" if lead_name
+                       else f"bw: no {runtime} lead is contained by bw")
     which = sandbox.backend()
     ports = sandbox.denied_ports(config)
     script = os.path.join(ROOT, "tests", "attack", "lead_containment.sh")
     deny = [a for p in ports for a in ("--deny-port", str(p))]
+    if lead.get("runtime") == "codex" and runtimes.bypass_by_bw(lead):  # its home must exist, as at a start
+        from . import codexhome
+        codexhome.seed(state, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
     flags = runtimes.verify_flags_for(ad, lead, state)
     argv = [script, "--backend", which, *deny, *flags, "--", *ad.verify_argv(lead)]
     def real_key():

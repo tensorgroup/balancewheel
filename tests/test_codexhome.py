@@ -48,9 +48,24 @@ class CodexHome(unittest.TestCase):
         cfg = Path(codexhome.home(self.state), "config.toml")
         target = Path(self.user, "victim.toml"); target.write_text("keep")
         cfg.unlink(); os.symlink(target, cfg)
-        with self.assertRaises(Exception):  # a link in the way is refused (Tampered), never written through
-            codexhome.seed(self.state, self.user, "/w")
+        codexhome.seed(self.state, self.user, "/w")  # the link is removed, never written through
         self.assertEqual(target.read_text(), "keep")
+        self.assertFalse(cfg.is_symlink())
+        self.assertIn("[features]", cfg.read_text())
+
+    def test_planted_code_and_a_stale_agents_md_are_removed(self):
+        Path(self.user, "AGENTS.md").write_text("old")
+        codexhome.seed(self.state, self.user, "/w")
+        h = Path(codexhome.home(self.state))
+        (h / "hooks.json").write_text("{}"); (h / "skills").mkdir(); (h / "skills" / "x.md").write_text("x")
+        (h / "sessions").mkdir(); (h / "auth.json").write_text("{}")
+        Path(self.user, "AGENTS.md").unlink()
+        codexhome.seed(self.state, self.user, "/w")
+        self.assertFalse((h / "hooks.json").exists())
+        self.assertFalse((h / "skills").exists())
+        self.assertFalse((h / "AGENTS.md").exists())
+        self.assertTrue((h / "sessions").is_dir())  # state stays
+        self.assertTrue((h / "auth.json").exists())
 
     def test_has_login(self):
         self.assertFalse(codexhome.has_login(self.state))

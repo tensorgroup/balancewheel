@@ -280,10 +280,15 @@ once for each bw-contained lead runtime.
     `plugins`, and `remote_plugin` disabled. Before the lead starts (and again just before its process
     starts), bw runs `codex mcp list --json` and `codex features list` under the lead's own sandbox, in its
     worktree, turns off every MCP server it finds (`-c mcp_servers.<name>.enabled=false`), and refuses to
-    start when one stays on, a list fails, or a server's name is not a bare TOML key. A rotation to a
-    Codex bypass lead that fails this check stays on the current lead.
+    start when one stays on, a list fails, a feature is not listed as off, or a server's name is not a bare
+    TOML key. A rotation to a Codex bypass lead that fails the first check stays on the current lead (bw
+    waits a minute before it checks again); a change in the moments between the two checks ends the start.
+    At each start bw also removes any other code file a lead left in the home, and the worktree's `.codex/`
+    and `.agents/` stay read-only to the lead, whole. All Codex bypass leads share the one home (one login),
+    so their sessions and history are in one place. Every lead's sandbox refuses the user's own Codex
+    background server (its sockets under `~/.codex` and `/private/tmp/codex-daemon-<uid>`).
   - **Its args are an allow-list:** `-c model_reasoning_effort=…`, `-c model_reasoning_summary=…`,
-    `-c model_verbosity=…`, `--search`, `--no-alt-screen`, `-i`/`--image <path>`.
+    `-c model_verbosity=…`, `--search`, `--no-alt-screen`.
   - **Verified without a model.** `bw sandbox verify codex` runs `tests/attack/lead_containment.sh` with
     `tests/attack/shell_lead.sh` as the lead: Codex declined the attack prompt (it skipped 26 of 27 probes
     twice), and bw sandbox contains the whole process tree, so a shell under the same grants meets the same

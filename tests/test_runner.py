@@ -90,6 +90,19 @@ class CodexBypassStart(RunnerCase):
         c["leads"]["lb"]["autonomy"] = "bypass"
         return c
 
+    def test_launch_carries_the_mcp_flags(self):
+        p = self.start("--verified", "--contained-by-bw", "codex", "--codex-check", "-c,mcp_servers.x.enabled=false",
+                       env={"FAKE_MODE_a": "exit"})
+        p.communicate(timeout=60)
+        argv = self.fake("a")["argv"]
+        self.assertEqual(argv[argv.index("--mcp-off") + 1:argv.index("--mcp-off") + 3], ["-c", "mcp_servers.x.enabled=false"])
+
+    def test_a_failed_check_refuses_before_launch(self):
+        p = self.start("--verified", "--codex-check", "FAIL:stub reason")
+        out = p.communicate(timeout=60)[0]
+        self.assertIn("bw: la cannot start: stub reason", out)
+        self.assertIsNone(self.fake("a"))
+
     def test_no_login_refuses_before_launch(self):
         p = self.start("--verified")
         out = p.communicate(timeout=60)[0]

@@ -67,7 +67,7 @@ MODEL_ARGS = ("--model", "-m", "--models")
 # A Codex bypass lead runs under bw sandbox with its tools checked (lead/codexcheck.py): its args are an
 # allow-list, because a Codex flag or config key can turn a tool back on or pick another config.
 CODEX_BYPASS_FLAGS = {"--search", "--no-alt-screen"}
-CODEX_BYPASS_VALUE_FLAGS = {"-i", "--image"}
+CODEX_BYPASS_VALUE_FLAGS = set()  # not -i/--image: it takes several values and would swallow the prompt
 CODEX_BYPASS_CONFIG_KEYS = {"model_reasoning_effort", "model_reasoning_summary", "model_verbosity"}
 
 

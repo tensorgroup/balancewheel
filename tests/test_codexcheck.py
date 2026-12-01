@@ -102,6 +102,13 @@ class CodexCheck(unittest.TestCase):
             self.check(FakeCodex({}, features="computer_use   stable   true\n"))
         self.assertIn("computer_use", str(e.exception))
 
+    def test_a_missing_or_unknown_feature_line_refuses(self):
+        self.login()
+        lines = FEATURES_OFF.splitlines()
+        for features in ("\n".join(lines[1:]), "{}", ""):
+            with self.assertRaises(codexcheck.NotReady):
+                self.check(FakeCodex({}, features=features))
+
     def test_nothing_enabled_gives_no_flags(self):
         self.login()
         self.assertEqual(self.check(FakeCodex({"off": False})), [])

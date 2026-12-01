@@ -726,6 +726,9 @@ def judge_child(cfg, text):
         {"verdict": "ask", "reason": "no verdict", "failed": True}
 
 
+CODEX_RECHECK_S = 60
+
+
 def _codex_bypass(ctx, lead):
     return lead["runtime"] == "codex" and runtimes.bypass_by_bw(lead)
 
@@ -736,10 +739,17 @@ def _codex_ready(ctx, lead_name):
     lead = ctx.config["leads"][lead_name]
     if not _codex_bypass(ctx, lead):
         return None
+    failed = getattr(ctx, "codex_failed", {})
+    ctx.codex_failed = failed
+    last = failed.get(lead_name)
+    if last and time.time() - last[0] < CODEX_RECHECK_S:  # rotation polls often; the check runs codex 3 times
+        return last[1]
     try:
         codexcheck.check(ctx.config, ctx.state, ctx.project, lead, ctx.backend, run=ctx.run)
     except (codexcheck.NotReady, OSError, ValueError) as e:
+        failed[lead_name] = (time.time(), str(e))
         return str(e)
+    failed.pop(lead_name, None)
     return None
 
 

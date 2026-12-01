@@ -67,13 +67,14 @@ class SchemaV3(unittest.TestCase):
 
     def test_codex_bypass_accepted_with_allowed_args(self):
         o = v3(); o["leads"]["lead-cx"]["autonomy"] = "bypass"
-        o["leads"]["lead-cx"]["args"] = ["-c", "model_reasoning_effort=high", "--search", "-i", "a.png"]
+        o["leads"]["lead-cx"]["args"] = ["-c", "model_reasoning_effort=high", "--search"]
         self.assertEqual(load_obj(o)["leads"]["lead-cx"]["autonomy"], "bypass")
 
     def test_codex_bypass_refuses_other_args(self):
         for args in (["--enable", "computer_use"], ["--remote", "ws://x"], ["-cmcp_servers.x.enabled=true"],
                      ["--config=features.computer_use=true"], ["-c", "mcp_servers.x.enabled=true"], ["-C", "/tmp"],
-                     ["-p", "other"], ["--profile", "x"], ["--dangerously-bypass-hook-trust"], ["--worktree"]):
+                     ["-p", "other"], ["--profile", "x"], ["--dangerously-bypass-hook-trust"], ["--worktree"],
+                     ["-i", "a.png"]):
             o = v3(); o["leads"]["lead-cx"]["autonomy"] = "bypass"; o["leads"]["lead-cx"]["args"] = args
             with self.assertRaises(cfg.ConfigError, msg=args) as e:
                 load_obj(o)

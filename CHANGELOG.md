@@ -16,7 +16,8 @@ not against the prose.
 ### Added (Codex bypass leads)
 
 - **A Codex lead may run `bypass` under `bw sandbox`.** Config: `"autonomy": "bypass"` is now valid for a Codex lead (schema 3); its `args` are an allow-list. The lead runs with `--dangerously-bypass-approvals-and-sandbox --no-daemon`, the outside-reaching Codex features off, and every MCP server off, checked under its own sandbox before it starts. Its Codex home is private: `<state>/homes/codex-lead` (new live state; not in `setup/paths.txt`; it holds the lead's own Codex login). `bw sandbox verify codex` attacks it with a new deterministic lead, `tests/attack/shell_lead.sh`. Containment is per lead: `bw status` and the registry report `contained_by` per lead. See `docs/leads.md`, "Codex bypass leads".
-- **The containment key names the attack scripts and the lead's grants** (`attack_sha`, `grants_sha`), and `lead/codepaths.py` gains `CODEX_LEAD_CODE` and `CODEX_OUTSIDE_FEATURES`. Every bw-contained runtime (pi, Kimi) re-verifies once.
+- **A lead's containment key names the attack scripts and the lead's grants** (`attack_sha`, `grants_sha`; seat and guard keys are unchanged), and `lead/codepaths.py` gains `CODEX_LEAD_CODE` and `CODEX_OUTSIDE_FEATURES`. pi and Kimi leads re-verify containment once; the change of `lead/codepaths.py` re-keys seats once too.
+- **Every lead's sandbox refuses the user's own Codex background server:** reads of and connections to `~/.codex/app-server-daemon`, `~/.codex/app-server-control`, `~/.codex/ipc`, and `/private/tmp/codex-daemon-<uid>`. That server runs outside any sandbox and takes turns from local clients. A Codex bypass lead's private home is unreadable to every other lead.
 
 ### Fixed (the containment attack)
 
