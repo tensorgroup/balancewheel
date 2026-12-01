@@ -411,6 +411,13 @@ class Triage(unittest.TestCase):
             with self.assertRaises(cfg.ConfigError):
                 cfg.load_config(self.write(bad))
 
+    def test_inbox_stale_hours(self):
+        self.assertEqual(cfg.load_config(self.write({}))["inbox"], {"stale_hours": 24})
+        self.assertEqual(cfg.load_config(self.write({"inbox": {"stale_hours": 0}}))["inbox"], {"stale_hours": 0})
+        for bad in ({"inbox": {"stale_hours": -1}}, {"inbox": {"stale_hours": "24"}}, {"inbox": {"nope": 1}}):
+            with self.assertRaises(cfg.ConfigError):
+                cfg.load_config(self.write(bad))
+
     def test_task_worktrees_default(self):
         c = cfg.load_config(self.write({}))
         self.assertEqual(c["task_worktrees"]["disposable"], list(cfg.TASK_WORKTREE_DISPOSABLE))

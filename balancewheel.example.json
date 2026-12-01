@@ -273,6 +273,9 @@
     "max_rounds": 2,
     "max_parallel": 4
   },
+  "inbox": {
+    "stale_hours": 24
+  },
   "task_worktrees": {
     "disposable": ["node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".ruff_cache/", "dist/", "build/", "target/", ".next/", ".DS_Store"]
   },

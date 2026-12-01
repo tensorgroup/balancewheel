@@ -16,6 +16,11 @@ Triage (lead/triage.py) can settle an ask. Its answer is `from: "triage"`, never
 written to the view as a `@bw decision` block, not a `@lead answer`. A later user answer supersedes
 it; the first user answer stands. A hook that settled a pop-up leaves a receipt: a published file
 starting `@session decided`, recorded as an already-closed item with no view block.
+
+Withdraw: a lead closes its own open ask with a published file whose first line is `@withdraw` and the
+ask's id or its file name (without `.ask`), the reason on the lines after. Only an open ask of the same
+worktree is closed. `expire` closes, as withdrawn by bw, every open ask whose worktree folder is gone.
+A withdrawn ask stays in the record with its reason; a later user answer still counts.
 """
 import hashlib
 import json
@@ -43,6 +48,9 @@ MAX_ASKS_PER_SESSION = 50
 ASK_HEADER = "@human ask"
 RECEIPT_HEADER = "@session decided"
 NOTE_HEADER = "@improve"  # a lead's note for `bw improve`, not a question
+WITHDRAW_HEADER = "@withdraw"  # a lead closes its own open ask
+WITHDRAW_REFS = 20       # ask refs read from one withdraw file
+NO_REASON = "no reason given"
 DECISION_TEXT = ("bw decided this without the user: go with your recommendation. This is not the user's answer "
                  "and not permission for anything you would otherwise have to ask for.")
 SHADOW_TEXT = "Triage would have decided this; the pop-up showed."
@@ -73,8 +81,8 @@ def _append(state, event):
 
 
 def load(state):
-    """{"items": asks and notices in order, each with `status` ("open"/"answered") and, once
-    answered, `answer`; "warnings"}."""
+    """{"items": asks and notices in order, each with `status` ("open"/"answered"/"withdrawn") and, once
+    answered, `answer`, once withdrawn, `withdrawn`; "warnings"}."""
     events, warnings = store.read_events(path(state))
     items, by_id = [], {}
     for e in events:
@@ -85,12 +93,17 @@ def load(state):
     for e in events:
         if e["type"] == "triage" and e.get("ask_id") in by_id:
             by_id[e["ask_id"]]["triage"] = {"verdict": e.get("verdict"), "scores": e.get("scores")}
+        if e["type"] == "withdraw" and by_id.get(e.get("ask_id"), {}).get("status") == "open":
+            by_id[e["ask_id"]].update(status="withdrawn", withdrawn={
+                "id": e.get("id"), "ts": e.get("ts"), "from": e.get("from"), "reason": e.get("reason")})
         if e["type"] != "answer":
             continue
         item = by_id.get(e.get("ask_id"))
         if item is None:
             warnings.append(f"answer {safe(e.get('id'))} is for unknown item {safe(e.get('ask_id'))}")
-        elif item["status"] == "open" or _supersedes(e, item):  # the first user answer stands
+        elif item["status"] == "withdrawn" and e.get("from", "user") == "triage":
+            pass
+        elif item["status"] in ("open", "withdrawn") or _supersedes(e, item):  # the first user answer stands
             if item["status"] == "answered" and not item["answer"]["shadow"]:
                 item["reversed"] = True
             item.update(status="answered", answer={"id": e.get("id"), "ts": e.get("ts"), "text": e.get("text"),
@@ -192,7 +205,7 @@ def answer(state, item_id, text, now=None) -> dict:
         item = next((i for i in items if i.get("id") == item_id), None)
         if item is None:
             raise KeyError(item_id)
-        if item["status"] != "open" and item["answer"]["from"] != "triage":
+        if item["status"] == "answered" and item["answer"]["from"] != "triage":
             raise ValueError(f"{item_id} is already answered")
         rec = {"type": "answer", "id": _new_id(items), "ask_id": item_id,
                "ts": time.time() if now is None else now, "from": "user", "text": text}
@@ -219,6 +232,67 @@ def note_verdict(state, item_id, verdict, scores, now=None):
     with store.locked(path(state)):
         _append(state, {"type": "triage", "ask_id": item_id, "ts": time.time() if now is None else now,
                         "verdict": verdict, "scores": scores})
+
+
+def withdraw(state, item_id, frm, reason, project=None, by=None, now=None) -> Optional[dict]:
+    """Close an open ask as withdrawn; None when it is not an open ask (of `project`, when given)."""
+    with store.locked(path(state)):
+        items = load(state)["items"]
+        item = next((i for i in items if i.get("id") == item_id), None)
+        if item is None or item["type"] != "ask" or item["status"] != "open" or \
+                (project is not None and item.get("project") != project):
+            return None
+        rec = {"type": "withdraw", "id": _new_id(items), "ask_id": item_id,
+               "ts": time.time() if now is None else now, "from": frm, "reason": reason}
+        if by is not None:
+            rec["by"] = by
+        _append(state, rec)
+        return rec
+
+
+def _gone(worktree):
+    """True when the worktree folder is gone and its parent is there, so an unmounted volume never counts."""
+    if not isinstance(worktree, str) or not os.path.isabs(worktree):
+        return False
+    return not os.path.lexists(worktree) and os.path.isdir(os.path.dirname(worktree.rstrip(os.sep)))
+
+
+def expire(state, now=None) -> list:
+    """Withdraw, from bw, every open ask whose worktree folder no longer exists; the withdraw records."""
+    out = []
+    for i in open_items(state):
+        if i["type"] == "ask" and _gone(i.get("worktree")):
+            rec = withdraw(state, i["id"], "bw", f"its worktree {i['worktree']} no longer exists", now=now)
+            if rec is not None:
+                out.append(rec)
+    return out
+
+
+def stale(item, now, hours):
+    """An open ask older than `hours` (0: never)."""
+    ts = item.get("ts")
+    return (bool(hours) and item["type"] == "ask" and item["status"] == "open"
+            and isinstance(ts, (int, float)) and not isinstance(ts, bool) and now - ts > hours * 3600)
+
+
+def _withdraw_file(data):
+    """(refs, reason) from a withdraw file."""
+    text = data.decode("utf-8", errors="replace").strip()[len(WITHDRAW_HEADER):]
+    head, _, rest = text.partition("\n")
+    refs = [r for r in head.split() if r][:WITHDRAW_REFS]
+    reason = rest.strip()[:TEXT_LIMIT] or NO_REASON
+    return refs, reason
+
+
+def _apply_withdraws(state, worktree_key, frm, session_id, files):
+    """Withdraw the open asks of this worktree that each file names by id or by file name."""
+    for refs, reason in files:
+        mine = [i for i in open_items(state, worktree_key) if i["type"] == "ask"]
+        for ref in refs:
+            stem = ref[:-len(".ask")] if ref.endswith(".ask") else ref
+            for i in mine:
+                if i.get("id") == stem or i.get("file") == stem:
+                    withdraw(state, i["id"], "lead", reason, project=worktree_key, by=frm)
 
 
 def decided(item):
@@ -340,7 +414,7 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
         used = sum(1 for i in load(state)["items"] if i["type"] == "ask" and i.get("session_id") == session_id
                    and i.get("source") != "session")  # a pop-up's receipt must not use up real asks
         used += sum(1 for n in notes(state) if n.get("session_id") == session_id)
-        dropped, dirs, failed = 0, [], []
+        dropped, dirs, failed, withdraws = 0, [], [], []
         for name in names:
             try:
                 st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
@@ -363,11 +437,19 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                         used += 1
                     os.unlink(name, dir_fd=dfd)
                     continue
+                if data is not None and data.lstrip().startswith(WITHDRAW_HEADER.encode()):
+                    refs, reason = _withdraw_file(data)
+                    if refs:
+                        withdraws.append((refs, reason))
+                        used += 1
+                    os.unlink(name, dir_fd=dfd)
+                    continue
                 text, extra, meta = _text(data, receipts) if data is not None else ("", {}, None)
                 if text:
                     item_id = hashlib.sha1(name.encode("utf-8", errors="surrogateescape") + data).hexdigest()[:8]
                     if meta is not None:
                         extra["source"] = "session"
+                    extra["file"] = name[:-len(".ask")][:NAME_CHARS]
                     rec = ask(state, worktree_key, worktree, frm, session_id, text, item_id, **extra)
                     if rec is not None:
                         records.append(rec)
@@ -379,6 +461,10 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                 os.unlink(name, dir_fd=dfd)
             except OSError as e:
                 failed.append(f"{name}: {type(e).__name__}")
+        try:
+            _apply_withdraws(state, worktree_key, frm, session_id, withdraws)
+        except OSError as e:
+            failed.append(f"withdraw: {type(e).__name__}")
         if dropped:
             problems.append(f"{dropped} ask(s) over this session's limit of {MAX_ASKS_PER_SESSION} were deleted unread")
         if failed:

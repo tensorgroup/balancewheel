@@ -19,7 +19,7 @@
                                                   it in the browser (--no-open: print the one-time URL)
   bw cap <plan> [--resets-at <epoch>]             record that a plan is capped
   bw inbox [--project] [--all]                    open asks from leads and notices from bw (--project: this
-                                                  worktree only; --all: answered ones too)
+                                                  worktree only; --all: answered and withdrawn ones too)
   bw answer <id> "<text>"                         answer an ask (or close a notice); the lead reads it from
                                                   its inbox file
   bw sandbox verify <runtime> [--lead <lead>]     attack-test a bw-contained runtime, record a pass
@@ -282,6 +282,7 @@ def cmd_inbox(a, config, state):
         print(f"bw: {e}", file=sys.stderr)
         return 2
     try:
+        expired = inbox.expire(state)
         loaded = inbox.load(state)
     except OSError as e:
         print(f"bw: the inbox could not be read ({type(e).__name__}): {inbox.path(state)}", file=sys.stderr)
@@ -290,15 +291,25 @@ def cmd_inbox(a, config, state):
         print(f"bw: inbox warning: {w}", file=sys.stderr)
     items = [i for i in loaded["items"] if (a.all or i["status"] == "open")
              and (project is None or i.get("project") == project)]
+    if expired:
+        print(f"bw: closed {len(expired)} ask{'s' if len(expired) != 1 else ''} whose worktree no longer exists"
+              " — bw inbox --all")
     if not items:
         print("bw: inbox empty")
     now = time.time()
+    hours = (config.get("inbox") or {}).get("stale_hours", 24)
     for i in items:
         kind = "ask" if i["type"] == "ask" else i.get("kind")
         where = i.get("worktree") or i.get("project")
-        print(f"[{safe(i.get('id'))}] {safe(kind)} · {_age(i.get('ts'), now)} · from {safe(i.get('from'))} · {safe(where)}")
+        flag = " · maybe stale" if inbox.stale(i, now, hours) else ""
+        print(f"[{safe(i.get('id'))}] {safe(kind)} · {_age(i.get('ts'), now)}{flag} · from {safe(i.get('from'))}"
+              f" · {safe(where)}")
         print(f"  {safe(i.get('text', ''))}")
-        if i["status"] == "answered":
+        if i["status"] == "withdrawn":
+            w = i.get("withdrawn") or {}
+            who = "expired by bw" if w.get("from") == "bw" else "withdrawn by the lead"
+            print(f"  {who}: {safe(w.get('reason') or inbox.NO_REASON)}")
+        elif i["status"] == "answered":
             ans = i.get("answer") or {}
             if ans.get("from") == "triage":
                 print("  would have decided" if ans.get("shadow") else

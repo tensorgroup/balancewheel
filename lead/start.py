@@ -52,7 +52,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import bgchecks, handoff, selfupdate, startview
-from . import ccswitch, checks, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
+from . import ccswitch, checks, inbox, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
 from .status import orca_checks
 from .locks import NON_RUNTIME_TOOLS, runtime_tools, tool_runtime
 from .paths import ROOT, read_json, write_json_atomic
@@ -499,6 +499,10 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     # A cwd that could not be resolved skips the sweep: it might be a task worktree a shell is in.
     swept = [] if cwd_skip is None else taskworktree.sweep(state, project, run, now, config,
                                                            {project.worktree, target.worktree} | cwd_skip)
+    try:  # asks whose worktree is gone (a removed task worktree, a deleted folder) close as withdrawn
+        inbox.expire(state)
+    except OSError:
+        pass
 
     # The lead first (option A, 2026-11-28): quota and the decision come before the checks, so only the
     # chosen lead's own runtime is checked in front; every other lead runtime is checked in the
