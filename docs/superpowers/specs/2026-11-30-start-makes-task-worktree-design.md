@@ -61,8 +61,10 @@ and a menu. The default branch is found as today (`_default_short`).
     [c]     just run the checks
   ```
   A detached `HEAD` reads `is on a detached HEAD` and `[Enter] work here`.
-- **No usable default branch.** Enter works here, and the line says why: `[Enter] work here (no new task
-  worktree: <why>)`. There is no `n`.
+- **No usable default branch.** With no idle task worktree, bw asks nothing and the lead starts here, as
+  today (lead's call: a question with only "here" and "checks" is one more step in every local-only
+  repo). With idle task worktrees, Enter works here and the line says why: `[Enter] work here (no new
+  task worktree: <why>)`. There is no `n`.
 - **Answers.** Enter and `h`/`n` as shown. A number resumes. `c`, any other answer, and end of input
   run the checks only, with no lead (as today). "Here" goes on exactly as a free start does today.
 - **Held checkout.** Today's menu, unchanged.

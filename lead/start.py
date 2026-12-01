@@ -4,11 +4,14 @@ What it prints (sections on a terminal, `bw start: ` lines elsewhere) is `lead/s
   1. resolve the project; refuse when bw's own real path or its config file lies inside the
      target worktree or its common git dir (`projects.refuse_inside`, shared with `bw lead`: a
      lead could edit the next `bw lead`, or the update/version commands bw runs unsandboxed);
-  1a. when the target's lead lock is held and a person runs bw start at a terminal (stdin and stdout
-     terminals, in the foreground, no `BW_SESSION`), ask once (after bw's own update, before the slow
+  1a. when a person runs bw start at a terminal (stdin and stdout terminals, in the foreground, no
+     `BW_SESSION`) and the target's lead lock is held, ask once (after bw's own update, before the slow
      steps): Enter makes a task worktree from the local default branch (`lead.taskworktree.make`, the
      target's pin copied) and every later step runs on it; a number resumes an idle task worktree; `c`,
-     any other answer, or end of input runs the checks and opens no lead. Then remove the merged task
+     any other answer, or end of input runs the checks and opens no lead. On a main checkout with no lead
+     (since 2026-11-30, option B), ask too: on the default branch Enter makes a task worktree and `h` works
+     here; on another branch or a detached HEAD Enter works here and `n` makes one. No question for a free
+     linked worktree, or when there is no default branch and no idle task worktree. Then remove the merged task
      worktrees of the repo (`taskworktree.sweep`; not the target, the original target, or the current
      directory's worktree); its lines print under Also;
   2. update every tool in parallel (`lead.updates`), unless --no-update;
@@ -369,12 +372,29 @@ def _choose(rep, project, idle, short, why, stdin, lock_path):
     _prompt_line(rep, runner.holder_line(project.worktree, lock_path))
     _prompt_line(rep, f"[Enter] start a second task in a new worktree (from {short})" if short
                  else f"[Enter] just run the checks (no new task worktree: {why})", None)
-    numbered = {}
-    for n, e in enumerate(idle, start=2):
-        numbered[str(n)] = e
-        commits = "?" if e.get("commits") is None else e["commits"]
-        _prompt_line(rep, f"{f'[{n}]':<8}resume {e['id']} ({commits} commits, no lead)", None)
+    numbered = _resume_lines(rep, idle)
     _prompt_line(rep, "[c]     just run the checks", None)
+    answer = _read_answer(stdin)
+    if answer is None:
+        return "checks", None
+    if answer == "" and short:
+        return "new", None
+    if answer in numbered:
+        return "resume", numbered[answer]
+    return "checks", None
+
+
+def _main_branch(project, run):
+    """The short name of the branch checked out in the main worktree, or None (a detached HEAD, or git failed)."""
+    r = run(["git", "-C", project.main_worktree, *handoff.SAFE, "symbolic-ref", "-q", "--short", "HEAD"],
+            taskworktree.GIT_TIMEOUT, env=handoff._env())
+    name = r.out.strip() if r.rc == 0 and not r.timed_out else ""
+    return name or None
+
+
+def _read_answer(stdin):
+    """One line from the person at the terminal, after discarding what was typed before the menu printed.
+    -> the stripped answer, or None at the end of input (never Enter: no lead the user did not ask for)."""
     try:  # input typed before the menu printed never answers it
         termios.tcflush(stdin.fileno(), termios.TCIFLUSH)
     except (AttributeError, OSError, ValueError, termios.error):
@@ -383,10 +403,43 @@ def _choose(rep, project, idle, short, why, stdin, lock_path):
         answer = stdin.readline()
     except (OSError, ValueError):  # a closed or unreadable stdin is the end of input
         answer = ""
-    if answer == "":  # end of input is never Enter: no lead the user did not ask for
+    return None if answer == "" else answer.strip()
+
+
+def _resume_lines(rep, idle):
+    numbered = {}
+    for n, e in enumerate(idle, start=2):
+        numbered[str(n)] = e
+        commits = "?" if e.get("commits") is None else e["commits"]
+        _prompt_line(rep, f"{f'[{n}]':<8}resume {e['id']} ({commits} commits, no lead)", None)
+    return numbered
+
+
+def _choose_free(rep, project, idle, short, why, branch, stdin):
+    """The question on a main checkout with no lead (option B, 2026-11-30): on the default branch Enter makes a
+    new task worktree and `h` works here; on another branch or a detached HEAD Enter works here and `n` makes
+    one. -> ("new", None), ("here", None), ("resume", entry), or ("checks", None)."""
+    _prompt_line(rep, f"{project.worktree} is on {branch}" if branch else f"{project.worktree} is on a detached HEAD")
+    new_line = f"start a new task in a new worktree (from {short})"
+    enter_new = bool(short) and branch == short
+    if enter_new:
+        _prompt_line(rep, f"[Enter] {new_line}", None)
+        _prompt_line(rep, "[h]     work here (a quick, small fix)", None)
+    else:
+        here = f"work here (on {branch})" if branch else "work here"
+        _prompt_line(rep, f"[Enter] {here}" if short else f"[Enter] work here (no new task worktree: {why})", None)
+        if short:
+            _prompt_line(rep, f"[n]     {new_line}", None)
+    numbered = _resume_lines(rep, idle)
+    _prompt_line(rep, "[c]     just run the checks", None)
+    answer = _read_answer(stdin)
+    if answer is None:
         return "checks", None
-    answer = answer.strip()
-    if answer == "" and short:
+    if answer == "":
+        return ("new" if enter_new else "here"), None
+    if answer == "h" and enter_new:
+        return "here", None
+    if answer == "n" and short and not enter_new:
         return "new", None
     if answer in numbered:
         return "resume", numbered[answer]
@@ -394,19 +447,28 @@ def _choose(rep, project, idle, short, why, stdin, lock_path):
 
 
 def _second_task(config, state, project, run, rep, stdin, offerable, now, bw):
-    """The one question on a worktree whose lead lock is held. -> (project, mode, code): mode "free" (the
-    lock is free), "held" (held, no offer: `_workspace` prints the holder line), "checks" (the user chose
-    the checks only), "new" or "resume" (project is the task worktree). `code` is set only on a failure."""
-    if not _lead_running(state, project):
-        return project, "free", None
+    """The one question: on a worktree whose lead lock is held, and (since 2026-11-30) on a main checkout with
+    no lead. -> (project, mode, code): mode "free" (the lock is free; the lead starts here), "held" (held, no
+    offer: `_workspace` prints the holder line), "checks" (the user chose the checks only), "new" or
+    "resume" (project is the task worktree). `code` is set only on a failure."""
+    held = _lead_running(state, project)
     if not offerable:
-        return project, "held", None
+        return project, ("held" if held else "free"), None
+    if not held and project.worktree != project.main_worktree:
+        return project, "free", None  # a linked worktree (a task worktree, or the user's own) is already one
     short, why = _default_short(project, run)
     idle = taskworktree.idle(state, project, run)
-    lock_path = os.path.join(state, "locks", f"{project.worktree_key}.lock")
-    mode, entry = _choose(rep, project, idle, short, why, stdin, lock_path)
+    if held:
+        lock_path = os.path.join(state, "locks", f"{project.worktree_key}.lock")
+        mode, entry = _choose(rep, project, idle, short, why, stdin, lock_path)
+    elif not short and not idle:
+        return project, "free", None  # nothing to offer but here: no question (a local-only repo)
+    else:
+        mode, entry = _choose_free(rep, project, idle, short, why, _main_branch(project, run), stdin)
+    if mode == "here":
+        return project, "free", None
     if mode == "checks":
-        _prompt_line(rep, "not opening another")
+        _prompt_line(rep, "not opening another" if held else "just running the checks")
         return project, "checks", None
     try:
         if mode == "new":
@@ -972,11 +1034,20 @@ def _self_update(rep, root, run, env, restarted, restart):
     return False
 
 
-def _dry_offer(state, project, run, now):
-    """The dry run's lines for a held target: the task worktree bw would offer, and the idle ones. Read-only:
-    the lock probe opens no file that is not there, and nothing is made."""
+def _dry_offer(state, project, run, now, held=True):
+    """The dry run's lines: for a held target, or a main checkout with no lead (`held` False), the task worktree
+    bw would offer (or why not), and the idle ones. Read-only: the lock probe opens no file that is not there,
+    and nothing is made. A free main checkout with nothing to offer but here gets no lines."""
     short, why = _default_short(project, run)
     lines = []
+    if not held:
+        idle = taskworktree.idle(state, project, run)
+        if not short and not idle:
+            return []
+        branch = _main_branch(project, run)
+        if not (short and branch == short):  # Enter works here; `n` (when there is a default branch) makes one
+            lines.append((f"would ask; Enter works here (on {branch})" if branch else
+                          "would ask; Enter works here (on a detached HEAD)", False))
     if short:
         sha = run(["git", "-C", project.main_worktree, *handoff.SAFE, "rev-parse", "-q", "--verify",
                    f"refs/heads/{short}^{{commit}}"], taskworktree.GIT_TIMEOUT, env=handoff._env())
@@ -985,7 +1056,7 @@ def _dry_offer(state, project, run, now):
     if short:
         tid = taskworktree.new_id(now, lambda t: False)
         folder = taskworktree.task_folder(project.main_worktree, tid)
-        lines.append((f"would offer a second task: {shlex.join(['git', 'worktree', 'add', '-b', 'bw/' + tid, folder, sha.out.strip()])}", True))
+        lines.append((f"would offer a {'second' if held else 'new'} task: {shlex.join(['git', 'worktree', 'add', '-b', 'bw/' + tid, folder, sha.out.strip()])}", True))
     else:
         lines.append((f"would offer no new task worktree: {why}", False))
     for e in taskworktree.idle(state, project, run):
@@ -1019,8 +1090,9 @@ def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, r
     if use and decision.lead != use:
         rep.bad("Lead", "would refuse: " + _refusal(use, decision))
         return 1
-    if offerable and not taskworktree.lock_free(state, project.worktree_key):
-        for text, raw in _dry_offer(state, project, run, now):
+    held = not taskworktree.lock_free(state, project.worktree_key)
+    if offerable and (held or project.worktree == project.main_worktree):
+        for text, raw in _dry_offer(state, project, run, now, held):
             rep.line("Lead", text, raw=raw)
     _announce(rep, decision)
     _pane_line(rep, config, decision.lead)
