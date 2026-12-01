@@ -1,11 +1,17 @@
-"""selfupdate.py — bw updates its own checkout at `bw start`: `git pull --ff-only`, nothing else.
+"""selfupdate.py — bw updates its own checkout at `bw start`, with no wait for the network.
 
-It pulls only commits already pushed to the branch's upstream, and never touches a checkout with
-local changes (tracked files; untracked ones do not count), a detached HEAD, or one with no upstream:
-it says why and goes on. When HEAD moved, `bw start` starts again once on the new code
-(RESTARTED_ENV). `updates.self_update: false` or `--no-self-update` turns it off.
+`bw start` fast-forwards the checkout to what the last fetch brought (`git merge --ff-only @{u}`, local
+and quick), then starts `git fetch` in a detached child for the next start. So a pushed version runs
+from the second `bw start` after the push; a `git pull` in the clone applies it at once. It moves only to
+commits already pushed to the branch's upstream, and never touches a checkout with local changes
+(tracked files; untracked ones do not count), a detached HEAD, or one with no upstream: it says why and
+goes on. When HEAD moved, `bw start` starts again once on the new code (RESTARTED_ENV).
+`updates.self_update: false` or `--no-self-update` turns it off.
 """
+import fcntl
 import os
+import subprocess
+import sys
 from collections import namedtuple
 
 from . import proc
@@ -17,8 +23,42 @@ RESTARTED_ENV = "BW_SELF_UPDATED"  # "<before> <after>" in the restarted bw star
 Result = namedtuple("Result", "state before after detail")  # state: updated, current, skipped, failed
 
 
-def pull_argv(root):
-    return ["git", "-C", root, "pull", "--ff-only", "--quiet"]
+def merge_argv(root):
+    return ["git", "-C", root, "merge", "--ff-only", "--quiet", "@{u}"]
+
+
+def fetch_argv(root):
+    return ["git", "-C", root, "fetch", "--quiet"]
+
+
+def _lock_path(root):
+    return os.path.join(root, ".git", "bw-fetch.lock")
+
+
+def fetch(root, run=proc.run, environ=None):
+    """The fetch for the next start, with its timeout; skipped while another one holds the lock."""
+    try:
+        fd = os.open(_lock_path(root), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return None
+        return run(fetch_argv(root), PULL_TIMEOUT_S, env=git_env(environ))
+    finally:
+        os.close(fd)
+
+
+def spawn_fetch(root, environ=None):
+    """Start `fetch` in a detached child that outlives bw start; it writes only inside `root/.git`."""
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); from lead import selfupdate; "
+            "selfupdate.fetch(sys.argv[2])")
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.Popen([sys.executable, "-I", "-c", code, here, root], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                     env=git_env(environ), cwd="/")
 
 
 def git_env(environ=None):
@@ -37,13 +77,14 @@ def _reason(r):
             text = ln
             break
     else:
-        text = lines[0] if lines else f"git pull exit {r.rc}"
+        text = lines[0] if lines else f"git merge exit {r.rc}"
     if "index.lock" in text:
         text += " (when no git runs there, delete that file and run bw start again)"
     return text
 
 
-def update(root, run=proc.run, environ=None) -> Result:
+def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
+    """Fast-forward to the last fetch, then `spawn` the next fetch (not for a skipped checkout)."""
     env = git_env(environ)
 
     def git(*args, timeout=GIT_TIMEOUT_S):
@@ -60,9 +101,13 @@ def update(root, run=proc.run, environ=None) -> Result:
     dirty = git("status", "--porcelain", "--untracked-files=no")
     if dirty.rc != 0 or dirty.out.strip():
         return Result("skipped", before, before, f"{root} has local changes")
-    r = run(pull_argv(root), PULL_TIMEOUT_S, env=env)
+    r = run(merge_argv(root), GIT_TIMEOUT_S, env=env)
+    try:
+        spawn(root, environ)
+    except Exception:  # the next start tries again; this one goes on
+        pass
     if r.timed_out:
-        return Result("failed", before, before, f"git pull gave no result after {PULL_TIMEOUT_S} s")
+        return Result("failed", before, before, f"git merge gave no result after {GIT_TIMEOUT_S} s")
     if r.rc != 0:
         return Result("failed", before, before, _reason(r))
     after = git("rev-parse", "--short", "HEAD")

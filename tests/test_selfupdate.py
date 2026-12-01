@@ -31,24 +31,81 @@ def make_install(root):
     return writer, install
 
 
+def fetch_now(root, environ=None):
+    """The detached fetch, run at once: the next update sees what it brought."""
+    selfupdate.fetch(root, environ=environ)
+
+
+def update(root, environ=None):
+    """A start after a fetch: what a second `bw start` after a push does."""
+    selfupdate.fetch(root, environ=environ)
+    return selfupdate.update(root, environ=environ, spawn=lambda *a: None)
+
+
 class SelfUpdate(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(os.path.realpath(self.tmp.name))
         self.writer, self.install = make_install(self.root)
 
+    def test_a_push_runs_from_the_start_after_the_fetch(self):
+        commit(self.writer, "b")
+        git(self.writer, "push", "-q", "origin", "main")
+        spawned = []
+        r = selfupdate.update(str(self.install), spawn=lambda root, environ: spawned.append(root))
+        self.assertEqual(r.state, "current")  # no network in front: the fetch has not run yet
+        self.assertEqual(spawned, [str(self.install)])
+        self.assertFalse((self.install / "b").exists())
+        r = selfupdate.update(str(self.install), spawn=fetch_now)
+        self.assertEqual(r.state, "current")
+        self.assertEqual(selfupdate.update(str(self.install), spawn=fetch_now).state, "updated")
+        self.assertTrue((self.install / "b").exists())
+
+    def test_a_skipped_checkout_spawns_no_fetch(self):
+        (self.install / "a").write_text("edited\n")
+        spawned = []
+        selfupdate.update(str(self.install), spawn=lambda root, environ: spawned.append(root))
+        self.assertEqual(spawned, [])
+
+    def test_a_failed_spawn_does_not_stop_the_update(self):
+        def boom(root, environ):
+            raise OSError("no fork")
+        self.assertEqual(selfupdate.update(str(self.install), spawn=boom).state, "current")
+
+    def test_a_fetch_skips_while_another_holds_the_lock(self):
+        import fcntl
+        fd = os.open(selfupdate._lock_path(str(self.install)), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertIsNone(selfupdate.fetch(str(self.install)))
+        finally:
+            os.close(fd)
+        self.assertEqual(selfupdate.fetch(str(self.install)).rc, 0)
+
+    def test_the_detached_fetch_runs_and_brings_the_push(self):
+        commit(self.writer, "b")
+        git(self.writer, "push", "-q", "origin", "main")
+        selfupdate.spawn_fetch(str(self.install))
+        want = git(self.writer, "rev-parse", "HEAD")
+        for _ in range(100):
+            if git(self.install, "rev-parse", "@{u}") == want:
+                break
+            import time
+            time.sleep(0.05)
+        self.assertEqual(git(self.install, "rev-parse", "@{u}"), want)
+
     def tearDown(self):
         self.tmp.cleanup()
 
     def test_current_when_nothing_new(self):
-        r = selfupdate.update(str(self.install))
+        r = update(str(self.install))
         self.assertEqual((r.state, r.before), ("current", r.after))
 
     def test_pulls_a_pushed_commit(self):
         before = git(self.install, "rev-parse", "--short", "HEAD")
         commit(self.writer, "b")
         git(self.writer, "push", "-q", "origin", "main")
-        r = selfupdate.update(str(self.install))
+        r = update(str(self.install))
         self.assertEqual(r.state, "updated")
         self.assertEqual(r.before, before)
         self.assertEqual(r.after, git(self.install, "rev-parse", "--short", "HEAD"))
@@ -58,7 +115,7 @@ class SelfUpdate(unittest.TestCase):
         commit(self.writer, "b")
         git(self.writer, "push", "-q", "origin", "main")
         (self.install / "a").write_text("edited\n")
-        r = selfupdate.update(str(self.install))
+        r = update(str(self.install))
         self.assertEqual(r.state, "skipped")
         self.assertIn("local changes", r.detail)
         self.assertEqual((self.install / "a").read_text(), "edited\n")
@@ -66,11 +123,11 @@ class SelfUpdate(unittest.TestCase):
 
     def test_untracked_files_do_not_block(self):
         (self.install / "scratch.txt").write_text("x")
-        self.assertEqual(selfupdate.update(str(self.install)).state, "current")
+        self.assertEqual(update(str(self.install)).state, "current")
 
     def test_no_upstream_is_skipped(self):
         git(self.install, "checkout", "-q", "-b", "local-only")
-        r = selfupdate.update(str(self.install))
+        r = update(str(self.install))
         self.assertEqual(r.state, "skipped")
         self.assertIn("no upstream", r.detail)
 
@@ -79,7 +136,7 @@ class SelfUpdate(unittest.TestCase):
         git(self.writer, "push", "-q", "origin", "main")
         commit(self.install, "c")
         head = git(self.install, "rev-parse", "HEAD")
-        r = selfupdate.update(str(self.install))
+        r = update(str(self.install))
         self.assertEqual(r.state, "failed")
         self.assertEqual(git(self.install, "rev-parse", "HEAD"), head)
 
@@ -87,12 +144,12 @@ class SelfUpdate(unittest.TestCase):
         commit(self.writer, "b")
         git(self.writer, "push", "-q", "origin", "main")
         commit(self.install, "c")
-        r = selfupdate.update(str(self.install))
+        r = update(str(self.install))
         self.assertTrue(r.detail.startswith("fatal:"), r.detail)
 
     def test_detached_head_says_so(self):
         git(self.install, "checkout", "-q", "--detach")
-        r = selfupdate.update(str(self.install))
+        r = update(str(self.install))
         self.assertEqual(r.state, "skipped")
         self.assertIn("detached HEAD", r.detail)
 
@@ -103,7 +160,7 @@ class SelfUpdate(unittest.TestCase):
         commit(self.writer, "b")
         git(self.writer, "push", "-q", "origin", "main")
         environ = {**os.environ, "GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other)}
-        r = selfupdate.update(str(self.install), environ=environ)
+        r = update(str(self.install), environ=environ)
         self.assertEqual(r.state, "updated")
         self.assertTrue((self.install / "b").exists())
         env = selfupdate.git_env(environ)
@@ -118,7 +175,7 @@ class SelfUpdate(unittest.TestCase):
 
     def test_not_a_checkout(self):
         plain = self.root / "plain"; plain.mkdir()
-        self.assertEqual(selfupdate.update(str(plain)).state, "skipped")
+        self.assertEqual(selfupdate.update(str(plain), spawn=lambda *a: None).state, "skipped")
 
 
 if __name__ == "__main__":

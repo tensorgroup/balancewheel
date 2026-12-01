@@ -1,6 +1,8 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-01 (later): Codex bypass leads under `bw sandbox` ("Codex bypass leads").
+*Updated 2026-12-01 (latest): `bw start` updates bw from the last background fetch and reads tool
+versions at the same time, so it no longer waits for the network or for each version in turn.
+Updated 2026-12-01 (later): Codex bypass leads under `bw sandbox` ("Codex bypass leads").
 Updated 2026-12-01: `guard.models` sets a judge per runtime ("The judge, in shadow").
 Updated 2026-11-30 (later still): a native Codex lead no longer gets `--sandbox` ("Autonomy per lead").
 Updated 2026-11-30 (last): `bw start` also asks on a main checkout with no lead, so a lead starts in a task
@@ -303,7 +305,10 @@ once for each bw-contained lead runtime.
   repositories directly under it as `bw start <path>` commands, most recently used first. It refuses
   when `bw` itself lives inside the target worktree or its git directory (a lead could edit
   the next `bw lead`), then:
-  0. **updates bw itself**: `git pull --ff-only` on the clone `bin/bw` runs from, so only commits
+  0. **updates bw itself**: `git merge --ff-only @{u}` on the clone `bin/bw` runs from, then a
+     `git fetch` in a detached child for the next start (one at a time; 60 s limit). The merge is
+     local, so `bw start` does not wait for the network, and a pushed version arrives at the second
+     `bw start` after the push (a `git pull` in the clone applies it at once). Only commits
      already pushed to its branch's upstream arrive. It skips, and says why, when that clone has
      local changes to tracked files, a detached HEAD, or no upstream; a history that diverged fails
      and changes nothing. Git runs without your shell's `GIT_*` variables and never asks for a

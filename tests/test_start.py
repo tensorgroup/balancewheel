@@ -154,6 +154,7 @@ class StartBase(unittest.TestCase):
         kw.setdefault("bw_path", self.bw)
         kw.setdefault("env", self.env)
         kw.setdefault("now", NOW)
+        kw.setdefault("spawn_fetch", lambda root, environ: None)  # no detached fetch from a test
         code = start.start(self.config, self.state, str(path or self.repo), run=run, out=out, **kw)
         return code, out.getvalue()
 
@@ -521,10 +522,11 @@ class StartCase(StartBase):
         d.mkdir()
         return d
 
-    def test_a_pushed_bw_commit_is_pulled_and_bw_start_starts_again_once(self):
+    def test_a_fetched_bw_commit_is_applied_and_bw_start_starts_again_once(self):
         writer, install, commit, git = self.install()
         commit(writer, "b")
         git(writer, "push", "-q", "origin", "main")
+        git(install, "fetch", "-q")  # what the last start's background fetch brought
         envs = []
         code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True,
                                restart=envs.append)
@@ -540,6 +542,7 @@ class StartCase(StartBase):
         writer, install, commit, git = self.install()
         commit(writer, "b")
         git(writer, "push", "-q", "origin", "main")
+        git(install, "fetch", "-q")
         self.config["leads"]["lp"]["runtime"] = "claude-code"
         run, envs = FakeRun(), []
         code, out = self.start(run, bw_path=str(install / "bin" / "bw"), self_update=True, restart=envs.append)
@@ -555,7 +558,7 @@ class StartCase(StartBase):
                                env={**self.env, "BW_SELF_UPDATED": "abc1234 def5678"})
         self.assertEqual(code, 0, out)
         self.assertIn("bw: updated abc1234 → def5678", out)
-        self.assertFalse([a for a in run.argvs() if "pull" in a])
+        self.assertFalse([a for a in run.argvs() if "merge" in a or "pull" in a])
         self.assertNotIn("BW_SELF_UPDATED", os.environ)
 
     def test_a_current_bw_says_so_and_goes_on(self):
@@ -564,7 +567,19 @@ class StartCase(StartBase):
         code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True,
                                restart=lambda env: self.fail("restarted"))
         self.assertEqual(code, 0, out)
-        self.assertIn(f"bw: {head}, current", out)
+        self.assertIn(f"bw: {head}, current as of the last fetch", out)
+
+    def test_a_push_not_yet_fetched_waits_for_the_next_start_and_the_fetch_starts(self):
+        writer, install, commit, git = self.install()
+        commit(writer, "b")
+        git(writer, "push", "-q", "origin", "main")
+        spawned = []
+        code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True,
+                               restart=lambda env: self.fail("restarted"),
+                               spawn_fetch=lambda root, environ: spawned.append(root))
+        self.assertEqual(code, 0, out)
+        self.assertFalse((install / "b").exists())
+        self.assertEqual(spawned, [str(install)])
 
     def test_no_update_and_the_default_never_pull_bw(self):
         writer, install, commit, git = self.install()
@@ -602,7 +617,8 @@ class StartCase(StartBase):
         git(writer, "push", "-q", "origin", "main")
         code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True, dry_run=True)
         self.assertEqual(code, 0, out)
-        self.assertIn(f"would update bw: git -C {install} pull --ff-only --quiet", out)
+        self.assertIn(f"would update bw: git -C {install} merge --ff-only --quiet '@{{u}}'", out)
+        self.assertIn(f"then git -C {install} fetch --quiet in the background", out)
         self.assertFalse((install / "b").exists())
 
     def test_unresolvable_path_exits_2(self):

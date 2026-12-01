@@ -529,7 +529,7 @@ def _second_task(config, state, project, run, rep, stdin, offerable, now, bw, na
 def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=False, verify=True, update=True,
           bw_path=None, env=os.environ, fetch=probes._fetch, clock=None, stdin=None, tty=None, width=None,
           cwd=None, chdir=os.chdir, execve=os.execve, foreground=_foreground, tab=False, self_update=False,
-          restart=None, use=None) -> int:
+          restart=None, use=None, spawn_fetch=selfupdate.spawn_fetch) -> int:
     """`clock` (default time.time; a fixed `now` freezes it) is read at the start (quota and the lead
     decision, before the updates and checks), again for the second decision after the front checks,
     and again before the registry.
@@ -538,7 +538,8 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     directory) and `tab` is not set, the lead starts in this process (`chdir`, then `execve`, as the last step) instead of
     in a new tab.
     `use`: a lead the user named (`bw start <lead>`), used in place of this worktree's pin for this start
-    and passed to `bw lead --use <lead> --once`; no pin is written."""
+    and passed to `bw lead --use <lead> --once`; no pin is written.
+    `spawn_fetch`: starts the detached fetch of bw's own clone for the next start (lead/selfupdate.py)."""
     if clock is None:
         clock = time.time if now is None else (lambda: now)
     now = clock()
@@ -582,7 +583,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     if not restarted:  # a restarted bw start goes on under the header its first run printed
         rep.header(project.worktree)
     if update and self_update and (config.get("updates") or {}).get("self_update", True):
-        if _self_update(rep, bw_root, run, env, restarted, restart):
+        if _self_update(rep, bw_root, run, env, restarted, restart, spawn_fetch):
             return 0  # only when the restart hook returns (a test); a real restart does not come back
 
     # 1a. a lead runs here: the one question (a task worktree, a resume, or the checks only), then the sweep
@@ -1042,16 +1043,16 @@ def _open_tab(state, project, run, bw, env, rep, canvas, use=None):
     return 1
 
 
-def _self_update(rep, root, run, env, restarted, restart):
-    """Pull bw's own checkout; True when bw start restarts on the new code (once: not after a restart)."""
+def _self_update(rep, root, run, env, restarted, restart, spawn_fetch=selfupdate.spawn_fetch):
+    """Fast-forward bw's own checkout to the last fetch and start the next fetch; True when bw start
+    restarts on the new code (once: not after a restart)."""
     if restarted:
         before, _, after = restarted.partition(" ")
         rep.ok("Updates", f"bw: updated {before} → {after}")
         return False
-    rep.wait("Updates", f"bw: checking {root} for a new version (git pull --ff-only)")
     with Progress(lambda text: rep.wait("Updates", text)) as progress:
-        progress.begin("pull", "the bw update (git pull)")
-        res = selfupdate.update(root, run, environ=env)
+        progress.begin("merge", "the bw update (git merge --ff-only)")
+        res = selfupdate.update(root, run, environ=env, spawn=spawn_fetch)
     if res.state == "updated":
         rep.ok("Updates", f"bw: updated {res.before} → {res.after}; starting again on the new version")
         if restart is not None:
@@ -1059,7 +1060,7 @@ def _self_update(rep, root, run, env, restarted, restart):
             return True
         rep.line("Updates", "bw: the new version runs from the next command")
     elif res.state == "current":
-        rep.ok("Updates", f"bw: {res.after}, current")
+        rep.ok("Updates", f"bw: {res.after}, current as of the last fetch (the next one runs in the background)")
     elif res.state == "skipped":
         rep.line("Updates", f"bw: not updated: {res.detail}")
     else:
@@ -1101,8 +1102,9 @@ def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, r
              here=False, bw_root=None, offerable=False, use=None):
     rep.header(project.worktree, dry_profile=project.profile)
     if update and bw_root and (config.get("updates") or {}).get("self_update", True):
-        rep.line("Updates", f"would update bw: {shlex.join(selfupdate.pull_argv(bw_root))} (only when its checkout "
-                            f"has no local changes)")
+        rep.line("Updates", f"would update bw: {shlex.join(selfupdate.merge_argv(bw_root))} (only when its checkout "
+                            f"has no local changes), then {shlex.join(selfupdate.fetch_argv(bw_root))} in the background "
+                            f"for the next start")
     for name, tcfg in tools.items():
         rep.line("Updates", _tool_plan_line(name, tcfg or {}, update))
     if update:

@@ -41,7 +41,7 @@ tests/test_summary.py  log-shape  c2a1c9c0e21418c186a413d79166cca18f344bacdb96af
 tests/test_summary.py  log-shape  845b4232b8fc907bd3805b6439e99458197798ec25f4274a93470b6d0e129fe6  # synthetic event literal in a unit test; placeholder seat, model, and id values
 tests/test_summary.py  log-shape  34b9719826986ad902f6857e42eb20ef8aa26178b6d66ea14fbd86d2f88acf89  # synthetic event literal in a unit test; placeholder seat, model, and id values
 tests/test_summary.py  log-shape  6ae253e58a07f85c3f42443df15b6b2d935f0e8bb72eefd02466359eb3a613ce  # synthetic event literal in a unit test; placeholder seat, model, and id values
-docs/start/index.html  home-path  69860451e6a9300fbf7bb543a9b682186f77ea7bcee4b0594337c50bd02a88a7  # documented placeholder home name "you" in the dry run excerpt
+docs/start/index.html  home-path  9852e6a2cd8c91a2f6428379a6e91d3c6791856974a0ee63efc89da9a6cdce2d  # documented placeholder home name "you" in the dry run excerpt
 README.md  home-path  a694447d538b4268f035fc20c75a8bc8eb19f7508522f5f8ddf230634c15a919  # documented placeholder home name "you" in the dry run excerpt
 tests/test_live.py  log-shape  b148f713777d6f35728199a62d1bcc75836f735d06fda57d580199d7dc29c331  # synthetic usage literal in a unit test; placeholder seat and numbers
 tests/test_seat_live.py  home-path  0e2aea43c1518895d7fa1ab8fc95b334be57271e4a5018f7feeac578cb4eeacd  # synthetic one-letter home name in a session path test

@@ -245,8 +245,9 @@ bw start · ~/code/my-project
   dry run (profile product): nothing is run or written
 
 Updates
-  · would update bw: git -C ~/.local/share/balancewheel pull --ff-only --quiet (only
-    when its checkout has no local changes)
+  · would update bw: git -C ~/.local/share/balancewheel merge --ff-only --quiet '@{u}'
+    (only when its checkout has no local changes), then git -C
+    ~/.local/share/balancewheel fetch --quiet in the background for the next start
   · would update claude: claude update · lock runtime-claude-code · installer claude
 
 Quota
@@ -272,8 +273,8 @@ On a terminal, `bw start` prints sections. A `✓` is a pass, a `✗` is a failu
 information, and a `…` is a wait. While a slow step runs, a `… still waiting on: <part> (<time>)` line
 repeats every 15 s. Piped to a file, it prints plain lines that start with `bw start: `.
 
-Then run it for real. `bw start` updates bw itself (a `git pull --ff-only` of its install clone; it
-starts again once when a new version arrives), updates your tools, re-checks containment, reads quota, and
+Then run it for real. `bw start` updates bw itself (it fast-forwards its install clone to the last
+background fetch, starts the next fetch, and starts again once when a new version arrives), updates your tools, re-checks containment, reads quota, and
 opens the lead. When you run it in a terminal, from inside the project and with no path, it
 starts the lead in that same terminal. With a path to another project, it opens the lead in a
 new macOS Terminal tab (set `"canvas": "ghostty"` for a Ghostty tab; `--tab` forces the tab inside the project too). On Linux, run `bw` inside
@@ -756,7 +757,7 @@ Your agent follows the `bw-maintain` skill. To change a seat, a plan, a lead, or
 "Change the model of the &lt;seat&gt; seat." Your agent follows the `bw-configure` skill.
 The `bw-maintain` skill also acts on the watches, updates balancewheel, and restores a backup.
 An update and a restore each wait for your yes. With `updates.self_update` on (the default), `bw start`
-pulls new bw code and skills itself, with no diff and no yes. To review each update first, turn
+brings in new bw code and skills itself, with no diff and no yes. To review each update first, turn
 `updates.self_update` off, or run `bw start --no-self-update` and ask your agent to update balancewheel.
 
 <details>
