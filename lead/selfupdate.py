@@ -31,15 +31,23 @@ def fetch_argv(root):
     return ["git", "-C", root, "fetch", "--quiet"]
 
 
-def _lock_path(root):
-    return os.path.join(root, ".git", "bw-fetch.lock")
+def _lock_path(root, run=proc.run, environ=None):
+    """`bw-fetch.lock` in the clone's git directory (`.git` is a file in a linked worktree)."""
+    r = run(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"], GIT_TIMEOUT_S,
+            env=git_env(environ))
+    if r.rc != 0 or r.timed_out or not r.out.strip():
+        return None
+    return os.path.join(r.out.strip(), "bw-fetch.lock")
 
 
 def fetch(root, run=proc.run, environ=None):
     """The fetch for the next start, with its timeout; skipped while another one holds the lock."""
+    path = _lock_path(root, run, environ)
     try:
-        fd = os.open(_lock_path(root), os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600) if path else None
     except OSError:
+        fd = None
+    if fd is None:
         return None
     try:
         try:

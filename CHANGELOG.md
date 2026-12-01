@@ -15,7 +15,7 @@ not against the prose.
 
 ### Changed (a faster bw start)
 
-- **`bw start` no longer waits for the network to update bw.** With `updates.self_update` on, it fast-forwards the install clone to what the last fetch brought (`git merge --ff-only @{u}`) and starts `git fetch` in a detached child for the next start (one at a time, under `.git/bw-fetch.lock`; 60 s limit). A pushed version now arrives at the second `bw start` after the push; `git pull` in the clone applies it at once. The safety rules are the same: no local changes, a branch, an upstream, fast-forward only. The `bw-setup` and `bw-maintain` skills say so. `bw start` also reads each tool version once, all at the same time, when it builds the registry. On the reference setup, `bw start` went from about 2.5 s to about 0.6 s before the lead opens.
+- **`bw start` no longer waits for the network to update bw.** With `updates.self_update` on, it fast-forwards the install clone to what the last fetch brought (`git merge --ff-only @{u}`) and starts `git fetch` in a detached child for the next start (one at a time, under `bw-fetch.lock` in the clone's git directory; 60 s limit). A pushed version now arrives at the second `bw start` after the push; `git pull` in the clone applies it at once. The safety rules are the same: no local changes, a branch, an upstream, fast-forward only. The `bw-setup` and `bw-maintain` skills say so. `bw start` also reads each tool version once, all at the same time, when it builds the registry. On the reference setup, `bw start` went from about 2.5 s to about 0.6 s before the lead opens.
 
 ### Added (Codex bypass leads)
 

@@ -82,6 +82,15 @@ class SelfUpdate(unittest.TestCase):
             os.close(fd)
         self.assertEqual(selfupdate.fetch(str(self.install)).rc, 0)
 
+    def test_a_linked_worktree_clone_fetches_too(self):
+        linked = self.root / "linked"
+        git(self.install, "worktree", "add", "-q", "-b", "other", str(linked), "origin/main")
+        git(linked, "branch", "-q", "--set-upstream-to=origin/main")
+        commit(self.writer, "b")
+        git(self.writer, "push", "-q", "origin", "main")
+        self.assertEqual(selfupdate.fetch(str(linked)).rc, 0)
+        self.assertEqual(git(linked, "rev-parse", "@{u}"), git(self.writer, "rev-parse", "HEAD"))
+
     def test_the_detached_fetch_runs_and_brings_the_push(self):
         commit(self.writer, "b")
         git(self.writer, "push", "-q", "origin", "main")
