@@ -382,6 +382,14 @@ class VersionReads(RegistryCase):
         reg = registry.build(self.config, self.state, NOW, run=run)
         self.assertEqual(self.by(reg, "leads", "lp")["verified"], "verified")
         self.assertEqual(self.by(reg, "tools", "pi")["version"], "2.0.1")
+        self.assertEqual(slow["n"], 2)  # one read for the key above, one in the build: no 10 s read first
+
+    def test_a_tool_only_read_waits_10_s_not_30(self):
+        self.config["leads"]["lp"]["autonomy"] = "native"
+        run, seen = self.counting(lambda argv, timeout, kw: fake_run(argv, timeout))
+        with mock.patch.object(registry, "_needs_key", return_value=False):
+            registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual({t for a, t in seen if a[-1:] == ("--version",)}, {registry.VERSION_TIMEOUT_S})
 
     def test_a_call_with_keyword_arguments_runs_each_time(self):
         calls = []

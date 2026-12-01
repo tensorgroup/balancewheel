@@ -212,12 +212,16 @@ class _ReadOnce:
             return self(argv, timeout)
         return result
 
-    def warm(self, argvs, timeout):
-        argvs = list(dict.fromkeys(tuple(a) for a in argvs if a))
-        if len(argvs) < 2:
+    def warm(self, reads):
+        """`reads`: (argv, timeout) pairs; an argv read twice keeps its longer timeout."""
+        longest = {}
+        for argv, timeout in reads:
+            if argv:
+                longest[tuple(argv)] = max(timeout, longest.get(tuple(argv), 0))
+        if len(longest) < 2:
             return
-        with ThreadPoolExecutor(max_workers=len(argvs)) as pool:
-            for f in [pool.submit(self, list(a), timeout) for a in argvs]:
+        with ThreadPoolExecutor(max_workers=len(longest)) as pool:
+            for f in [pool.submit(self, list(a), t) for a, t in longest.items()]:
                 try:
                     f.result()
                 except Exception:  # the build's own call gets the same exception and handles it
@@ -230,17 +234,17 @@ def _needs_key(lead, ad):
 
 
 def _version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools, rt_tool):
-    """The version commands `build` runs: the runtime's (and nono's) for each lead whose key it reads,
-    and the first source of each tool node with no version in start.json. A command left out still runs
-    when the build reaches it, one at a time."""
+    """(argv, timeout) of the version reads `build` runs: the runtime's (and nono's) for each lead whose
+    key it reads, with the key's timeout, and the first source of each tool node with no version in
+    start.json, with the tool's. A read left out still runs when the build reaches it, one at a time."""
     argvs = []
     for lead in leads_cfg.values():
         ad = ADAPTERS.get(_dict(lead).get("runtime"))
         try:
             if ad is not None and _needs_key(lead, ad):
-                argvs.append(ad.version_argv)
+                argvs.append((ad.version_argv, containment.READ_TIMEOUT_S))
                 if sandbox.backend() == "nono" and shutil.which("nono"):
-                    argvs.append(["nono", "--version"])
+                    argvs.append((["nono", "--version"], containment.READ_TIMEOUT_S))
         except Exception:  # `_lead_verification` handles the same error
             pass
     nodes = [(n, _dict(t), tool_runtime(n, _dict(t))) for n, t in tools_cfg.items()]
@@ -249,9 +253,9 @@ def _version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools, rt_tool):
         if isinstance(_dict(start_tools.get(name)).get("after"), str):
             continue
         if t.get("version"):
-            argvs.append(t["version"])
+            argvs.append((t["version"], VERSION_TIMEOUT_S))
         elif rt in ADAPTERS:
-            argvs.append(ADAPTERS[rt].version_argv)
+            argvs.append((ADAPTERS[rt].version_argv, VERSION_TIMEOUT_S))
     return argvs
 
 
@@ -275,7 +279,7 @@ def build(config, state, now, run=proc.run) -> dict:
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5))
     prices = _prices(state)
     run = _ReadOnce(run)
-    run.warm(_version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools, rt_tool), containment.READ_TIMEOUT_S)
+    run.warm(_version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools, rt_tool))
 
     # leads: verification per lead (containment is per lead)
     ports = sandbox.denied_ports(config)
