@@ -82,6 +82,22 @@ class RunnerCase(unittest.TestCase):
         return store.load(str(self.log))[kind] if self.log.exists() else []
 
 
+class CodexBypassStart(RunnerCase):
+    def config(self, root):
+        c = super().config(root)
+        c["schema_version"] = 3
+        c["leads"]["la"]["autonomy"] = "bypass"
+        c["leads"]["lb"]["autonomy"] = "bypass"
+        return c
+
+    def test_no_login_refuses_before_launch(self):
+        p = self.start("--verified")
+        out = p.communicate(timeout=60)[0]
+        self.assertIn("bw: la cannot start: a Codex bypass lead has its own login", out)
+        self.assertIn("codex login", out)
+        self.assertIsNone(self.fake("a"))
+
+
 class Runner(RunnerCase):
     def test_second_runner_refused_while_first_holds_lock(self):
         self.start()

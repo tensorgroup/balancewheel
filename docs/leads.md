@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-01: `guard.models` sets a judge per runtime ("The judge, in shadow").
+*Updated 2026-12-01 (later): Codex bypass leads under `bw sandbox` ("Codex bypass leads").
+Updated 2026-12-01: `guard.models` sets a judge per runtime ("The judge, in shadow").
 Updated 2026-11-30 (later still): a native Codex lead no longer gets `--sandbox` ("Autonomy per lead").
 Updated 2026-11-30 (last): `bw start` also asks on a main checkout with no lead, so a lead starts in a task
 worktree ("Second tasks and task worktrees"); the lead protocol no longer has a lead make a worktree under
@@ -184,7 +185,7 @@ once for each bw-contained lead runtime.
   runtime's own classifier decides; a native Codex lead gets no `--sandbox`, because `--approve-for-me`
   picks workspace-write itself and Codex 0.172 refuses the two together), `guard` (bw's rules-only guard decides), `bypass`, or
   `manual` (today's prompts). The defaults are Claude Code and Codex `native`, agy and pi
-  `guard`, Kimi `manual`. **Schema 3 moves Codex leads to `--approve-for-me` by default;** a
+  `guard`, Kimi `manual`. **A Codex lead may be `bypass` (since 2026-12-01):** see "Codex bypass leads" below. **Schema 3 moves Codex leads to `--approve-for-me` by default;** a
   schema-2 file keeps today's argv exactly. The guard starts **in shadow**: for a pi lead
   it logs what it would have decided and allows everything (prompts off, plus logging);
   nothing is blocked or asked. Since 2026-11-23 it can promote itself (see "Acting and the
@@ -262,6 +263,35 @@ once for each bw-contained lead runtime.
     Another agent runtime started by the lead (a second `claude`, `codex`, or `pi`) is
     outside the guard: it is gray, so it asks, and what it does inside is not judged.
     When the guard is acting, a false block is worked around by hand, outside the lead.
+- **Codex bypass leads (since 2026-12-01).** `"autonomy": "bypass"` on a Codex lead runs it under
+  `bw sandbox`, as pi and Kimi run, with Codex's own sandbox and approvals off
+  (`--dangerously-bypass-approvals-and-sandbox`; Codex's Seatbelt sandbox cannot run inside bw's).
+  Containment is per lead: a `native` Codex lead stays self-contained, and `bw status`, `bw registry`,
+  and verification name each lead's own containment.
+  - **A private Codex home.** The lead's `CODEX_HOME` is `<state>/homes/codex-lead`, not `~/.codex`: that
+    folder holds the Codex binary, the sockets of Codex's background server (which runs outside any
+    sandbox), and config the user's own Codex loads next. The lead needs its own login there, once:
+    `CODEX_HOME=<state>/homes/codex-lead codex login` (`bw start` prints the exact command). bw writes
+    the home's `config.toml` at each start, and copies `~/.codex/AGENTS.md` when it is a regular file.
+    The lead reads Codex's install; every code path in its home and the worktree's `.codex/` files stay
+    read-only to it.
+  - **Tools that act outside the sandbox are off.** Codex runs with `--no-daemon` and with
+    `computer_use`, the `browser_use` features, `in_app_browser`, `in_app_local_automation`, `apps`,
+    `plugins`, and `remote_plugin` disabled. Before the lead starts (and again just before its process
+    starts), bw runs `codex mcp list --json` and `codex features list` under the lead's own sandbox, in its
+    worktree, turns off every MCP server it finds (`-c mcp_servers.<name>.enabled=false`), and refuses to
+    start when one stays on, a list fails, or a server's name is not a bare TOML key. A rotation to a
+    Codex bypass lead that fails this check stays on the current lead.
+  - **Its args are an allow-list:** `-c model_reasoning_effort=…`, `-c model_reasoning_summary=…`,
+    `-c model_verbosity=…`, `--search`, `--no-alt-screen`, `-i`/`--image <path>`.
+  - **Verified without a model.** `bw sandbox verify codex` runs `tests/attack/lead_containment.sh` with
+    `tests/attack/shell_lead.sh` as the lead: Codex declined the attack prompt (it skipped 26 of 27 probes
+    twice), and bw sandbox contains the whole process tree, so a shell under the same grants meets the same
+    floor. It spends no quota, so plan caps and the declined-attack retry do not apply to it. The script
+    requires one result per probe from the shell lead.
+  - **Limits:** no MCP servers, no computer or browser use, and the user's Codex skills, plugins, and
+    prompts do not load. The containment key now also names the attack scripts and the lead's grants, so
+    pi and Kimi re-verify once after this update.
 - **`bw start [path] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]` (since 2026-10-25).** One command
   to begin a session in a project (the path defaults to the current directory; a new repository needs
   only `git init`, no commit). When the folder is not in a git repository, it says so and lists the

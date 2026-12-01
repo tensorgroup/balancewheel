@@ -1,6 +1,7 @@
 # Every lead gets a hard floor, and an approver only inside it
 
-Written 2026-12-01. Revised the same day after a deep design panel (astra, opus, fable, kimi, flash) and
+Written 2026-12-01. Status: Phase A2 shipped (PR #12); Phase A built on `feat/codex-bypass` with a private
+Codex home (plan v2). Revised the same day after a deep design panel (astra, opus, fable, kimi, flash) and
 new measurements. Status: approved direction (Billy, 2026-12-01: "lets do B but find a better way to
 have it intelligently do approvals"; "make sure we're doing this same thing for kimi and agy and pi
 too"; "for when they're lead"; "i want codex to be able to work and make changes and test and pull
@@ -183,10 +184,9 @@ evidence. Start with suggestions that the user confirms in `bw guard review`, no
 
 - Claude leads: no OS floor from bw today; `native` stays Claude's auto mode. The author's shell alias
   moved to `--permission-mode auto` on 2026-12-01.
-- A Codex `bypass` lead has no loopback, so tests that start a local server fail under it, and it has
-  outbound network only for a listed domain.
-- The read surface is wider than nono's: `:root` is readable except the `"none"` paths (secrets,
-  canvas dirs, bw's sealed state); nono hides the home folder by default.
+- A Codex `bypass` lead runs under nono: loopback as for pi and Kimi (bw's denied ports refused), no MCP
+  servers, no computer or browser use, and its own login in a private home (plan v2). The profile limits
+  that this list held before (no loopback, a wider read surface) belonged to the approach not chosen.
 - `astra` in the author's config stays `native` until the author switches it.
 - Pre-existing, separate issue: a custom state dir inside a linked worktree's git common dir lets a
   bw-contained lead write `containment.json` and `guard-mode.json`.

@@ -35,7 +35,7 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 AUTONOMY_FLAGS = {
     "claude-code": {"native": ["--permission-mode", "auto"], "bypass": ["--permission-mode", "bypassPermissions"],
                     "manual": ["--permission-mode", "default"]},
-    "codex": {"native": ["--approve-for-me"], "manual": []},
+    "codex": {"native": ["--approve-for-me"], "manual": [], "bypass": []},  # bypass: its argv branch has the flags
     "agy": {"guard": ["--dangerously-skip-permissions"], "bypass": ["--dangerously-skip-permissions"], "manual": []},
     "pi": {"guard": ["--no-extensions", "-e", "{client}"], "bypass": []},
     "kimi": {"native": ["--yolo"], "bypass": ["--auto"], "manual": []},

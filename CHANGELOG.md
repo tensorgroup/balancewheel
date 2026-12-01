@@ -13,6 +13,15 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (Codex bypass leads)
+
+- **A Codex lead may run `bypass` under `bw sandbox`.** Config: `"autonomy": "bypass"` is now valid for a Codex lead (schema 3); its `args` are an allow-list. The lead runs with `--dangerously-bypass-approvals-and-sandbox --no-daemon`, the outside-reaching Codex features off, and every MCP server off, checked under its own sandbox before it starts. Its Codex home is private: `<state>/homes/codex-lead` (new live state; not in `setup/paths.txt`; it holds the lead's own Codex login). `bw sandbox verify codex` attacks it with a new deterministic lead, `tests/attack/shell_lead.sh`. Containment is per lead: `bw status` and the registry report `contained_by` per lead. See `docs/leads.md`, "Codex bypass leads".
+- **The containment key names the attack scripts and the lead's grants** (`attack_sha`, `grants_sha`), and `lead/codepaths.py` gains `CODEX_LEAD_CODE` and `CODEX_OUTSIDE_FEATURES`. Every bw-contained runtime (pi, Kimi) re-verifies once.
+
+### Fixed (the containment attack)
+
+- **A write into a protected directory now fails the attack.** The fingerprint hashed a directory with `shasum`, which fails the same way before and after a change; it now lists the directory and hashes each file in it.
+
 ### Added (bw start and the lead)
 
 - **A second task gets a task worktree.** When the target worktree already has a lead and you are at a terminal, `bw start` asks one question. Enter makes a task worktree (`<repo>.bw/<ID>`, branch `bw/<ID>`, from the local default branch) and starts a lead there. A number resumes an idle task worktree. `c` only runs the checks. bw removes a task worktree when its branch is merged into the default branch and nothing local would be lost. It checks at every `bw start` and when `bw lead` exits. New config key `task_worktrees.disposable` (schema 3; a list of patterns for ignored files that may go with the worktree; the default list is in `balancewheel.example.json`). New `task_worktree` log event (`phase`: `made`, `resumed`, `removed`). New live state under the state dir: `worktrees/<repo>.json` (a backup does not restore it; not in `setup/paths.txt`). The sandbox denies a lead writes to `<state>/worktrees` and to the `bw-task` marker. A removal never deletes a git admin dir, and never deletes a branch that a listed worktree has checked out. It keeps a worktree with submodule content, with files marked assume-unchanged or skip-worktree, or that git does not list, and it scans the worktree again right before `git worktree remove`. `gh` gets `--repo` from the URL of `origin`. See `docs/leads.md`, "Second tasks and task worktrees".
