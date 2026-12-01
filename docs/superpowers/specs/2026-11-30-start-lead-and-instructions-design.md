@@ -56,15 +56,18 @@ Resolution runs before the self-update and the tool updates. The self-update res
 ### 2. One-run lead through `bw start`
 
 `start()` takes `use`. Every pin read in `start.py` (plans touched, the decision, the redecision,
-the dry run, the task-worktree pin copy) uses `use` in place of the stored pin. The lead command
-(the tab's `.command` file, the Orca argv, the in-terminal `execve`) becomes
-`bw lead --use X --once`. `runner.run(once=True)` keeps `X` as `pinned` for the whole session
+the dry run) uses `use` in place of the stored pin; the task-worktree pin copy still copies only the
+stored pin. The lead command (the tab's `.command` file, the Orca argv, the in-terminal `execve`) becomes
+`bw lead --use=X --once` (one word, so a name that starts with `-` survives). A named lead that cannot
+start now is refused in `bw start` and in `bw lead --once`; no other lead starts in its place. `runner.run(once=True)` keeps `X` as `pinned` for the whole session
 (start, running, boundary decisions) and writes no pin. The `lead` override event still fires.
 
 ### 3. Where to work (lead protocol)
 
-`lead/protocol/checkpoint.md` gains the rule in goal 2. A bw task worktree keeps its own line
-(`TASK_LINE`): the lead is already in a worktree and works there.
+`lead/protocol/checkpoint.md` gains the rule in goal 2. A lead already in a linked worktree
+(`--git-dir` differs from `--git-common-dir`) works there; the rule says how to tell, so it holds on a
+direct `bw lead` and after a handoff, not only after `bw start`. A bw-contained lead (pi, Kimi) cannot
+write `.git/worktrees`; when git refuses, it asks the user and recommends a bw task worktree.
 
 ### 4. `bw setup instructions [--check]`
 
@@ -73,9 +76,19 @@ per runtime (Codex `~/.codex/AGENTS.md`, pi `~/.pi/agent/AGENTS.md`, agy and Kim
 documented user-level paths; a runtime with no documented path is skipped and named). Each
 target gets a block between `<!-- bw:instructions begin sha256=... -->` and
 `<!-- bw:instructions end -->`; text outside the block is kept; a hand-edited block is reported
-and left alone until `--force`. A backup goes to bw's backup dir before the first write.
+and left alone until `--force` (which backs the file up first); a broken or repeated marker is never
+written, `--force` included. A symlinked target is written through, and the file mode is kept. A backup goes to bw's backup dir before the first write.
 `--check` exits 1 on drift. `bw start` adds a check item when a block is stale or missing.
 Claude Code is the source runtime, so it is never a target.
+
+## Review
+
+Astra reviewed this design on 2026-11-30. Taken: a named lead that cannot start is refused (1); the
+linked-worktree test in the rule (4); an ambiguous word never falls back to a folder (5); `--use=X` (6);
+malformed markers and a backup before `--force` (11); the contained-lead fallback in the rule (3, in part).
+Not taken now: bw making the worktree before launch (3; a question for the maintainer: where bw task
+worktrees live), one `.command` file per launch (7; there before this change), and verification picking
+the named lead when two leads share a bw-contained runtime (8; no such config yet).
 
 ## Left to the builder
 

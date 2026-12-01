@@ -3,9 +3,11 @@
 
   bw                                              in a worktree: lead it here (same as bw lead; lead flags
                                                   work too, e.g. bw --use <lead>); elsewhere: bw status
-  bw start [lead] [path] [--use <lead>] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]
+  bw start [path] [--use <lead>] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]
+  bw start <lead> [path] [--dry-run] [--no-update] [--no-self-update] [--no-verify] [--tab]
                                                   update bw and the tools, re-verify, pick the lead (or start
-                                                  the one you name, for this start only), then start it:
+                                                  the lead you name, for this start only: a lead name, one
+                                                  part of it such as neon, or its runtime), then start it:
                                                   in this terminal when you run it there with no path (or a
                                                   path in this worktree); otherwise in a Terminal tab (a
                                                   Ghostty tab with canvas: ghostty, an Orca pane with
@@ -28,6 +30,9 @@
   bw setup cc-switch                              pre-write cc-switch's settings (before its first launch)
   bw setup skills [--check]                       link the user skills from this clone into ~/.claude/skills and ~/.agents/skills
   bw setup commands [--check]                     link bw and bw-statusline from this clone into ~/.local/bin
+  bw setup instructions [--check] [--force]       copy ~/.claude/CLAUDE.md (instructions.source) into each lead
+                                                  runtime's own instructions file, in a block bw start keeps
+                                                  current (--force: replace a hand-edited block, after a backup)
   bw setup claude-pane [--remove]                 install the live pane plugin for Claude Code from this checkout
                                                   (--remove: take out only what this setup added)
   bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"   run one read-only seat (the panel runs seats for you)
@@ -77,7 +82,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from cockpit import server as cockpit_server, views as cockpit_views  # noqa: E402
-from lead import ccswitch, claude_pane, inbox, probes, quota, registry, runner, sandbox, setuplinks, start, status, verify  # noqa: E402
+from lead import ccswitch, claude_pane, inbox, instructions, probes, quota, registry, runner, sandbox, setuplinks, start, status, verify  # noqa: E402
 from lead.guard import AGY_AWAITS, AGY_SPIKE_PASSED, evaluate as guard_eval, install as guard_install, review as guard_review  # noqa: E402
 from lead.guard.review import safe  # noqa: E402
 from lead import improve, live, run_cli, triage_install  # noqa: E402
@@ -197,8 +202,8 @@ def start_target(leads, words, use=None, isdir=os.path.isdir, exists=os.path.exi
         return None, w
     try:
         lead = runner.resolve_lead(leads, w)
-    except runner.LeadNameError:
-        if exists(w):
+    except runner.LeadNameError as e:
+        if e.unknown and exists(w):
             return None, w
         raise
     if isdir(w):
@@ -563,6 +568,19 @@ def cmd_pack(a, config, state):
 
 
 def cmd_setup(a):
+    if a.what == "instructions":
+        if a.remove:
+            print("bw: --remove applies to bw setup claude-pane only", file=sys.stderr)
+            return 2
+        try:
+            config = load_config()
+        except ConfigError as e:
+            print(f"bw setup: config error: {e}", file=sys.stderr)
+            return 2
+        return instructions.sync(config, state_dir(config), check=a.check, force=a.force)
+    if a.force:
+        print("bw setup: --force applies to instructions only", file=sys.stderr)
+        return 2
     if a.what in ("skills", "commands"):
         if a.remove:
             print("bw: --remove applies to bw setup claude-pane only", file=sys.stderr)
@@ -654,8 +672,8 @@ def main(argv=None):
     pk = sub.add_parser("pack"); pks = pk.add_subparsers(dest="sub", required=True)
     pe = pks.add_parser("export"); pe.add_argument("--to", required=True, metavar="DIR")
     pe.add_argument("--dry-run", action="store_true")
-    st = sub.add_parser("setup"); st.add_argument("what", choices=["cc-switch", "skills", "commands", "claude-pane"])
-    st.add_argument("--check", action="store_true")
+    st = sub.add_parser("setup"); st.add_argument("what", choices=["cc-switch", "skills", "commands", "claude-pane", "instructions"])
+    st.add_argument("--check", action="store_true"); st.add_argument("--force", action="store_true")
     st.add_argument("--remove", action="store_true")
     sub.add_parser("seat", add_help=False)  # listed for --help; `bw seat` parses its own argv
     sub.add_parser("panel", add_help=False)  # likewise

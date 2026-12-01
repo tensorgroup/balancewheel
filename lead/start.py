@@ -52,7 +52,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import bgchecks, handoff, selfupdate, startview
-from . import ccswitch, checks, inbox, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
+from . import ccswitch, checks, inbox, instructions, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
 from .status import orca_checks
 from .locks import NON_RUNTIME_TOOLS, runtime_tools, tool_runtime
 from .paths import ROOT, read_json, write_json_atomic
@@ -100,7 +100,7 @@ def _passed(env):
 
 def _lead_args(use):
     """`bw lead`'s arguments: a lead named at `bw start` leads this session only (no pin is written)."""
-    return ["lead", "--use", use, "--once"] if use else ["lead"]
+    return ["lead", f"--use={use}", "--once"] if use else ["lead"]  # one word: a name may start with "-"
 
 
 def _lead_command(bw, env, use=None):
@@ -653,7 +653,8 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         rep.line("Also", line)
     rep.line("Also", "cockpit: run `bw cockpit` to see all of this in a browser")
     orca_lines = checks.marked("orca", orca_checks(state, run)) if orca.in_use(config) else []
-    for state_, text in orca_lines + checks.marked("cc-switch", ccswitch.check_settings()):
+    for state_, text in orca_lines + checks.marked("cc-switch", ccswitch.check_settings()) \
+            + instructions.refresh(config, state, env=env, now=now):
         (rep.bad if state_ == "warn" else rep.line)("Also", text)  # only a warning is a failure
     registry_line[0]("Also", registry_line[1])
     for w in config.get("warnings", []):
@@ -896,6 +897,9 @@ def _workspace(state, project, run, bw, env, rep, canvas, decision, here=False, 
     finally:
         os.close(lock.fd)  # closing releases the flock taken just to test it
     _announce(rep, decision, here)
+    if use and decision.lead != use:  # the named lead cannot start now: say so, start no other
+        rep.bad("Lead", f"{use} cannot start now; run bw start without a lead to rotate")
+        return 1, None
     if here:
         return 0, _start_here(project, bw, env, rep, chdir, execve, use)
     code = _open_tab(state, project, run, bw, env, rep, canvas, use)

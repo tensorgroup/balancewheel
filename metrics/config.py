@@ -21,7 +21,8 @@ TOP_KEYS = {"_comment", "schema_version", "seats", "state_dir", "metrics_log", "
 TASK_WORKTREE_DISPOSABLE = (
     "node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/",
     ".ruff_cache/", "dist/", "build/", "target/", ".next/", ".DS_Store")
-V3_TOP_KEYS = {"guard", "triage", "improve", "inbox", "task_worktrees", "panel", "canvas", "claude_pane", "local"}
+V3_TOP_KEYS = {"guard", "triage", "improve", "inbox", "task_worktrees", "panel", "canvas", "claude_pane", "local",
+               "instructions"}
 CANVASES = {"terminal", "orca", "ghostty"}
 V3_LEAD_KEYS = {"autonomy"}
 V3_PROFILE_KEYS = {"protected_branches", "deploy_commands"}
@@ -454,6 +455,28 @@ def _validate_task_worktrees(obj):
     return {"disposable": disposable}
 
 
+def _validate_instructions(obj):
+    """`instructions`: the user's source file and each runtime's target (`bw setup instructions`). Paths stay
+    as written ("~" is expanded when they are used); a target of false turns that runtime off."""
+    given = obj.get("instructions", {})
+    _expect(isinstance(given, dict), "instructions: must be an object")
+    bad = sorted(set(given) - {"source", "targets"})
+    if bad:
+        raise ConfigError(f"instructions.{_k(bad[0])}: unknown key")
+    out = {}
+    if "source" in given:
+        _expect(_single_line(given["source"]), "instructions.source: must be a one-line path")
+        out["source"] = given["source"]
+    if "targets" in given:
+        t = given["targets"]
+        _expect(isinstance(t, dict), "instructions.targets: must be an object")
+        for rt, v in t.items():
+            _expect(_in(rt, RUNTIMES), f"instructions.targets.{_k(rt)}: must be one of {sorted(RUNTIMES)}")
+            _expect(v is False or _single_line(v), f"instructions.targets.{_k(rt)}: must be a one-line path or false")
+        out["targets"] = dict(t)
+    return out
+
+
 def _single_line(v):
     return isinstance(v, str) and bool(v.strip()) and "\n" not in v and "\r" not in v
 
@@ -654,6 +677,7 @@ def _from_obj(obj, p):
     triage = _validate_triage(obj, profiles)
     improve = _validate_improve(obj)
     task_worktrees = _validate_task_worktrees(obj)
+    instructions = _validate_instructions(obj)
     inbox = _validate_defaults(obj, "inbox", INBOX_DEFAULTS)
     local = _validate_local(obj, seats)
     claude_pane = obj.get("claude_pane", True)
@@ -703,6 +727,7 @@ def _from_obj(obj, p):
         "triage": triage,
         "improve": improve,
         "task_worktrees": task_worktrees,
+        "instructions": instructions,
         "inbox": inbox,
         "local": local,
         "claude_pane": claude_pane,

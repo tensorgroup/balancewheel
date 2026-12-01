@@ -678,7 +678,9 @@ def write_pin(state, key, lead):
 
 
 class LeadNameError(ValueError):
-    pass
+    def __init__(self, msg, unknown=False):
+        super().__init__(msg)
+        self.unknown = unknown  # no lead matched (several matching is not unknown)
 
 
 def resolve_lead(leads, word):
@@ -693,7 +695,7 @@ def resolve_lead(leads, word):
             return found[0]
         if found:
             raise LeadNameError(f"{word!r} matches several leads ({', '.join(sorted(found))}); name one")
-    raise LeadNameError(f"no lead named {word!r}; leads: {', '.join(sorted(leads)) or 'none configured'}")
+    raise LeadNameError(f"no lead named {word!r}; leads: {', '.join(sorted(leads)) or 'none configured'}", unknown=True)
 
 
 def triage_cfg(ctx):
@@ -855,6 +857,11 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
     q, caps = now_state()
     now = time.time()
     d = rotation.decide(profile, config["leads"], rot, None, pinned, q, caps, now, "start")
+    if once and d.lead != pinned:  # a named lead that cannot start now is refused, never replaced
+        ctx.say(f"bw: {pinned} cannot start now ({d.notice or 'not available'}); run bw start without a lead "
+                f"to rotate")
+        lock.write({})
+        return ALL_CAPPED
     if d.notice:
         ctx.say(f"bw: {d.notice}")
     if d.reason == "none-eligible":

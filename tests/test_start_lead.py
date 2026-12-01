@@ -61,6 +61,10 @@ class StartWords(Case):
         with self.assertRaisesRegex(runner.LeadNameError, r"write \./astra"):
             self.target(["astra"], dirs=("astra",))
 
+    def test_an_ambiguous_name_is_never_a_folder(self):
+        with self.assertRaisesRegex(runner.LeadNameError, "several leads"):
+            self.target(["agy"], dirs=("agy",))
+
     def test_an_unknown_word_names_the_leads(self):
         with self.assertRaisesRegex(runner.LeadNameError, "no lead named 'nope'"):
             self.target(["nope"])

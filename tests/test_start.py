@@ -135,6 +135,8 @@ class StartBase(unittest.TestCase):
         self.spawn = p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(start.bgchecks, "spawn", return_value=True)  # never a real background child
         self.bg = p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(start.instructions, "refresh", return_value=[])  # never the real home's files
+        self.refresh = p.start(); self.addCleanup(p.stop)
         self.saved = {k: os.environ.get(k) for k in ("BW_ORCA_SUPPORT", "BW_CCSWITCH_DIR")}
         os.environ["BW_ORCA_SUPPORT"] = str(self.root / "no-orca")
         os.environ["BW_CCSWITCH_DIR"] = str(self.root / "no-cc-switch")
@@ -188,19 +190,28 @@ class StartCase(StartBase):
         self.assertEqual(code, 0, out)
         self.assertIn("lk (named at bw start, for this start only)", out)
         body = Path(self.state, "start", f"{runner_key(self.repo)}.command").read_text()
-        self.assertIn(f"exec {shlex.join([self.bw, 'lead', '--use', 'lk', '--once'])}", body)
+        self.assertIn(f"exec {shlex.join([self.bw, 'lead', '--use=lk', '--once'])}", body)
         self.assertEqual(runner.read_pin(self.state, runner_key(self.repo)), "lp")  # the pin is untouched
 
     def test_a_named_lead_starts_here_with_once(self):
         run = FakeRun()
         code, out, calls = self.here_start(run, use="lk")
         self.assertEqual(code, 0, out)
-        self.assertEqual(calls["execve"][0][1], [self.bw, "lead", "--use", "lk", "--once"])
+        self.assertEqual(calls["execve"][0][1], [self.bw, "lead", "--use=lk", "--once"])
+
+    def test_a_named_lead_that_is_capped_is_refused_not_replaced(self):
+        from lead import quota
+        quota.record_cap(self.state, "pk", NOW, resets_at=NOW + 3600)
+        run = FakeRun()
+        code, out = self.start(run, verify=False, update=False, use="lk")
+        self.assertEqual(code, 1, out)
+        self.assertIn("lk cannot start now", out)
+        self.assertEqual([a for a in run.argvs() if a[0] == "open"], [])  # no tab for another lead
 
     def test_dry_run_with_a_named_lead(self):
         code, out = self.start(FakeRun(), dry_run=True, use="lk")
         self.assertIn("lk (named at bw start, for this start only)", out)
-        self.assertIn("lead --use lk --once", out)
+        self.assertIn("lead --use=lk --once", out)
 
     def test_terminal_canvas_dry_run_runs_only_git(self):
         run = FakeRun(orca="running")

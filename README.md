@@ -336,7 +336,9 @@ bw: nothing to change yet; the evidence builds as you work
 | Start a second task in a project that already has a lead | `bw start` (in a terminal) | asks once: Enter makes a task worktree (`<repo>.bw/<ID>`) and starts a lead there; bw removes it after its branch is merged ([details](docs/leads.md)) |
 | See plans, leads, and asks | `bw status` | plans, worktrees, leads, inbox, guard |
 | Answer a lead's question | `bw inbox`, then `bw answer <id> "<text>"` | the open asks; then `… tell it to look`: tell the lead to read its inbox |
+| Start with a given lead, this time only | `bw start <lead>` (for example `bw start neon`, `bw start codex`) | the same sections; the lead line says `named at bw start, for this start only` |
 | Use a different lead here | `bw lead --use <lead>` (undo: `bw lead --auto`) | that lead starts here; a change from the profile order is logged |
+| Give every lead your own instructions | `bw setup instructions` | one line per runtime file: `added to`, `refreshed in`, or `is current`; `bw start` keeps it current |
 | Record that a plan ran out | `bw cap <plan>` | `bw: <plan> capped until …`; the running lead switches at the next check |
 | Check the seats | `bw seat list` | one line per seat: `verified=`, `capped=` |
 | Re-test a seat after an upgrade | `bw seat verify <id>` | `bw: recorded a seat pass for …` |

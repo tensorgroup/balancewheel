@@ -216,6 +216,14 @@ class Runner(RunnerCase):
         self.assertEqual(json.loads(pins.read_text()) if pins.exists() else {}, {})
         self.assertEqual([e["reason"] for e in self.events("leads") if e.get("reason") == "override"], ["override"])
 
+    def test_use_once_refuses_a_capped_lead(self):
+        from lead import quota
+        quota.record_cap(str(self.state), "pb", time.time(), resets_at=time.time() + 3600)
+        p = self.start("--use", "lb", "--once", env={"FAKE_MODE_a": "exit", "FAKE_MODE_b": "exit"})
+        self.assertNotEqual(p.wait(10), 0)
+        self.assertIn("lb cannot start now", p.stdout.read())
+        self.assertIsNone(self.fake("a"))
+
     def test_unverified_runtime_refused_with_verify_hint(self):
         p = self.start("--contained-by-bw", "codex")
         self.assertEqual(p.wait(10), 4)

@@ -1,6 +1,9 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-11-30: stale asks (later: quoted file names and volume-root worktrees) (a lead withdraws its own ask, bw expires an ask whose worktree is gone, `bw inbox` marks old asks; "Stale asks" under the inbox). Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`); later that day, the final review's safety rules (new keep reasons, a re-scan before the remove, admin dirs left to git, `gh --repo`) and the new exit message. Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
+*Updated 2026-11-30 (later): `bw start <lead>` starts a named lead for this start only (`bw lead --use X --once`);
+the lead protocol says where to work (a small fix on the checked-out branch, other work in a worktree under
+`.claude/worktrees/`); `bw setup instructions` copies your user instructions into each lead runtime's own file
+("One set of instructions for every lead" under "Start leading"). Updated 2026-11-30: stale asks (later: quoted file names and volume-root worktrees) (a lead withdraws its own ask, bw expires an ask whose worktree is gone, `bw inbox` marks old asks; "Stale asks" under the inbox). Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`); later that day, the final review's safety rules (new keep reasons, a re-scan before the remove, admin dirs left to git, `gh --repo`) and the new exit message. Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
 lead protocol as a system prompt and `--add-dir` for the checkpoint dir; `bw start` prints sections with marks on
 a terminal, says what it is waiting for before a slow step and every 15 s while it runs, says when a check waits
 for a runtime lock, lists the repositories to start when the folder is not one, and starts the lead in this
@@ -31,8 +34,9 @@ outside a git worktree it shows `bw status`.
 
     bw                       # in a project: lead it here; elsewhere: bw status
     bw start [path]          # update tools, re-verify, pick the lead, open it in a Terminal tab (or Orca)
+    bw start <lead> [path]   # the same, with the lead you name, for this start only (bw start neon, bw start codex)
     bw lead                  # start the profile's lead for this worktree (what plain bw does in one)
-    bw lead --use <lead>     # pin a lead for this worktree; bw lead --auto unpins
+    bw lead --use <lead>     # pin a lead for this worktree; bw lead --auto unpins (--once: this session only)
     bw status                # plans (quota, caps), worktrees, leads, how each is contained, open inbox items
     bw probe [plan...]       # read quota now (OpenRouter key, Orca when mapped), one line per plan
     bw inbox [--project] [--all]   # open asks from leads and notices from bw (--all: answered and withdrawn too)
@@ -54,6 +58,7 @@ outside a git worktree it shows `bw status`.
     bw setup cc-switch       # write cc-switch's settings before its first launch (optional usage view)
     bw setup commands [--check] # link bw and bw-statusline from this clone into ~/.local/bin
     bw setup skills [--check] # link the user skills from this clone into ~/.claude/skills and ~/.agents/skills
+    bw setup instructions [--check] [--force] # copy your user instructions into each lead runtime's own file
     bw setup claude-pane     # install the live pane plugin for plain `claude` (--remove: take out what it added)
 
 First time? See "Start leading" at the end of this page.
@@ -654,6 +659,51 @@ once for each bw-contained lead runtime.
   `run_max_s`. `panels` lists the worktree's open panels with each seat's status and the asks. `bw live`
   writes nothing. On a config error it prints a document with empty lists, `complete: false`, and an
   `error`, and exits 0.
+
+## Choosing the lead for one start
+
+`bw start <lead>` starts the lead you name instead of the profile's pick, for this start only. It writes
+no pin, so the next plain `bw start` rotates again; `bw lead --use <lead>` is the sticky choice. The word
+can be a lead's name (`astra`), one dash-separated part of a name when only one lead has it (`neon` for
+`agy-neon`), or a runtime when only one lead uses it (`codex`). An unknown or ambiguous word stops the start
+before any update and lists your leads. A word that is a lead and also a folder in this directory is
+refused: write `./name` for the folder or `--use name` for the lead. `bw start <lead> <path>` and
+`bw start --use <lead> [path]` name both. When the named lead cannot start now (its plan is capped or its
+pool is full), bw says so and starts no other lead. Once it runs, rotation works as for a pinned lead: a cap
+during the session hands over to the next lead.
+
+## Where a lead works
+
+The lead protocol tells every lead: make a quick, small fix on the branch that is checked out; for any other
+change, add a worktree on a new branch under `.claude/worktrees/<name>` at the top of the checkout and work
+there; never create or switch branches in the checkout bw started it in. A lead already in a linked worktree
+(a bw task worktree, for one) works where it is. A lead that bw contains (pi, Kimi) cannot write
+`.git/worktrees`, so git refuses; that lead asks you, and recommends a bw task worktree.
+
+## One set of instructions for every lead
+
+Each runtime reads its own user-level instructions file, and none reads another's: Claude Code
+`~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md` (`CODEX_HOME`), pi `~/.pi/agent/AGENTS.md`
+(`PI_CODING_AGENT_DIR`), Kimi `~/.kimi-code/AGENTS.md` (`KIMI_CODE_HOME`), agy `~/.gemini/GEMINI.md`. A rule
+you keep only in one of them does not reach a lead on another runtime. `bw setup instructions` copies your
+source file (default `~/.claude/CLAUDE.md`) into the file of each runtime your leads use, between
+`<!-- bw:instructions begin sha256=… -->` and `<!-- bw:instructions end -->`. Text outside that block is
+yours (runtime-specific notes) and stays as it is. The first write to a file that is there copies it to
+`<state>/backups/instructions/` first.
+
+After that, `bw start` refreshes a block whose source changed, and adds no new block. A block that was
+edited by hand is reported and left alone; edit the source instead, or run `--force` (it backs up the file
+first). A broken or repeated marker is never written, with `--force` either. `--check` writes nothing and
+exits 1 on drift. Codex and pi read an `AGENTS.override.md` instead of `AGENTS.md` when it is there; bw names
+it. Codex reads only the first 32 KiB of its instructions; bw warns above that.
+
+Config (schema 3, optional):
+
+    "instructions": {"source": "~/.claude/CLAUDE.md",
+                     "targets": {"codex": "~/.codex/AGENTS.md", "agy": false}}
+
+`targets` replaces the default list (one per lead runtime); `false` turns a runtime off. Your primary agent
+need not be Claude Code: set `source` to its file, and `~/.claude/CLAUDE.md` becomes a target like the others.
 
 ## Start leading (first run)
 
