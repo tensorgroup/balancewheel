@@ -1,6 +1,6 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-11-30: stale asks (later: spaced file names and volume-root worktrees) (a lead withdraws its own ask, bw expires an ask whose worktree is gone, `bw inbox` marks old asks; "Stale asks" under the inbox). Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`); later that day, the final review's safety rules (new keep reasons, a re-scan before the remove, admin dirs left to git, `gh --repo`) and the new exit message. Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
+*Updated 2026-11-30: stale asks (later: quoted file names and volume-root worktrees) (a lead withdraws its own ask, bw expires an ask whose worktree is gone, `bw inbox` marks old asks; "Stale asks" under the inbox). Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`); later that day, the final review's safety rules (new keep reasons, a re-scan before the remove, admin dirs left to git, `gh --repo`) and the new exit message. Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
 lead protocol as a system prompt and `--add-dir` for the checkpoint dir; `bw start` prints sections with marks on
 a terminal, says what it is waiting for before a slow step and every 15 s while it runs, says when a check waits
 for a runtime lock, lists the repositories to start when the folder is not one, and starts the lead in this
@@ -521,9 +521,12 @@ once for each bw-contained lead runtime.
   an open ask whose worktree folder is gone (a removed task worktree, a deleted folder) closes as
   withdrawn by bw. The folder above must be a folder that is not empty (or, for a task worktree,
   the main worktree must still be there). So an unmounted volume, whose mount point is missing or
-  empty, does not count, and neither does a permission error. An ask from a worktree at a volume's
-  own root is marked `mount_root` when bw records it, and never expires. A file name with spaces
-  can be named: bw first reads the whole first line after `@withdraw` as one file name.
+  empty, does not count, and neither does a permission error. An ask from a worktree that may be a
+  volume's own root (another device than the folder above, a listed mount point, a link, or a folder
+  bw cannot read) is marked `mount_root`, and never expires. bw marks it when it records the ask, and
+  marks older asks at `bw start` and `bw inbox` while their volume is mounted. The refs after
+  `@withdraw` split as a shell splits them: name a file with spaces in quotes
+  (`@withdraw "release plan"`).
   bw does not expire an ask because its lead stopped: the next lead in that worktree gets the
   open asks in its handoff. Both stay in `inbox.jsonl` as `withdraw` events, and `bw inbox --all`
   shows each with its reason. A user answer to a withdrawn ask still counts. `bw inbox` marks an

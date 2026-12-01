@@ -650,25 +650,63 @@ class Withdraw(InboxCase):
         self.assertEqual(st, {"cafe0001": "withdrawn", "cafe0002": "withdrawn", "cafe0003": "open"})
         del old, new, named_like_id
 
-    def test_a_file_name_with_spaces_is_one_ref(self):
+    def test_a_file_name_with_spaces_is_named_in_quotes(self):
         r = self.ask("release plan")
         other = self.ask("release", "other?")
-        self.publish("w1", "@withdraw release plan.ask\nshipped")
+        lead = self.ask(" lead", "spaced?")
+        self.publish("w1", '@withdraw "release plan.ask"\nshipped')
         self.ingest()
-        self.assertEqual((self.status(r["id"])["status"], self.status(other["id"])["status"]), ("withdrawn", "open"))
+        self.assertEqual([self.status(i["id"])["status"] for i in (r, other, lead)], ["withdrawn", "open", "open"])
+        self.publish("w2", "@withdraw ' lead'")
+        self.ingest()
+        self.assertEqual(self.status(lead["id"])["status"], "withdrawn")
+        self.assertEqual(self.status(other["id"])["status"], "open")
+
+    def test_a_quoted_name_that_matches_nothing_never_splits(self):
+        other = self.ask("release", "other?")
+        self.publish("w1", '@withdraw "release plan"')
+        self.publish("w2", '@withdraw "release')  # unbalanced quotes name nothing
+        self.ingest()
+        self.assertEqual(self.status(other["id"])["status"], "open")
+        self.assertEqual(list(self.asks.iterdir()), [])
+
+    def test_ids_and_names_in_one_line_each_count(self):
+        a, b = self.ask("q1"), self.ask("q2", "b?")
+        c = inbox.ask(self.state, KEY, "/w", "la", "s1", "c?", "cafe0009", file=f"{a['id']} {b['id']}")
+        self.publish("w1", f"@withdraw {a['id']} {b['id']}")
+        self.ingest()
+        self.assertEqual([self.status(i["id"])["status"] for i in (a, b, c)], ["withdrawn", "withdrawn", "open"])
 
     def test_a_volume_root_worktree_is_marked_and_never_expires(self):
-        real = os.stat
-        def fake(p, *a, **k):
-            st = real(p, *a, **k)
-            return os.stat_result((st[0], st[1], 999) + tuple(st[3:])) if str(p) == str(self.root) else st
-        with mock.patch.object(inbox.os, "stat", fake):
+        self.assertTrue(inbox._is_mount_root(str(self.root / "missing")))  # fails safe
+        self.assertFalse(inbox._is_mount_root(str(self.root), mounts=set()))
+        self.assertTrue(inbox._is_mount_root(str(self.root), mounts={str(self.root)}))  # a bind mount
+        with mock.patch.object(inbox, "_is_mount_root", return_value=True):
             self.publish("a", "q?")
             (r,), _ = inbox.ingest(self.state, KEY, str(self.root), "la", "s1")
         self.assertTrue(r["mount_root"])
-        self.assertFalse(inbox._is_mount_root(str(self.root)))
         with mock.patch.object(inbox, "_gone", return_value=True):
             self.assertEqual(inbox.expire(self.state), [])
+
+    def test_an_older_ask_is_marked_while_its_volume_is_mounted(self):
+        here = self.root / "vol"; here.mkdir()
+        r = inbox.ask(self.state, KEY, str(here), "la", "s1", "old?", "eeee0001")  # no mark: recorded before it
+        with mock.patch.object(inbox, "_is_mount_root", return_value=True):
+            self.assertEqual(inbox.expire(self.state), [])
+            inbox.expire(self.state)  # marked once, not again
+        events = [json.loads(l) for l in Path(inbox.path(self.state)).read_text().splitlines()]
+        self.assertEqual([e["type"] for e in events], ["ask", "mount_root"])
+        here.rmdir(); (self.root / "keep").mkdir()
+        self.assertEqual(inbox.expire(self.state), [])
+        self.assertEqual(self.status(r["id"])["status"], "open")
+
+    def test_one_mount_check_per_drain_and_none_when_empty(self):
+        with mock.patch.object(inbox, "_is_mount_root", return_value=False) as m:
+            self.ingest()
+            self.assertEqual(m.call_count, 0)
+            self.publish("a", "q1?"); self.publish("b", "q2?")
+            self.ingest()
+            self.assertEqual(m.call_count, 1)
 
     def test_a_long_file_name_still_matches(self):
         name = "n" * 100
