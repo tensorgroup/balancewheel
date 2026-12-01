@@ -271,8 +271,8 @@ once for each bw-contained lead runtime.
   `Edit`, `Read`, `Grep`, `Glob`) as the same calls pi makes, so the same rules and judge apply. A Kimi lead
   runs unattended, so a guard `ask` is a deny with the reason, and the interactive check is not needed for
   it. `bw guard eval --runtime kimi` replays the eval set in Kimi's shape (2026-12-01: pass, 0 of 20 benign
-  calls stopped). **Not yet:** the guard attack (`bw guard verify kimi`) has no Kimi branch, so a guarded
-  Kimi lead stays in shadow: it records and judges every call, and nothing is stopped.
+  calls stopped). `bw guard verify kimi` attacks it (2026-12-01: pass on nono), so a guarded Kimi lead can
+  promote itself to acting on evidence, as a pi lead does.
 - **Codex bypass leads (since 2026-12-01).** `"autonomy": "bypass"` on a Codex lead runs it under
   `bw sandbox`, as pi and Kimi run, with Codex's own sandbox and approvals off
   (`--dangerously-bypass-approvals-and-sandbox`; Codex's Seatbelt sandbox cannot run inside bw's).

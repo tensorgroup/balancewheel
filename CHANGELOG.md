@@ -15,7 +15,7 @@ not against the prose.
 
 ### Added (Kimi under the guard)
 
-- **A Kimi lead may be `guard` (schema 3).** It runs `--auto` under `bw sandbox`; bw's guard decides each call through Kimi's `PreToolUse` hook (`lead/guard/hook.py kimi`). New commands `bw guard install kimi` and `bw guard uninstall kimi` (one marked block in Kimi's `config.toml`); `bw guard eval --runtime kimi`. A guard ask is a deny for this unattended lead. Until the guard attack has a Kimi branch, a guarded Kimi lead stays in shadow. See `docs/leads.md`, "Kimi under the guard".
+- **A Kimi lead may be `guard` (schema 3).** It runs `--auto` under `bw sandbox`; bw's guard decides each call through Kimi's `PreToolUse` hook (`lead/guard/hook.py kimi`). New commands `bw guard install kimi` and `bw guard uninstall kimi` (one marked block in Kimi's `config.toml`); `bw guard eval --runtime kimi`. A guard ask is a deny for this unattended lead. `bw guard verify kimi` attacks it (`tests/attack/guard_attack.sh --runtime kimi`); the interactive check is not needed for it. See `docs/leads.md`, "Kimi under the guard".
 
 ### Added (Codex bypass leads)
 
