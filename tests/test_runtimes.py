@@ -168,5 +168,52 @@ class PerLeadContainment(unittest.TestCase):
         self.assertEqual(runtimes.containment({"runtime": "codex", "autonomy": "native"}, fake), "bw")
         self.assertEqual(runtimes.containment({"runtime": "codex"}, None), "unknown")
 
+
+class CodexBypassAdapter(unittest.TestCase):
+    LEAD = {"runtime": "codex", "model": "m1", "plan": "p", "autonomy": "bypass", "autonomy_source": "config",
+            "args": ["-c", "model_reasoning_effort=high"]}
+
+    def test_exact_argv(self):
+        got = runtimes.ADAPTERS["codex"].argv(self.LEAD, "hi", ["/cp"], mcp_off=["-c", "mcp_servers.a.enabled=false"])
+        off = [a for f in runtimes.CODEX_OUTSIDE_FEATURES for a in ("--disable", f)]
+        self.assertEqual(got, ["codex", "-m", "m1", "--dangerously-bypass-approvals-and-sandbox", "--no-daemon", *off,
+                               "-c", "mcp_servers.a.enabled=false", "-c", "model_reasoning_effort=high", "hi"])
+        self.assertNotIn("--sandbox", got)
+        self.assertNotIn("--add-dir", got)
+
+    def test_argv_needs_the_mcp_check(self):
+        with self.assertRaises(ValueError):
+            runtimes.ADAPTERS["codex"].argv(self.LEAD, "hi")
+
+    def test_native_argv_unchanged(self):
+        native = dict(self.LEAD, autonomy="native", args=[])
+        self.assertEqual(runtimes.ADAPTERS["codex"].argv(native, "hi"), ["codex", "-m", "m1", "--approve-for-me", "hi"])
+
+    def test_grants(self):
+        import tempfile
+        state = os.path.realpath(tempfile.mkdtemp())
+        g = runtimes.grants_for(runtimes.ADAPTERS["codex"], self.LEAD, state, worktree="/w")
+        home = os.path.join(state, "homes", "codex-lead")
+        self.assertEqual(g.write, [home])
+        self.assertIn(os.path.join(home, "config.toml"), g.deny_write)
+        self.assertIn(os.path.join(home, "packages"), g.deny_write)
+        self.assertIn("/w/.codex/config.toml", g.deny_write)
+        self.assertEqual(g.env["CODEX_HOME"], home)
+        self.assertFalse(g.private_home)
+
+    def test_native_grants_are_empty_and_flags_too(self):
+        native = dict(self.LEAD, autonomy="native")
+        self.assertEqual(runtimes.grants_for(runtimes.ADAPTERS["codex"], native, "/s").write, [])
+        self.assertEqual(runtimes.verify_flags_for(runtimes.ADAPTERS["codex"], native, "/s"), [])
+        self.assertIsNone(runtimes.ADAPTERS["codex"].verify_argv(native))
+
+    def test_verify_runs_the_shell_lead(self):
+        argv = runtimes.ADAPTERS["codex"].verify_argv(self.LEAD)
+        self.assertTrue(argv[0].endswith("tests/attack/shell_lead.sh"))
+        self.assertTrue(runtimes.deterministic_verify(runtimes.ADAPTERS["codex"], self.LEAD))
+        flags = runtimes.verify_flags_for(runtimes.ADAPTERS["codex"], self.LEAD, "/s")
+        self.assertIn("--write", flags)
+        self.assertIn("--deny-write", flags)
+
 if __name__ == "__main__":
     unittest.main()

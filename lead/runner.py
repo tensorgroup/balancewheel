@@ -247,7 +247,8 @@ class Session:
                        BW_GUARD_MODE=self.broker.mode, BW_GUARD_DIR=client_dir, BW_GUARD_MARKERS=self.markers_path)
         self.cleanup = lambda: None
         if contained == "bw":
-            rg = self.adapter.grants(self.lead, client_dir=client_dir)
+            rg = runtimes.grants_for(self.adapter, self.lead, ctx.state, client_dir=client_dir,
+                                     worktree=ctx.project.worktree)
             home = os.path.expanduser("~")
             if rg.private_home:
                 home = os.path.join(ctx.state, "homes", ctx.project.worktree_key)
@@ -781,7 +782,8 @@ def _verified(ctx, lead_name):
     if runtimes.containment(lead, ad) != "bw":
         return True
     key = containment.verification_key(lead["runtime"], ad.version_argv, ctx.backend,
-                                       ports=sandbox.denied_ports(ctx.config), grants=ad.verify_flags(lead))
+                                       ports=sandbox.denied_ports(ctx.config),
+                                       grants=runtimes.verify_flags_for(ad, lead, ctx.state))
     return containment.is_verified(ctx.state, lead["runtime"], key)
 
 

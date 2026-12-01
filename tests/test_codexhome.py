@@ -18,7 +18,7 @@ class CodexHome(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.user, ignore_errors=True)
 
     def test_home_and_login_hint(self):
-        self.assertEqual(codexhome.home(self.state), os.path.join(self.state, "leads", "codex-home"))
+        self.assertEqual(codexhome.home(self.state), os.path.join(self.state, "homes", "codex-lead"))
         self.assertIn("codex login", codexhome.login_hint(self.state))
         self.assertIn("CODEX_HOME=", codexhome.login_hint(self.state))
 

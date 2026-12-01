@@ -2,7 +2,7 @@
 
 A bypass lead must not write the user's own `~/.codex`: it holds the Codex binary (`packages/`), the
 sockets of a background Codex server that runs outside any sandbox (`ipc/`, `app-server-daemon/`), and
-config that the user's next, uncontained Codex loads. So the lead gets `<state>/leads/codex-home`, its
+config that the user's next, uncontained Codex loads. So the lead gets `<state>/homes/codex-lead`, its
 own login (`CODEX_HOME=<home> codex login`, once, by the user), and a config that bw writes at each
 start: no MCP servers, no notify, no hooks, every outside-reaching feature off, and the worktree trusted.
 The user's `AGENTS.md` is copied in when it is a regular file. Writes go through seats.seed (a staging
@@ -14,7 +14,7 @@ import shlex
 
 from . import codepaths
 
-PARTS = ("leads", "codex-home")
+PARTS = ("homes", "codex-lead")  # under homes/: the only part of bw state a lead may write (sandbox.lead_grants)
 SEED_NAME = "lead-codex"  # its staging dir: <state>/seats/staging/lead-codex (bw-only)
 MAX_AGENTS = 256 * 1024
 
