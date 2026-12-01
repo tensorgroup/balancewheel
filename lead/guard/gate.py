@@ -22,7 +22,7 @@ from collections import namedtuple
 from .. import containment
 from ..paths import read_json, write_json_atomic
 from ..runtimes import ADAPTERS
-from . import any_judge, evaluate, interactive, judge, judge_model, record, review, rules_version
+from . import evaluate, guard_for, interactive, judge, judge_model, record, review, rules_version
 
 FILE = "guard-mode.json"
 VERIFY_STORE = "guard-verify.json"
@@ -31,7 +31,7 @@ COOLDOWN_S = 7 * 86400
 MIN_NEW_MARKS = 5
 KEEP_DEMOTIONS = 10
 NO_JUDGE = "no judge: stays shadow"
-NO_JUDGE_LINE = "guard: no judge model set — the guard stays in shadow (set guard.model to let it act)"
+NO_JUDGE_LINE = "guard: no judge model set — the guard stays in shadow (set guard.model or guard.models to let it act)"
 
 Condition = namedtuple("Condition", "name ok detail")
 Outcome = namedtuple("Outcome", "mode refuse line event")
@@ -55,7 +55,7 @@ def current_key(config, profile, runtime):
 
 
 def eval_key(config, runtime):
-    return evaluate.eval_key(runtime, config.get("guard") or {}, evaluate.load_set()[1])
+    return evaluate.eval_key(runtime, guard_for(config, runtime), evaluate.load_set()[1])
 
 
 def verify_sha(verify_key):

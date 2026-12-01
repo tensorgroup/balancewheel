@@ -199,8 +199,21 @@ class SchemaV3(unittest.TestCase):
         self.assertEqual(load_obj(o)["guard"]["model"], "vendor/model-a")
 
     def test_guard_model_same_model_with_openrouter_prefix_rejected(self):
-        o = v3(); o["leads"]["lead-agy"]["model"] = "openrouter/vendor/judge-model"  # agy runs guard by default
-        self.rejects(o, "guard.model", "must differ from the lead's own model", "lead-agy")
+        o = v3(); o["leads"]["lead-pi"]["model"] = "openrouter/vendor/judge-model:high"  # pi runs guard by default
+        self.rejects(o, "guard.model", "must differ from the lead's own model", "lead-pi")
+
+    def test_same_model_spellings(self):
+        self.assertTrue(cfg.same_model("pi", "openrouter/vendor/m:high", "vendor/m"))
+        self.assertTrue(cfg.same_model("pi", "openrouter/vendor/m", "vendor/m:free"))
+        self.assertTrue(cfg.same_model("pi", "openrouter/openrouter/auto", "openrouter/auto"))
+        self.assertFalse(cfg.same_model("pi", "openrouter/openrouter/auto", "auto"))
+        self.assertFalse(cfg.same_model("agy", "openrouter/vendor/m", "vendor/m"))  # only pi has the prefix form
+        self.assertFalse(cfg.same_model("pi", "openrouter/vendor/m", "vendor/other"))
+
+    def test_guarded_lead_args_may_not_set_the_model(self):
+        for args in (["--model", "vendor/judge-model"], ["--model=x"], ["-m", "x"]):
+            o = v3(); o["leads"]["lead-pi"]["args"] = args
+            self.rejects(o, "leads.lead-pi.args", "sets the model")
 
     def test_guard_models_per_runtime(self):
         o = v3(); o["guard"]["model"] = "vendor/model-d"; o["guard"]["models"] = {"agy": "vendor/other"}
@@ -211,11 +224,12 @@ class SchemaV3(unittest.TestCase):
         self.assertEqual(load_obj(v3())["guard"]["models"], {})
 
     def test_guard_models_checked_against_the_lead(self):
-        o = v3(); o["guard"]["models"] = {"agy": "openrouter/vendor/model-d"}
+        o = v3(); o["guard"]["models"] = {"agy": "vendor/model-d"}
         self.rejects(o, "guard.models.agy", "must differ from the lead's own model", "lead-agy")
 
     def test_guard_models_bad_shapes_rejected(self):
         for models, needle in (({"nope": "a/b"}, "guard.models.nope"), ({"pi": ""}, "guard.models.pi"),
+                               ({"codex": "a/b"}, "guard.models.codex"),
                                (["a"], "guard.models")):
             o = v3(); o["guard"]["models"] = models
             self.rejects(o, needle)

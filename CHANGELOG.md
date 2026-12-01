@@ -46,11 +46,11 @@ not against the prose.
 
 ### Added (the guard)
 
-- **A judge per runtime.** New config key `guard.models` (schema 3): an object from a runtime to an OpenRouter model id. The judge for a runtime is `guard.models[runtime]`, else `guard.model`. The eval key, the gate's evidence key, and the broker use that judge. See `docs/leads.md`, "The judge, in shadow".
+- **A judge per runtime.** New config key `guard.models` (schema 3): an object from a runtime the guard judges (pi, agy) to an OpenRouter model id. The judge for a runtime is `guard.models[runtime]`, else `guard.model`. The eval key, the gate's evidence key, and the broker use that judge. See `docs/leads.md`, "The judge, in shadow".
 
 ### Fixed (the guard)
 
-- **A guarded lead is no longer judged by its own model under another spelling.** The check that the judge differs from a guarded lead's model compared raw strings, so `deepseek/x` passed against a pi lead on `openrouter/deepseek/x`. It now ignores the `openrouter/` prefix and case, and it also checks `guard.models`. A config that passed only because of the prefix now fails to load; set `guard.models` for that runtime.
+- **A guarded lead is no longer judged by its own model under another spelling.** The check that the judge differs from a guarded lead's model compared raw strings, so `deepseek/x` passed against a pi lead on `openrouter/deepseek/x`. It now drops a pi lead's `openrouter/` prefix, case, and a `:variant` suffix on both sides, and it also checks `guard.models`. A guarded lead's `args` may no longer set `--model`, `-m`, or `--models`. A config that passed only because of the prefix now fails to load; set `guard.models` for that runtime.
 
 ### Fixed (leads)
 

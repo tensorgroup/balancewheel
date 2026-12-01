@@ -34,6 +34,12 @@ class JudgeModel(unittest.TestCase):
         self.assertEqual(gate.current_key(CFG, "p", "pi")[4], "b/for-pi")
         self.assertEqual(gate.current_key(CFG, "p", "kimi")[4], "a/default")
 
+    def test_gate_reads_the_eval_key_the_eval_writes(self):
+        with mock.patch.object(evaluate, "_score", lambda cases, rt, r: {"status": "pass"}), \
+                mock.patch.object(evaluate, "write", lambda *a: None):
+            written, _ = evaluate.evaluate(CFG, "/nonexistent", "pi")
+        self.assertEqual(gate.eval_key(CFG, "pi"), written)
+
     def test_eval_calls_and_records_the_runtime_judge(self):
         seen = []
         real = evaluate.judging.JudgeRunner
