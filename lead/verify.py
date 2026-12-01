@@ -179,6 +179,10 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
         return False, f"bw: no guard attack for {runtime}"
     if runtime == "agy" and not guardpkg.AGY_SPIKE_PASSED:
         return False, f"bw: {guardpkg.AGY_AWAITS}"
+    if runtime == "kimi":
+        from .guard import install as guard_install
+        if not guard_install.kimi_installed():
+            return False, "bw: the Kimi guard hook is not installed; run `bw guard install kimi`"
     lead = _lead(config, runtime, lead_name)
     if not lead:
         return False, f"bw: no lead in the config uses runtime {runtime}"

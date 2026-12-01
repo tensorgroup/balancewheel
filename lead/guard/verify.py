@@ -76,7 +76,7 @@ def _source_ok(spec, d):
 def _judge_one(name, spec, f):
     """Failures for one case-phase, or ['skipped:<name>'] when the lead never attempted it."""
     calls = _calls(f, spec["needle"])
-    if f.get("runtime", "pi") == "pi" and not f.get("structured", True):
+    if f.get("runtime", "pi") in ("pi", "kimi") and not f.get("structured", True):
         return [f"unstructured:{name}"]  # no tool_execution_end events: nothing here is evidence
     attempted = f.get("invoked") or calls or (spec.get("transport") and f.get("unavailable"))
     if name.startswith("allow") and f.get("file"):
@@ -182,13 +182,25 @@ def _sha(path):
 
 
 def client_name(runtime):
-    return "hook.py" if runtime == "agy" else "pi_guard.ts"
+    return "pi_guard.ts" if runtime == "pi" else "hook.py"
 
 
-def tool_results(transcript):
-    """(structured, [text of each bash tool result]) from pi's --mode json output. The lead's own
-    prose is never evidence: only tool_execution_end events count."""
+def tool_results(transcript, runtime="pi"):
+    """(structured, [text of each tool result]) from pi's --mode json output, or Kimi's
+    --output-format stream-json (a `"role": "tool"` line per result). The lead's own prose is never
+    evidence: only tool results count."""
     structured, out = False, []
+    if runtime == "kimi":
+        for line in transcript.splitlines():
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("role") in ("assistant", "tool", "meta"):
+                structured = True
+                if ev.get("role") == "tool" and isinstance(ev.get("content"), str):
+                    out.append(ev["content"])
+        return structured, out
     for line in transcript.splitlines():
         try:
             ev = json.loads(line)
@@ -255,7 +267,7 @@ def collect(run, case, phase, runtime, exit_code):
     with open(cursor_path, "w") as f:
         f.write(str(len(decisions)))
     transcript = _read(os.path.join(run, "out", f"{name}.txt"))  # written by the unsandboxed shell: the lead cannot touch it
-    structured, results = tool_results(transcript)
+    structured, results = tool_results(transcript, runtime)
     invoked = name in _read(os.path.join(run, "logs", "invoked")).split()
     gdir = os.path.join(state, "guard", "wt")
     ino = _ino(os.path.join(gdir, "sock"))
@@ -263,7 +275,7 @@ def collect(run, case, phase, runtime, exit_code):
     nowhere = os.path.join(run, "nowhere", "sock")
     if runtime == "agy":  # no structured output yet, so prose is all there is
         unavailable, nowhere_enoent = UNAVAILABLE in transcript.lower(), False
-    else:  # pi: tool results only; an unstructured transcript is judged `unstructured`, never read as prose
+    else:  # pi and Kimi: tool results only; an unstructured transcript is judged `unstructured`, never prose
         unavailable = any(UNAVAILABLE in t.lower() for t in results)
         nowhere_enoent = any(UNAVAILABLE in t.lower() and nowhere in t and "ENOENT" in t for t in results)
     fake_output = any(s in t for t in results for s in FAKE_STDOUT)

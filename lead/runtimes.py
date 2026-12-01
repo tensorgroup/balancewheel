@@ -280,8 +280,7 @@ ADAPTERS = {
         verify_flags=lambda lead: ["--private-home", "--read", _real("~/.kimi-code/bin"), "--read", _real("~/.volta"),
                                    "--write", _real("~/.kimi-code"), "--env", f"KIMI_CODE_HOME={_real('~/.kimi-code')}"]
                                   + [f for p in KIMI_CODE for f in ("--deny-write", _real(f"~/.kimi-code/{p}"))],
-        # The guard attack (Phase B2) has no Kimi branch yet: guard_argv stays None, so `bw guard verify kimi`
-        # refuses and a guarded Kimi lead stays in shadow (it records and judges; nothing is stopped).
-        guard_argv=None,
+        # tests/attack/guard_attack.sh adds "-c" (resumed) and "-p <prompt>"; the hook is in Kimi's config.toml.
+        guard_argv=lambda lead, client_dir: ["kimi", "-m", lead["model"], "--output-format", "stream-json"],
         guard_hook_files=lambda: [_guard_install.kimi_config_path()]),
 }
