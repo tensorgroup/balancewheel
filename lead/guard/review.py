@@ -15,7 +15,7 @@ import textwrap
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
-from lead.guard import record  # noqa: E402
+from lead.guard import any_judge, judge_model, record  # noqa: E402
 from lead.paths import read_json  # noqa: E402
 
 MIN_REVIEWED, MIN_SAMPLED, MAX_FALSE_STOP = 50, 20, 0.10
@@ -301,7 +301,14 @@ def status_lines(config, state_dir, now):
                 head += f": {entry['reason']}"
             lines.append(safe(head))
     pinned = any(m in ("auto", "acting") for m in ((config.get("guard") or {}).get("mode") or {}).values())
-    if (lines or pinned) and not (config.get("guard") or {}).get("model"):
+    if (lines or pinned) and not any_judge(config):
         lines.append("  no judge: gray calls are recorded as asks, nothing is stopped; the guard stays shadow "
-                     "(set guard.model to let it act)")
+                     "(set guard.model or guard.models to let it act)")
+    elif lines or pinned:
+        rts = sorted({ld["runtime"] for ld in (config.get("leads") or {}).values()
+                      if isinstance(ld, dict) and ld.get("autonomy_source", "legacy") != "legacy"
+                      and ld.get("autonomy") == "guard"})
+        for rt in rts:
+            if not judge_model(config, rt):
+                lines.append(f"  no judge for {rt}: its guard stays shadow (set guard.models.{rt} or guard.model)")
     return lines

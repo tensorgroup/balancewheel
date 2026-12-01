@@ -307,7 +307,8 @@ def missing(config, state, profile=None):
     """[(runtime, lead name)] for each runtime a guarded lead of an auto or acting profile uses and
     whose check is not recorded on the current key. None with no judge model: the check alone cannot
     lead to promotion, so it is not offered."""
-    if not (config.get("guard") or {}).get("model"):
+    from . import any_judge, judge_model
+    if not any_judge(config):
         return []
     profiles = config.get("profiles") or {}
     modes = (config.get("guard") or {}).get("mode") or {}
@@ -317,7 +318,8 @@ def missing(config, state, profile=None):
             continue
         for lname in (profiles.get(pname) or {}).get("lead_order", []):
             lead = config["leads"].get(lname)
-            if not lead or not guarded(lead) or lead["runtime"] in seen or supported(lead["runtime"]):
+            if (not lead or not guarded(lead) or lead["runtime"] in seen or supported(lead["runtime"])
+                    or not judge_model(config, lead["runtime"])):
                 continue
             seen.add(lead["runtime"])
             if not is_checked(state, lead["runtime"], check_key(lead["runtime"], ADAPTERS[lead["runtime"]])):

@@ -181,7 +181,7 @@ leads:
   claude: claude-code opus on claude-plan · contained by self
 inbox: empty
 guard:
-  no judge: gray calls are recorded as asks, nothing is stopped; the guard stays shadow (set guard.model to let it act)
+  no judge: gray calls are recorded as asks, nothing is stopped; the guard stays shadow (set guard.model or guard.models to let it act)
 ```
 
 - `contained by self` means the tool runs in its own sandbox.

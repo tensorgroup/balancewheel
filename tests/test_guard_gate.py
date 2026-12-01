@@ -347,7 +347,7 @@ class FixWave(GateCase):
         self.assertEqual(gate.decide(config, state, "p", "pi", VKEY, NOW),
                          gate.Outcome("shadow", False, gate.NO_JUDGE_LINE, None))
         self.assertEqual(gate.NO_JUDGE_LINE,
-                         "guard: no judge model set — the guard stays in shadow (set guard.model to let it act)")
+                         "guard: no judge model set — the guard stays in shadow (set guard.model or guard.models to let it act)")
         config, state = self.fresh(cfg(mode="shadow", model=None))
         self.assertIsNone(gate.decide(config, state, "p", "pi", VKEY, NOW).line)
 

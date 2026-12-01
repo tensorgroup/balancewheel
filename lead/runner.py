@@ -45,7 +45,7 @@ import uuid
 
 from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod
 from .handoff import build_handoff, checkpoint_dir, open_panels_section, protocol_text, split_prompt, write_first_prompt
-from .guard import broker as brk, gate, install as guard_install, judging, launch
+from .guard import broker as brk, gate, install as guard_install, judge_model, judging, launch
 from .guard.launch import GuardUnavailable
 from .guard.review import safe
 from .locks import RuntimeLock
@@ -313,12 +313,13 @@ class Session:
                                             checkpoint_dir=checkpoint_dir(ctx.state, ctx.project.worktree_key),
                                             lead_env=self.lead_env, panel_wait=self.wait_path)
             gcfg = ctx.config.get("guard", {})
+            model = judge_model(ctx.config, rt)
             judge = None  # no model: a gray call is recorded at once, before the reply
-            if gcfg.get("model"):
-                judge = judging.JudgeRunner({"model": gcfg["model"], "key_env": gcfg.get("key_env", "OPENROUTER_API_KEY")},
+            if model:
+                judge = judging.JudgeRunner({"model": model, "key_env": gcfg.get("key_env", "OPENROUTER_API_KEY")},
                                             ctx.project.worktree, rules_ctx.home)
             self.broker = brk.Broker(ctx.state, gdir, token, mode, session, rules_ctx,
-                                     judge_model=gcfg.get("model"), judge=judge, notice=_guard_notice(ctx))
+                                     judge_model=model, judge=judge, notice=_guard_notice(ctx))
             self.broker.bind()
         except (ValueError, OSError, subprocess.SubprocessError) as e:
             raise GuardUnavailable(f"guard cannot start: {e}")

@@ -22,7 +22,7 @@ from collections import namedtuple
 from .. import containment
 from ..paths import read_json, write_json_atomic
 from ..runtimes import ADAPTERS
-from . import evaluate, interactive, judge, record, review, rules_version
+from . import evaluate, guard_for, interactive, judge, judge_model, record, review, rules_version
 
 FILE = "guard-mode.json"
 VERIFY_STORE = "guard-verify.json"
@@ -31,7 +31,7 @@ COOLDOWN_S = 7 * 86400
 MIN_NEW_MARKS = 5
 KEEP_DEMOTIONS = 10
 NO_JUDGE = "no judge: stays shadow"
-NO_JUDGE_LINE = "guard: no judge model set — the guard stays in shadow (set guard.model to let it act)"
+NO_JUDGE_LINE = "guard: no judge model set — the guard stays in shadow (set guard.model or guard.models to let it act)"
 
 Condition = namedtuple("Condition", "name ok detail")
 Outcome = namedtuple("Outcome", "mode refuse line event")
@@ -48,14 +48,14 @@ def pin(config, profile):
 def current_key(config, profile, runtime):
     """The evidence key a session of this profile and runtime writes now (record.EVIDENCE_KEY order)."""
     prof = (config.get("profiles") or {}).get(profile) or {}
-    model = (config.get("guard") or {}).get("model")
+    model = judge_model(config, runtime)
     return (profile, runtime, rules_version(),
             record.policy_digest(prof.get("protected_branches"), prof.get("deploy_commands")),
             model, judge.prompt_hash() if model else None)
 
 
 def eval_key(config, runtime):
-    return evaluate.eval_key(runtime, config.get("guard") or {}, evaluate.load_set()[1])
+    return evaluate.eval_key(runtime, guard_for(config, runtime), evaluate.load_set()[1])
 
 
 def verify_sha(verify_key):
@@ -109,7 +109,7 @@ def conditions(config, state, profile, runtime, verify_key, now, decisions=None)
     cannot compute the guard key without running the runtime, and None never promotes. `decisions`:
     the loaded log, when the caller has it already."""
     ekey = current_key(config, profile, runtime)
-    model = (config.get("guard") or {}).get("model")
+    model = judge_model(config, runtime)
     if decisions is None:
         decisions = record.load(state)["decisions"]
     entry = read(state, profile, runtime)
@@ -267,7 +267,7 @@ def decide(config, state, profile, runtime, verify_key, now):
                                                   demotions=_trim(dems)))
             line = f"bw: guard shadow for profile {profile} ({runtime}): {reason}; {requirement(dem)}"
             return Outcome("shadow", False, line, _event(profile, runtime, "acting", "shadow", reason, s))
-        if not (config.get("guard") or {}).get("model"):  # no promotion is possible: say so once
+        if not judge_model(config, runtime):  # no promotion is possible: say so once
             return Outcome("shadow", False, NO_JUDGE_LINE, None)
         conds = conditions(config, state, profile, runtime, verify_key, now, decisions=decisions)
         if all(c.ok for c in conds):

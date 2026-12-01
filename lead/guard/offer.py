@@ -10,7 +10,7 @@ import os
 import random
 
 from ..paths import guarded, read_json, write_json_atomic
-from . import gate, record, review
+from . import gate, judge_model, record, review
 
 FILE = "guard-offer.json"
 DAY_S, WEEK_S = 86400, 7 * 86400
@@ -41,15 +41,16 @@ def record_offer(state, profile, now):
         os.close(fd)
 
 
-def _offers(config, profile):
-    """False when no mark can lead to promotion: a profile pinned shadow, or no judge model."""
-    return gate.pin(config, profile) != "shadow" and bool((config.get("guard") or {}).get("model"))
+def _offers(config, profile, runtime):
+    """False when no mark can lead to promotion: a profile pinned shadow, or no judge for the runtime."""
+    return gate.pin(config, profile) != "shadow" and bool(judge_model(config, runtime))
 
 
-def due(config, state, profile, summary, mode, pending, now, needs_marks=False):
+def due(config, state, profile, summary, mode, pending, now, needs_marks=False, runtime=None):
     """How many decisions to offer now: 0 for none. `needs_marks`: an evidence demotion on this key
     still waits for its new marks, so the offer goes on after the gate's counts hold."""
-    if pending <= 0 or not _offers(config, profile):
+    runtime = runtime or first_runtime(config, profile)
+    if pending <= 0 or runtime is None or not _offers(config, profile, runtime):
         return 0
     last = last_offer(state, profile)
     if mode == "acting":
@@ -63,10 +64,11 @@ def due(config, state, profile, summary, mode, pending, now, needs_marks=False):
 
 
 def first_runtime(config, profile):
-    """The runtime of the first guarded lead in the profile's lead_order, else None."""
+    """The runtime of the first guarded lead in the profile's lead_order whose runtime has a judge, else None:
+    marks on a runtime with no judge cannot lead to promotion."""
     for lname in ((config.get("profiles") or {}).get(profile) or {}).get("lead_order", []):
         lead = (config.get("leads") or {}).get(lname)
-        if lead and guarded(lead):
+        if lead and guarded(lead) and judge_model(config, lead["runtime"]):
             return lead["runtime"]
     return None
 
@@ -75,7 +77,7 @@ def maybe_offer(config, state, profile, stdin, out, now, rng=None):
     if not (stdin.isatty() and out.isatty()):
         return
     runtime = first_runtime(config, profile)
-    if runtime is None or not _offers(config, profile):  # before the log is read
+    if runtime is None or not _offers(config, profile, runtime):  # before the log is read
         return
     rng = rng or random.SystemRandom()
     key = gate.current_key(config, profile, runtime)
@@ -86,7 +88,8 @@ def maybe_offer(config, state, profile, stdin, out, now, rng=None):
     dem = gate.last_evidence_demotion(entry, key)
     needs_marks = dem is not None and review.summary(decisions, key, since=dem["ts"])["marked_since"] < gate.MIN_NEW_MARKS
     pending = len(review.offer_pick(decisions, key, AFTER if acting else BEFORE, acting, rng))
-    n = due(config, state, profile, review.summary(decisions, key), mode, pending, now, needs_marks=needs_marks)
+    n = due(config, state, profile, review.summary(decisions, key), mode, pending, now, needs_marks=needs_marks,
+            runtime=runtime)
     if not n:
         return
     items = review.offer_pick(decisions, key, n, acting, rng)

@@ -44,6 +44,14 @@ not against the prose.
 - **`bw pack export` refuses an owned run that holds one name twice**, with one line that quotes the name. Two `"owner": "bw"` entries with the same name folded into one when bw compared the run, so the rewrite dropped one in silence.
 - **The wrong-name and name-collision errors of `bw pack export`** quote the name, so a name with a line break stays on one line.
 
+### Added (the guard)
+
+- **A judge per runtime.** New config key `guard.models` (schema 3): an object from a runtime the guard judges (pi, agy) to an OpenRouter model id. The judge for a runtime is `guard.models[runtime]`, else `guard.model`. The eval key, the gate's evidence key, and the broker use that judge. See `docs/leads.md`, "The judge, in shadow".
+
+### Fixed (the guard)
+
+- **A guarded lead is no longer judged by its own model under another spelling.** The check that the judge differs from a guarded lead's model compared raw strings, so `deepseek/x` passed against a pi lead on `openrouter/deepseek/x`. It now drops a pi lead's `openrouter/` prefix, case, and a `:variant` suffix on both sides, and it also checks `guard.models`. A guarded lead's `args` may no longer set `--model`, `-m`, or `--models`. A config that passed only because of the prefix now fails to load; set `guard.models` for that runtime.
+
 ### Fixed (leads)
 
 - **A native Codex lead starts again on Codex 0.172.** Codex 0.172 refuses `--sandbox` together with `--approve-for-me`, so `bw start` failed with a usage error. A lead with `autonomy: native` now runs `codex -m <model> [--add-dir …] --approve-for-me …`, without `--sandbox`; `--approve-for-me` picks the workspace-write sandbox itself. A `manual` or schema-2 Codex lead keeps `--sandbox workspace-write`.

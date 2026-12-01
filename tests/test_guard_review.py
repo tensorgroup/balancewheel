@@ -213,7 +213,7 @@ class ReviewTests(unittest.TestCase):
     def test_status_says_no_judge_when_model_unset(self):
         seed(self.state, [dec("s1")])
         self.assertIn("  no judge: gray calls are recorded as asks, nothing is stopped; the guard stays shadow "
-                      "(set guard.model to let it act)", review.status_lines(CFG, self.state, NOW))
+                      "(set guard.model or guard.models to let it act)", review.status_lines(CFG, self.state, NOW))
         with_model = dict(CFG, guard={"mode": {"p": "auto"}, "model": "test/judge"})
         self.assertFalse(any("no judge" in l for l in review.status_lines(with_model, self.state, NOW)))
 

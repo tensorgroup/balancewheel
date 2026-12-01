@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-11-30 (latest): a native Codex lead no longer gets `--sandbox` ("Autonomy per lead").
+*Updated 2026-12-01: `guard.models` sets a judge per runtime ("The judge, in shadow").
+Updated 2026-11-30 (later still): a native Codex lead no longer gets `--sandbox` ("Autonomy per lead").
 Updated 2026-11-30 (last): `bw start` also asks on a main checkout with no lead, so a lead starts in a task
 worktree ("Second tasks and task worktrees"); the lead protocol no longer has a lead make a worktree under
 `.claude/worktrees/` ("Where a lead works"). Updated 2026-11-30 (later): `bw start <lead>` starts a named lead for this start only (`bw lead --use X --once`);
@@ -207,6 +208,12 @@ once for each bw-contained lead runtime.
   a guarded lead; one you still want goes in the lead's `args` as `-e <path>`.
   Details: `docs/superpowers/specs/2026-10-25-bw-guard-design.md`.
   - **The judge, in shadow.** Set `guard.model` to an OpenRouter model id to judge gray calls.
+    `guard.models` (schema 3, since 2026-12-01) maps a runtime to its own judge, for example
+    `{"pi": "anthropic/claude-haiku-5.5"}`; a runtime not listed uses `guard.model`. A guarded lead is
+    never judged by its own model: bw refuses a config where the judge for a guarded lead's runtime is that
+    lead's model. It compares a pi lead's id without its `openrouter/` prefix, and both ids without a
+    `:variant` suffix (pi's thinking level, `:free`); a guarded lead's `args` may not set `--model`. The eval,
+    the gate's evidence key, and the broker all use the runtime's judge.
     The key comes from the variable that `guard.key_env` names (default `OPENROUTER_API_KEY`).
     The lead gets its `allow` at once; the judge runs after the reply, and its verdict goes into
     `guard.jsonl`. This sends gray calls to OpenRouter, redacted and with zero data retention.
@@ -219,7 +226,7 @@ once for each bw-contained lead runtime.
     conditions for the profile and runtime: enough reviewed marks (50 reviewed, 20 sampled
     allows, under 10% false stops, no false allow); a judge model; a passing `bw guard eval`;
     a guard attack pass; the one-time interactive check; and the cooldown after a demotion.
-    **The guard promotes itself only after you set a judge model (`guard.model`) and the evidence
+    **The guard promotes itself only after you set a judge model (`guard.model`, or `guard.models` for its runtime) and the evidence
     holds.** With no judge it stays shadow: lead start prints one line, `bw status` says so,
     and `bw start` offers neither the interactive check nor the daily review. In acting, the rules
     decide first. A rule block blocks. A rule ask asks. The judge sees only gray calls and can
