@@ -25,7 +25,9 @@ A withdrawn ask stays in the record with its reason; a later user answer still c
 import hashlib
 import json
 import os
+import re
 import secrets
+import shlex
 import stat
 import sys
 import time
@@ -94,6 +96,8 @@ def load(state):
     for e in events:
         if not isinstance(e.get("ask_id"), str):
             e = dict(e, ask_id=None)
+        if e["type"] == "mount_root" and e.get("ask_id") in by_id:
+            by_id[e["ask_id"]]["mount_root"] = True
         if e["type"] == "triage" and e.get("ask_id") in by_id:
             by_id[e["ask_id"]]["triage"] = {"verdict": e.get("verdict"), "scores": e.get("scores")}
         target = by_id.get(e.get("ask_id")) or {}
@@ -269,8 +273,8 @@ def _gone(worktree):
     """True when the worktree folder is gone. A file at its path counts; otherwise nothing may be there
     (proven by "not found", never by another error) and the folder above it must be a folder that is not
     empty, or, for a task worktree `<main>.bw/<ID>` whose `<main>.bw/` is gone too, `<main>` must be a folder. An unmounted volume
-    looks like a missing or empty folder above, so it never counts. Limit: a worktree at a volume's own
-    root has a folder above it that stays."""
+    looks like a missing or empty folder above, so it never counts. A worktree at a volume's own root
+    is marked `mount_root` at ingest, and `expire` skips it."""
     if not isinstance(worktree, str) or not os.path.isabs(worktree):
         return False
     try:
@@ -315,9 +319,64 @@ def _full_dir(p):
         return False
 
 
+def _mount_points():
+    """The mount points Linux lists for this process (bind mounts too); empty elsewhere."""
+    try:
+        with open("/proc/self/mountinfo", "rb") as f:
+            lines = f.read(4 * 1024 * 1024).decode("utf-8", errors="surrogateescape").splitlines()
+    except OSError:
+        return set()
+    out = set()
+    for line in lines:
+        parts = line.split(" ")
+        if len(parts) > 4:
+            out.add(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[4]).rstrip(os.sep) or os.sep)
+    return out
+
+
+def _is_mount_root(worktree, mounts=None):
+    """True when the worktree may be the root of its own volume, so its asks must never expire: when that
+    volume is unmounted, the folder above it stays and the worktree looks deleted. Fails safe: a worktree
+    that cannot be read, is a link, has a device other than the folder above, or is a listed mount point
+    counts."""
+    if not isinstance(worktree, str) or not os.path.isabs(worktree):
+        return False
+    path = worktree.rstrip(os.sep) or os.sep
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISDIR(st.st_mode):
+            return True
+        if st.st_dev != os.stat(os.path.dirname(path)).st_dev or os.path.ismount(path):
+            return True
+    except OSError:
+        return True
+    return path in (_mount_points() if mounts is None else mounts)
+
+
+def _mark_mount_roots(state, now=None):
+    """Mark every open ask whose worktree is there now and is a volume root, once. This covers asks
+    recorded before the mark existed, while their volume is still mounted."""
+    todo, mounts, seen = [], None, {}
+    for i in open_items(state):
+        wt = i.get("worktree")
+        if i["type"] != "ask" or i.get("mount_root") or not isinstance(wt, str) or not os.path.isdir(wt):
+            continue
+        if wt not in seen:
+            mounts = _mount_points() if mounts is None else mounts
+            seen[wt] = _is_mount_root(wt, mounts)
+        if seen[wt]:
+            todo.append(i["id"])
+    if todo:
+        with store.locked(path(state)):
+            for item_id in todo:
+                _append(state, {"type": "mount_root", "ask_id": item_id, "ts": time.time() if now is None else now})
+
+
 def expire(state, now=None) -> list:
     """Withdraw, from bw, every open ask whose worktree folder no longer exists; the withdraw records."""
-    gone = [i["id"] for i in open_items(state) if i["type"] == "ask" and _gone(i.get("worktree"))]
+    _mark_mount_roots(state, now)
+    gone = [i["id"] for i in open_items(state)
+            if i["type"] == "ask" and not i.get("mount_root") and _gone(i.get("worktree"))]
     if not gone:
         return []
     return withdraw_many(state, gone, "bw", lambda i: f"its worktree {i['worktree']} no longer exists", now=now)
@@ -331,10 +390,14 @@ def stale(item, now, hours):
 
 
 def _withdraw_file(data):
-    """(refs, reason) from a withdraw file."""
-    text = data.decode("utf-8", errors="replace").strip()[len(WITHDRAW_HEADER):]  # caller checked _is_withdraw
+    """(refs, reason) from a withdraw file. Refs are split as a shell would split them, so a file name
+    with spaces is named in quotes (`@withdraw "release plan"`). Unbalanced quotes name nothing."""
+    text = data.decode("utf-8", errors="replace").lstrip()[len(WITHDRAW_HEADER):]  # caller checked _is_withdraw
     head, _, rest = text.partition("\n")
-    refs = [r for r in head.split() if r][:WITHDRAW_REFS]
+    try:
+        refs = [r for r in shlex.split(head.rstrip("\r")) if r][:WITHDRAW_REFS]
+    except ValueError:
+        refs = []
     reason = rest.strip()[:TEXT_LIMIT] or NO_REASON
     return refs, reason
 
@@ -347,7 +410,7 @@ def _is_withdraw(data):
 
 def _targets(state, worktree_key, refs):
     """The ids of this worktree's open asks that `refs` name: an id names that ask; otherwise a file
-    name (with or without `.ask`, compared as stored) names the newest open ask published under it."""
+    name (with or without `.ask`, compared exactly) names the newest open ask published under it."""
     mine = [i for i in open_items(state, worktree_key) if i["type"] == "ask"]
     ids = {i.get("id") for i in mine}
     out = []
@@ -356,7 +419,7 @@ def _targets(state, worktree_key, refs):
         if stem in ids:
             out.append(stem)
             continue
-        named = [i for i in mine if i.get("file") == stem[:NAME_CHARS]]
+        named = [i for i in mine if i.get("file") == stem]
         if named:
             out.append(named[-1]["id"])
     return out
@@ -482,7 +545,7 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                    and i.get("source") != "session")  # a pop-up's receipt must not use up real asks
         used += sum(1 for n in notes(state) if n.get("session_id") == session_id)
         dropped, dirs, failed, withdraws = 0, [], [], []
-        closed = set()
+        closed, mount_root = set(), None
         for name in names:
             try:
                 st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
@@ -513,7 +576,11 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                     item_id = hashlib.sha1(name.encode("utf-8", errors="surrogateescape") + data).hexdigest()[:8]
                     if meta is not None:
                         extra["source"] = "session"
-                    extra["file"] = name[:-len(".ask")][:NAME_CHARS]
+                    extra["file"] = name[:-len(".ask")]  # a file name is at most 255 bytes: stored whole
+                    if mount_root is None:
+                        mount_root = _is_mount_root(worktree)
+                    if mount_root:
+                        extra["mount_root"] = True
                     rec = ask(state, worktree_key, worktree, frm, session_id, text, item_id, **extra)
                     if rec is not None:
                         records.append(rec)
