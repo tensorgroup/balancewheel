@@ -66,8 +66,15 @@ def is_checked(state, runtime, key):
     return containment.is_verified(state, runtime, key, store=STORE)
 
 
+# Runtimes whose guarded lead runs unattended: a guard ask is a deny with the reason, never a prompt, so
+# there is no approval prompt to check by hand (the gate counts the condition as held for them).
+UNATTENDED = {"kimi"}
+
+
 def supported(runtime):
     """None when the check can run for this runtime, else why not."""
+    if runtime in UNATTENDED:
+        return f"{runtime} runs unattended: a guard ask is a deny, so there is no prompt to check"
     ad = ADAPTERS.get(runtime)
     if ad is None or ad.guard_argv is None:
         return f"no guard for {runtime}"

@@ -771,6 +771,8 @@ def _guard_ready(ctx, lead_name):
             return guardpkg.AGY_AWAITS
         if not guard_install.agy_installed(guard_install.hooks_path()):
             return "the agy guard hook is not installed; run `bw guard install agy`"
+    if lead["runtime"] == "kimi" and not guard_install.kimi_installed():
+        return "the Kimi guard hook is not installed; run `bw guard install kimi`"
     sock = os.path.join(ctx.state, "guard", ctx.project.worktree_key, "sock")
     n = len(os.fsencode(sock))
     if n > brk.MAX_PATH:

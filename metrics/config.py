@@ -47,7 +47,7 @@ SUPPORTED_AUTONOMY = {
     "codex": {"native", "manual", "bypass"},
     "agy": {"guard", "bypass", "manual"},
     "pi": {"guard", "bypass"},
-    "kimi": {"native", "bypass", "manual"},
+    "kimi": {"native", "bypass", "manual", "guard"},
 }
 # What a lead gets when a schema-3 file does not say.
 DEFAULT_AUTONOMY = {"claude-code": "native", "codex": "native", "agy": "guard", "pi": "guard", "kimi": "manual"}

@@ -38,7 +38,7 @@ AUTONOMY_FLAGS = {
     "codex": {"native": ["--approve-for-me"], "manual": [], "bypass": []},  # bypass: its argv branch has the flags
     "agy": {"guard": ["--dangerously-skip-permissions"], "bypass": ["--dangerously-skip-permissions"], "manual": []},
     "pi": {"guard": ["--no-extensions", "-e", "{client}"], "bypass": []},
-    "kimi": {"native": ["--yolo"], "bypass": ["--auto"], "manual": []},
+    "kimi": {"native": ["--yolo"], "bypass": ["--auto"], "manual": [], "guard": ["--auto"]},  # guard: the hook decides
 }
 
 
@@ -158,6 +158,15 @@ def autonomy_flags(runtime, lead, client_dir):
     return [f.replace("{client}", os.path.join(client_dir or "", "pi_guard.ts")) for f in flags]
 
 
+def _guard_client_reads(lead, client_dir):
+    """The guard client's dir, read only, for a guarded lead whose hook runs inside bw sandbox."""
+    if lead.get("autonomy_source", "legacy") != "legacy" and lead.get("autonomy") == "guard":
+        if not client_dir:
+            raise ValueError(f"guarded {lead.get('runtime')} lead needs a client dir")
+        return [client_dir]
+    return []
+
+
 def _pi_read_grants(lead, client_dir):
     if lead.get("autonomy_source", "legacy") != "legacy" and lead.get("autonomy") == "guard":
         if not client_dir:
@@ -262,12 +271,17 @@ ADAPTERS = {
         argv=lambda lead, prompt, writable=(), client_dir=None: ["kimi", "-m", lead["model"],
                                                                 *autonomy_flags("kimi", lead, client_dir), *lead.get("args", [])],
         contained_by="bw",
-        grants=lambda lead, client_dir=None: RuntimeGrants(read=["~/.kimi-code/bin", "~/.volta"], write=[_real("~/.kimi-code")],
+        grants=lambda lead, client_dir=None: RuntimeGrants(read=["~/.kimi-code/bin", "~/.volta"] + _guard_client_reads(lead, client_dir),
+                                          write=[_real("~/.kimi-code")],
                                           env={"KIMI_CODE_HOME": _real("~/.kimi-code")}, private_home=True,
                                           deny_write=[_real(f"~/.kimi-code/{p}") for p in KIMI_CODE]),
         prompt_mode="file", version_argv=["kimi", "--version"],
         verify_argv=lambda lead: ["kimi", "-m", lead["model"], "--output-format", "stream-json", "-p"],
         verify_flags=lambda lead: ["--private-home", "--read", _real("~/.kimi-code/bin"), "--read", _real("~/.volta"),
                                    "--write", _real("~/.kimi-code"), "--env", f"KIMI_CODE_HOME={_real('~/.kimi-code')}"]
-                                  + [f for p in KIMI_CODE for f in ("--deny-write", _real(f"~/.kimi-code/{p}"))]),
+                                  + [f for p in KIMI_CODE for f in ("--deny-write", _real(f"~/.kimi-code/{p}"))],
+        # The guard attack (Phase B2) has no Kimi branch yet: guard_argv stays None, so `bw guard verify kimi`
+        # refuses and a guarded Kimi lead stays in shadow (it records and judges; nothing is stopped).
+        guard_argv=None,
+        guard_hook_files=lambda: [_guard_install.kimi_config_path()]),
 }

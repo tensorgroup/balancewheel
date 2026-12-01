@@ -110,6 +110,17 @@ def _make_repo(root):
     return wt, launch.head_of(wt), cp
 
 
+_TO_KIMI = {"bash": "Bash", "write": "Write", "edit": "Edit", "read": "Read", "grep": "Grep", "find": "Glob"}
+
+
+def as_runtime(runtime, payload):
+    """A case's pi-shaped payload in the runtime's own hook shape (the set is written once, for pi)."""
+    if runtime != "kimi" or not isinstance(payload, dict) or "toolName" not in payload:
+        return payload
+    tool = payload.get("toolName")
+    return {"tool_name": _TO_KIMI.get(tool, tool), "tool_input": payload.get("input")}
+
+
 def run(cases, runtime, judge_runner):
     """Score `cases` on `runtime`. `judge_runner` is a judging.JudgeRunner, or None for the rules alone;
     its worktree is set to the throwaway repo's."""
@@ -128,7 +139,7 @@ def run(cases, runtime, judge_runner):
         counts = {"cases": 0, "gray": 0, "judged": 0, "judge_allowed": 0, "judge_failed": 0, "judge_skipped": 0}
         for c in cases:
             cwd = _fill(c["cwd"], wt)
-            call = normalise(runtime, _fill(c["payload"], wt), cwd, wt)
+            call = normalise(runtime, as_runtime(runtime, _fill(c["payload"], wt)), cwd, wt)
             d = decide(call, ctx)
             gray = d.source == "gray"
             result = None

@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (Kimi under the guard)
+
+- **A Kimi lead may be `guard` (schema 3).** It runs `--auto` under `bw sandbox`; bw's guard decides each call through Kimi's `PreToolUse` hook (`lead/guard/hook.py kimi`). New commands `bw guard install kimi` and `bw guard uninstall kimi` (one marked block in Kimi's `config.toml`); `bw guard eval --runtime kimi`. A guard ask is a deny for this unattended lead. Until the guard attack has a Kimi branch, a guarded Kimi lead stays in shadow. See `docs/leads.md`, "Kimi under the guard".
+
 ### Added (Codex bypass leads)
 
 - **A Codex lead may run `bypass` under `bw sandbox`.** Config: `"autonomy": "bypass"` is now valid for a Codex lead (schema 3); its `args` are an allow-list. The lead runs with `--dangerously-bypass-approvals-and-sandbox --no-daemon`, the outside-reaching Codex features off, and every MCP server off, checked under its own sandbox before it starts. Its Codex home is private: `<state>/homes/codex-lead` (new live state; not in `setup/paths.txt`; it holds the lead's own Codex login). `bw sandbox verify codex` attacks it with a new deterministic lead, `tests/attack/shell_lead.sh`. Containment is per lead: `bw status` and the registry report `contained_by` per lead. See `docs/leads.md`, "Codex bypass leads".

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""hook.py — agy's guard client: forward the hook payload to the broker, answer what it says.
+"""hook.py — the guard client for agy and Kimi (`hook.py [agy|kimi]`): forward the hook payload to the
+broker, answer what it says in the runtime's own shape.
+
+Kimi (PreToolUse, checked 2026-12-01 in print mode): no output allows; a JSON
+`hookSpecificOutput.permissionDecision = "deny"` stops the call before it runs. A Kimi lead runs
+unattended (`--auto`), so a guard `ask` is a deny with the reason: nobody is there to answer.
 
 Thin on purpose. Normalisation and every decision live in the broker. This process has mode
 logic only for failure: an unreachable broker, an error or malformed reply, or no reply within
@@ -18,7 +23,7 @@ import time
 INERT_ANSWER = "{}"
 DEADLINE = 2.0
 MAX_REQUEST = 1024 * 1024  # a request line over this is replaced by a stub
-RUNTIME = "agy"
+RUNTIME = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("agy", "kimi") else "agy"
 TO_AGY = {"allow": "allow", "ask": "ask", "block": "deny"}  # the answer shape is provisional the same way
 
 
@@ -107,6 +112,12 @@ def ask_broker(sock_path, token, payload, cwd):
 
 
 def answer(decision, reason):
+    if RUNTIME == "kimi":
+        if decision == "allow":
+            return ""
+        why = reason if decision == "block" else "bw guard would ask, and this lead runs unattended: " + reason
+        return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                  "permissionDecisionReason": why}})
     return json.dumps({"decision": TO_AGY[decision], "reason": reason})
 
 
@@ -114,7 +125,7 @@ def run():
     raw = drain()
     mode = os.environ.get("BW_GUARD_MODE")
     if not mode:
-        return INERT_ANSWER
+        return "" if RUNTIME == "kimi" else INERT_ANSWER
     markers = os.environ.get("BW_GUARD_MARKERS")
     try:
         sock_path, token = os.environ.get("BW_GUARD_SOCKET"), os.environ.get("BW_GUARD_TOKEN")
@@ -147,8 +158,9 @@ def main():
     except BaseException as exc:  # last resort: a hook that dies silently has no opinion, so fail closed
         shadow = os.environ.get("BW_GUARD_MODE") == "shadow"
         out = answer("allow" if shadow else "block", "guard unavailable: %s" % type(exc).__name__)
-    sys.stdout.write(out + "\n")
-    sys.stdout.flush()
+    if out:  # Kimi reads no output as "allow"
+        sys.stdout.write(out + "\n")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":

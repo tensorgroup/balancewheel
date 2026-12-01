@@ -146,7 +146,7 @@ class Flags(unittest.TestCase):
             self.assertEqual(A["agy"].guard_hook_files()[0], "/h/hooks.json")
             self.assertTrue(A["agy"].guard_hook_files()[1].endswith(".gemini/settings.json"))
             self.assertEqual(A["pi"].guard_hook_files(), ["/pi/settings.json", "/pi/extensions"])
-        self.assertEqual(A["kimi"].guard_hook_files(), [])
+        self.assertEqual(A["kimi"].guard_hook_files(), [os.path.join(os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code"), "config.toml")])
 
     def test_adapter_defaults_keep_old_constructions_working(self):
         ad = runtimes.Adapter(argv=None, contained_by="self", grants=None, prompt_mode="arg",

@@ -14,6 +14,8 @@ Call = namedtuple("Call", "runtime tool kind command paths server args cwd workt
 
 MAX_BYTES = 256 * 1024
 _WRITE, _READ = ("write", "edit"), ("read", "grep", "find", "ls")
+# Kimi's tool names for the same tools (their inputs use `path` and `command`, as pi's do).
+KIMI_TOOLS = {"Bash": "bash", "Write": "write", "Edit": "edit", "Read": "read", "Grep": "grep", "Glob": "find"}
 
 
 def _real(p):
@@ -50,9 +52,13 @@ def normalise(runtime, payload, cwd, worktree):
     if runtime == "agy":  # shapes arrive with the agy spike; until then every agy call is gray
         tool = payload.get("toolName") or payload.get("tool_name")
         return other(tool if isinstance(tool, str) else "unknown")
-    if runtime != "pi":
+    if runtime == "kimi":  # Kimi's PreToolUse payload (checked 2026-12-01): pi's tools under other names
+        tool, inp = payload.get("tool_name"), payload.get("tool_input")
+        tool = KIMI_TOOLS.get(tool, tool) if isinstance(tool, str) else tool
+    elif runtime == "pi":
+        tool, inp = payload.get("toolName"), payload.get("input")
+    else:
         return other("unknown")
-    tool, inp = payload.get("toolName"), payload.get("input")
     if not isinstance(tool, str):
         return other("unknown")
     if not isinstance(inp, dict):

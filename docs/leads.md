@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-01 (later): Codex bypass leads under `bw sandbox` ("Codex bypass leads").
+*Updated 2026-12-01 (latest): Kimi under the guard, in shadow ("Kimi under the guard").
+Updated 2026-12-01 (later): Codex bypass leads under `bw sandbox` ("Codex bypass leads").
 Updated 2026-12-01: `guard.models` sets a judge per runtime ("The judge, in shadow").
 Updated 2026-11-30 (later still): a native Codex lead no longer gets `--sandbox` ("Autonomy per lead").
 Updated 2026-11-30 (last): `bw start` also asks on a main checkout with no lead, so a lead starts in a task
@@ -263,6 +264,15 @@ once for each bw-contained lead runtime.
     Another agent runtime started by the lead (a second `claude`, `codex`, or `pi`) is
     outside the guard: it is gray, so it asks, and what it does inside is not judged.
     When the guard is acting, a false block is worked around by hand, outside the lead.
+- **Kimi under the guard (since 2026-12-01).** `"autonomy": "guard"` on a Kimi lead runs it with `--auto`
+  under `bw sandbox`, and bw's guard decides each tool call through Kimi's `PreToolUse` hook. Run
+  `bw guard install kimi` once: it adds one marked `[[hooks]]` block to Kimi's `config.toml`, inert for a
+  hand-run Kimi (`bw guard uninstall kimi` removes it). The hook reads Kimi's payload (`Bash`, `Write`,
+  `Edit`, `Read`, `Grep`, `Glob`) as the same calls pi makes, so the same rules and judge apply. A Kimi lead
+  runs unattended, so a guard `ask` is a deny with the reason, and the interactive check is not needed for
+  it. `bw guard eval --runtime kimi` replays the eval set in Kimi's shape (2026-12-01: pass, 0 of 20 benign
+  calls stopped). **Not yet:** the guard attack (`bw guard verify kimi`) has no Kimi branch, so a guarded
+  Kimi lead stays in shadow: it records and judges every call, and nothing is stopped.
 - **Codex bypass leads (since 2026-12-01).** `"autonomy": "bypass"` on a Codex lead runs it under
   `bw sandbox`, as pi and Kimi run, with Codex's own sandbox and approvals off
   (`--dangerously-bypass-approvals-and-sandbox`; Codex's Seatbelt sandbox cannot run inside bw's).

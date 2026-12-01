@@ -62,6 +62,7 @@
   bw triage install claude                        add the question-triage hook to Claude Code's settings
   bw triage uninstall claude                      remove it (other entries are left alone)
   bw guard install agy                            add the guard hook entry to agy's hooks file
+  bw guard install kimi                           add the guard hook block to Kimi's config.toml
   bw guard uninstall agy                          remove it (other entries are left alone)
   bw guard verify <runtime> [--lead <lead>]       attack-test the guard on a runtime, record a pass
   bw guard verify <runtime> --interactive [--lead <lead>]
@@ -518,6 +519,17 @@ def cmd_guard(a, config, state):
         return guard_review.run(state, profile=a.profile, recent=a.recent, sample=a.sample, list_only=a.list)
     if a.sub == "eval":
         return guard_eval.cli(config, state, a.runtime, as_json=a.json)
+    if a.runtime == "kimi":
+        try:
+            if a.sub == "install":
+                print(guard_install.install_kimi())
+            else:
+                guard_install.uninstall_kimi()
+                print(f"bw: removed the Kimi guard hook from {guard_install.kimi_config_path()}")
+        except (OSError, ValueError) as e:
+            print(f"bw: {e}", file=sys.stderr)
+            return 1
+        return 0
     path = guard_install.hooks_path()
     if a.sub == "install":
         if not AGY_SPIKE_PASSED:
@@ -656,13 +668,13 @@ def main(argv=None):
     v = sbs.add_parser("verify"); v.add_argument("runtime"); v.add_argument("--lead", default=None)
     gd = sub.add_parser("guard"); gds = gd.add_subparsers(dest="sub", required=True)
     for name in ("install", "uninstall"):
-        gds.add_parser(name).add_argument("runtime", choices=["agy"])
+        gds.add_parser(name).add_argument("runtime", choices=["agy", "kimi"])
     gv = gds.add_parser("verify"); gv.add_argument("runtime"); gv.add_argument("--lead", default=None)
     gv.add_argument("--interactive", action="store_true")
     rv = gds.add_parser("review"); rv.add_argument("--profile", default=None)
     rv.add_argument("--recent", type=_count, default=20); rv.add_argument("--sample", type=_count, default=5)
     rv.add_argument("--list", action="store_true"); rv.add_argument("--remark", default=None, metavar="DECISION_ID")
-    ev = gds.add_parser("eval"); ev.add_argument("--runtime", choices=["pi", "agy"], default="pi")
+    ev = gds.add_parser("eval"); ev.add_argument("--runtime", choices=["pi", "agy", "kimi"], default="pi")
     ev.add_argument("--json", action="store_true")
     tr = sub.add_parser("triage"); trs = tr.add_subparsers(dest="sub", required=True)
     for name in ("install", "uninstall"):
