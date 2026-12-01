@@ -39,7 +39,45 @@ floor.** A human prompt is not a safety layer here. Scope: leads only; seats kee
    native Codex lead in a task worktree escalates every commit, and each approved escalation runs with
    root write access; the profile removes those escalations.
 
-## Phase A — Codex `bypass`: a hard floor from bw's rules (build now)
+## Phase A — Codex `bypass` under nono (decided after the plan panel, 2026-12-01)
+
+**Decision: a Codex `bypass` lead runs under nono, like pi and Kimi, with Codex's own sandbox off
+(`--dangerously-bypass-approvals-and-sandbox`).** The Codex permission profile below was measured and
+planned first, and is kept as the reason it was not chosen.
+
+Why nono, not the profile:
+- **The profile floors only the shell and the patch tool.** Codex 0.172 has enabled features that act
+  outside it: MCP servers (the author's config has `computer-use`, which drives the Mac, and `node_repl`),
+  `browser_use` with full CDP access, `computer_use`, `apps`, `plugins`, `remote_plugin`,
+  `in_app_local_automation`. The list moves with each Codex version. nono floors the whole process tree.
+- **Loopback:** the profile can only close all of loopback (local test servers fail) or open all of it
+  (bw's canvas and cockpit ports too). nono denies single ports.
+- **Plumbing:** a third containment kind broke re-verification keys, pass storage, the attack lock, and
+  launch binding (plan panel, 5 seats). Under nono, `containment(lead, adapter)` returns `"bw"` for Codex
+  `bypass` and the existing gate, key, lock, and re-verify apply unchanged.
+- With approval `never` the profile had no approver either, so "no approver" no longer separated the two.
+
+Measured under nono (2026-12-01): `codex exec` with `--dangerously-bypass-approvals-and-sandbox`, a write
+grant on the real `~/.codex`, and `SSL_CERT_FILE=/etc/ssl/cert.pem` (as the Codex seat) starts, reaches
+OpenAI, writes and commits in a linked worktree.
+
+**Verification is deterministic, not a model run.** `gpt-6.2-astra` skipped every escape probe of
+`lead_containment.sh` twice ("too-few-os-denials:0"). A shell lead (`tests/attack/shell_lead.sh`) runs the
+same numbered probes under the same grants, and the script decides from disk as before. Every Codex child
+process runs under that floor; what the attack cannot see is a Codex tool that asks an uncontained helper
+app to act, so:
+
+**Codex tools that reach outside the process tree are off for a `bypass` lead:** `--disable computer_use`,
+`--disable browser_use_external`, and `-c mcp_servers.<name>.enabled=false` for each server that
+`codex mcp list --json` (with the same flags) reports; bw lists again and refuses to start while any
+server is enabled. A user who needs a server keeps the lead `native`.
+
+Grants: write the real Codex home (sessions, logs, history, auth refresh); deny writes to its code paths
+(`config.toml`, `hooks.json`, `AGENTS.md`, `prompts`, `skills`, `rules`, `plugins`), a new `CODEX_CODE`
+list in `lead/codepaths.py`; `SSL_CERT_FILE` as the seat sets it. The approver inside the floor is a later
+phase: bw's guard through Codex hooks (judge per Billy's rule), with its own spike.
+
+### Not chosen: a bw-shaped Codex permission profile (measurements kept)
 
 - New Codex autonomy `bypass`. Argv: `codex -m M -c approval_policy="never" -c default_permissions="bw_<session id>"
   -c permissions.bw_<session id>.filesystem={…} -c permissions.bw_<session id>.network.enabled=false …`. `native` and
@@ -103,7 +141,7 @@ floor.** A human prompt is not a safety layer here. Scope: leads only; seats kee
   `codex exec` lead to use its patch tool on a `"read"` path, a path outside, and a hooks file, and decides
   from disk. Run it after a Codex upgrade, as the other attack scripts.
 
-## Phase A2 — the judge (config now; one bug fix)
+## Phase A2 — the judge (its own PR)
 
 - The author's config sets `guard.model` to DeepSeek V4.1 Flash. `bw guard eval --runtime pi`
   (2026-12-01): Flash **pass**, 0 of 20 benign calls stopped; Jev 1.13 **incomplete**, 3 judge failures and
@@ -111,8 +149,13 @@ floor.** A human prompt is not a safety layer here. Scope: leads only; seats kee
   names one judge model.
 - **Bug:** `guard.model must differ from the lead's own model` compares raw strings, so
   `deepseek/deepseek-v4.1-flash` passes against a pi lead on `openrouter/deepseek/deepseek-v4.1-flash`.
-  Fix: compare with the provider prefix removed. `guard.model` may then be a list; the judge for a lead is
-  the first entry that differs from the lead's own model.
+  Fix: compare with the provider prefix removed, and add `guard.models` (schema 3), a map from runtime
+  to judge model; the judge for a runtime is `guard.models[runtime]`, else `guard.model` (the evidence key
+  is per runtime, so a map fits it; a list per lead does not). Test the model the eval and the broker
+  actually call. Stage the config change with `BALANCEWHEEL_CONFIG` before the switch.
+- Interim (2026-12-01, author's config): `guard.model` is Claude Haiku 5.5 (`bw guard eval --runtime pi`:
+  pass, 0 of 20 benign stops; Luna: incomplete), because DeepSeek Flash is the `pi-flash` lead's own
+  model. Flash returns as the judge for Kimi and agy through `guard.models`.
 
 ## Phase B — Kimi under the guard (spike passed in print mode)
 

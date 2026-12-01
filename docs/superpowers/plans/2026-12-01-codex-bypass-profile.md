@@ -1,5 +1,7 @@
 # Codex `bypass` lead (hard floor) and per-runtime judge — Implementation Plan
 
+> **SUPERSEDED 2026-12-01.** The deep plan panel and later measurements moved Codex `bypass` to nono (spec, Phase A). Do not execute this plan. Phase A2 (Task 1 judge parts and Task 7) goes into its own plan. Kept for the record of what the panel found.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A Codex lead with `autonomy: "bypass"` runs inside a bw-generated Codex permission profile with `approval_policy = "never"`, verified by a quota-free attack; and the guard's judge can differ per runtime so no lead judges itself.
