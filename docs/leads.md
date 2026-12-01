@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-11-30 (last): `bw start` also asks on a main checkout with no lead, so a lead starts in a task
+*Updated 2026-11-30 (latest): a native Codex lead no longer gets `--sandbox` ("Autonomy per lead").
+Updated 2026-11-30 (last): `bw start` also asks on a main checkout with no lead, so a lead starts in a task
 worktree ("Second tasks and task worktrees"); the lead protocol no longer has a lead make a worktree under
 `.claude/worktrees/` ("Where a lead works"). Updated 2026-11-30 (later): `bw start <lead>` starts a named lead for this start only (`bw lead --use X --once`);
 the lead protocol says where to work (a small fix on the checked-out branch, other work in a worktree under
@@ -179,7 +180,8 @@ once for each bw-contained lead runtime.
   lane with no known context window moves at a middle pace.
 - **Autonomy per lead (config schema 3, `bw guard`, since 2026-10-25).** Each lead has an
   `autonomy`: `native` (Claude Code `--permission-mode auto`, Codex `--approve-for-me`: the
-  runtime's own classifier decides), `guard` (bw's rules-only guard decides), `bypass`, or
+  runtime's own classifier decides; a native Codex lead gets no `--sandbox`, because `--approve-for-me`
+  picks workspace-write itself and Codex 0.172 refuses the two together), `guard` (bw's rules-only guard decides), `bypass`, or
   `manual` (today's prompts). The defaults are Claude Code and Codex `native`, agy and pi
   `guard`, Kimi `manual`. **Schema 3 moves Codex leads to `--approve-for-me` by default;** a
   schema-2 file keeps today's argv exactly. The guard starts **in shadow**: for a pi lead
