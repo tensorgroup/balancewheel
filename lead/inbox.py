@@ -269,8 +269,8 @@ def _gone(worktree):
     """True when the worktree folder is gone. A file at its path counts; otherwise nothing may be there
     (proven by "not found", never by another error) and the folder above it must be a folder that is not
     empty, or, for a task worktree `<main>.bw/<ID>` whose `<main>.bw/` is gone too, `<main>` must be a folder. An unmounted volume
-    looks like a missing or empty folder above, so it never counts. Limit: a worktree at a volume's own
-    root has a folder above it that stays."""
+    looks like a missing or empty folder above, so it never counts. A worktree at a volume's own root
+    is marked `mount_root` at ingest, and `expire` skips it."""
     if not isinstance(worktree, str) or not os.path.isabs(worktree):
         return False
     try:
@@ -315,9 +315,20 @@ def _full_dir(p):
         return False
 
 
+def _is_mount_root(worktree):
+    """True when the worktree is the root of its own volume (its device differs from the folder above).
+    Its asks never expire: when that volume is unmounted, the folder above it stays and the worktree
+    looks deleted."""
+    try:
+        return os.stat(worktree).st_dev != os.stat(os.path.dirname(worktree.rstrip(os.sep)) or os.sep).st_dev
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def expire(state, now=None) -> list:
     """Withdraw, from bw, every open ask whose worktree folder no longer exists; the withdraw records."""
-    gone = [i["id"] for i in open_items(state) if i["type"] == "ask" and _gone(i.get("worktree"))]
+    gone = [i["id"] for i in open_items(state)
+            if i["type"] == "ask" and not i.get("mount_root") and _gone(i.get("worktree"))]
     if not gone:
         return []
     return withdraw_many(state, gone, "bw", lambda i: f"its worktree {i['worktree']} no longer exists", now=now)
@@ -331,12 +342,13 @@ def stale(item, now, hours):
 
 
 def _withdraw_file(data):
-    """(refs, reason) from a withdraw file."""
+    """(refs, whole, reason) from a withdraw file. `whole` is the first line's text after the header as one
+    ref, so a file name with spaces in it can be named."""
     text = data.decode("utf-8", errors="replace").strip()[len(WITHDRAW_HEADER):]  # caller checked _is_withdraw
     head, _, rest = text.partition("\n")
     refs = [r for r in head.split() if r][:WITHDRAW_REFS]
     reason = rest.strip()[:TEXT_LIMIT] or NO_REASON
-    return refs, reason
+    return refs, head.strip(), reason
 
 
 def _is_withdraw(data):
@@ -345,11 +357,17 @@ def _is_withdraw(data):
     return head.startswith(WITHDRAW_HEADER.encode()) and head[len(WITHDRAW_HEADER):][:1] in (b"", b" ", b"\t", b"\r", b"\n")
 
 
-def _targets(state, worktree_key, refs):
+def _targets(state, worktree_key, refs, whole=None):
     """The ids of this worktree's open asks that `refs` name: an id names that ask; otherwise a file
-    name (with or without `.ask`, compared as stored) names the newest open ask published under it."""
+    name (with or without `.ask`, compared as stored) names the newest open ask published under it.
+    When `whole` (the line as one ref) names an ask by file name, that ask alone is the target."""
     mine = [i for i in open_items(state, worktree_key) if i["type"] == "ask"]
     ids = {i.get("id") for i in mine}
+    if whole and any(c.isspace() for c in whole):
+        stem = whole[:-len(".ask")] if whole.endswith(".ask") else whole
+        named = [i for i in mine if i.get("file") == stem[:NAME_CHARS]]
+        if named:
+            return [named[-1]["id"]]
     out = []
     for ref in refs:
         stem = ref[:-len(".ask")] if ref.endswith(".ask") else ref
@@ -482,7 +500,7 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                    and i.get("source") != "session")  # a pop-up's receipt must not use up real asks
         used += sum(1 for n in notes(state) if n.get("session_id") == session_id)
         dropped, dirs, failed, withdraws = 0, [], [], []
-        closed = set()
+        closed, mount_root = set(), None
         for name in names:
             try:
                 st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
@@ -514,6 +532,10 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                     if meta is not None:
                         extra["source"] = "session"
                     extra["file"] = name[:-len(".ask")][:NAME_CHARS]
+                    if mount_root is None:
+                        mount_root = _is_mount_root(worktree)
+                    if mount_root:
+                        extra["mount_root"] = True
                     rec = ask(state, worktree_key, worktree, frm, session_id, text, item_id, **extra)
                     if rec is not None:
                         records.append(rec)
@@ -531,8 +553,8 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
             try:
                 data = read_at(dfd, name)
                 if data is not None and _is_withdraw(data):
-                    refs, reason = _withdraw_file(data)
-                    recs = withdraw_many(state, _targets(state, worktree_key, refs), "lead", reason,
+                    refs, whole, reason = _withdraw_file(data)
+                    recs = withdraw_many(state, _targets(state, worktree_key, refs, whole), "lead", reason,
                                          project=worktree_key, by=frm)
                     closed.update(r["ask_id"] for r in recs)
                 os.unlink(name, dir_fd=dfd)

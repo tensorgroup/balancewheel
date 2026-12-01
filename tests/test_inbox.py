@@ -650,6 +650,26 @@ class Withdraw(InboxCase):
         self.assertEqual(st, {"cafe0001": "withdrawn", "cafe0002": "withdrawn", "cafe0003": "open"})
         del old, new, named_like_id
 
+    def test_a_file_name_with_spaces_is_one_ref(self):
+        r = self.ask("release plan")
+        other = self.ask("release", "other?")
+        self.publish("w1", "@withdraw release plan.ask\nshipped")
+        self.ingest()
+        self.assertEqual((self.status(r["id"])["status"], self.status(other["id"])["status"]), ("withdrawn", "open"))
+
+    def test_a_volume_root_worktree_is_marked_and_never_expires(self):
+        real = os.stat
+        def fake(p, *a, **k):
+            st = real(p, *a, **k)
+            return os.stat_result((st[0], st[1], 999) + tuple(st[3:])) if str(p) == str(self.root) else st
+        with mock.patch.object(inbox.os, "stat", fake):
+            self.publish("a", "q?")
+            (r,), _ = inbox.ingest(self.state, KEY, str(self.root), "la", "s1")
+        self.assertTrue(r["mount_root"])
+        self.assertFalse(inbox._is_mount_root(str(self.root)))
+        with mock.patch.object(inbox, "_gone", return_value=True):
+            self.assertEqual(inbox.expire(self.state), [])
+
     def test_a_long_file_name_still_matches(self):
         name = "n" * 100
         r = self.ask(name)
