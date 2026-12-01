@@ -284,6 +284,11 @@ bw start ~/code/my-project   # from anywhere else: a new tab
 cd ~/code/my-project && bw start   # inside the project: this terminal
 ```
 
+In a terminal, when the project has a default branch (`origin/HEAD`), `bw start` asks first. On the default
+branch, Enter makes a task worktree (`<repo>.bw/<ID>`) and starts the lead there, and `h` works in the
+checkout (a quick, small fix, or your uncommitted edits). On another branch, Enter works in the checkout and
+`n` makes a task worktree. A new project with no remote gets no question.
+
 Inside a project, plain `bw` also starts the lead in the terminal you are in. It does not update
 tools or run checks.
 
@@ -333,7 +338,7 @@ bw: nothing to change yet; the evidence builds as you work
 |---|---|---|
 | Work on a project | `bw` (inside the project) | the lead starts in this terminal (no updates, no checks) |
 | Update, check, then start a project | `bw start [path]` | sections for updates, checks, quota, and the lead; then the lead starts in this terminal (no path), or `opened a Terminal tab for …` |
-| Start a second task in a project that already has a lead | `bw start` (in a terminal) | asks once: Enter makes a task worktree (`<repo>.bw/<ID>`) and starts a lead there; bw removes it after its branch is merged ([details](docs/leads.md)) |
+| Start a task in its own worktree | `bw start` (in a terminal) | asks once: Enter makes a task worktree (`<repo>.bw/<ID>`) and starts a lead there, when the checkout is on the default branch or already has a lead; with no lead, `h` works in the checkout instead; bw removes a task worktree after its branch is merged ([details](docs/leads.md)) |
 | See plans, leads, and asks | `bw status` | plans, worktrees, leads, inbox, guard |
 | Answer a lead's question | `bw inbox`, then `bw answer <id> "<text>"` | the open asks; then `… tell it to look`: tell the lead to read its inbox |
 | Start with a given lead, this time only | `bw start <lead>` (for example `bw start neon`, `bw start codex`) | the same sections; the lead line says `named at bw start, for this start only` |
