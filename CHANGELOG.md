@@ -44,6 +44,10 @@ not against the prose.
 - **`bw pack export` refuses an owned run that holds one name twice**, with one line that quotes the name. Two `"owner": "bw"` entries with the same name folded into one when bw compared the run, so the rewrite dropped one in silence.
 - **The wrong-name and name-collision errors of `bw pack export`** quote the name, so a name with a line break stays on one line.
 
+### Fixed (leads)
+
+- **A native Codex lead starts again on Codex 0.172.** Codex 0.172 refuses `--sandbox` together with `--approve-for-me`, so `bw start` failed with a usage error. A lead with `autonomy: native` now runs `codex -m <model> [--add-dir …] --approve-for-me …`, without `--sandbox`; `--approve-for-me` picks the workspace-write sandbox itself. A `manual` or schema-2 Codex lead keeps `--sandbox workspace-write`.
+
 ### Fixed (setup scripts and loaders)
 
 - **`setup/backup.sh` and `setup/restore.sh` normalize every listed path** before any check or write. Repeated slashes collapse and trailing slashes go. A trailing slash made a restore delete through a symlink into its target, outside the home directory. A doubled slash slipped past the reserved `.bw-backup/` check. Both scripts refuse a path that names the home directory or a folder that contains it, with HOME normalized the same way (exit 2). `restore.sh` checks the whole manifest before its safety backup, with the same reserved-name check as `backup.sh`.

@@ -97,15 +97,20 @@ def _claude_argv(lead, prompt, writable=(), client_dir=None, system_prompt=None)
                         + (["--"] if writable and prompt else []), prompt)
 
 
+def _codex_argv(lead, prompt, writable=(), client_dir=None):
+    # --approve-for-me picks the workspace-write sandbox itself, and codex 0.172 refuses it with --sandbox.
+    flags = autonomy_flags("codex", lead, client_dir)
+    sandbox = [] if "--approve-for-me" in flags else ["--sandbox", "workspace-write"]
+    return _with_prompt(["codex", "-m", lead["model"], *sandbox, *_add_dirs(writable), *flags,
+                         *lead.get("args", [])], prompt)
+
 ADAPTERS = {
     "claude-code": Adapter(
         argv=_claude_argv,
         contained_by="self", grants=lambda lead, client_dir=None: RuntimeGrants([], [], {}, False), prompt_mode="arg",
         version_argv=["claude", "--version"], verify_argv=None, verify_flags=lambda lead: [], system_protocol=True),
     "codex": Adapter(
-        argv=lambda lead, prompt, writable=(), client_dir=None: _with_prompt(
-            ["codex", "-m", lead["model"], "--sandbox", "workspace-write", *_add_dirs(writable),
-             *autonomy_flags("codex", lead, client_dir), *lead.get("args", [])], prompt),
+        argv=_codex_argv,
         contained_by="self", grants=lambda lead, client_dir=None: RuntimeGrants([], [], {}, False), prompt_mode="arg",
         version_argv=["codex", "--version"], verify_argv=None, verify_flags=lambda lead: []),
     "agy": Adapter(

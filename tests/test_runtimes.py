@@ -37,7 +37,8 @@ class Flags(unittest.TestCase):
             ("claude-code", "native", ["claude", "--model", "m1", "--permission-mode", "auto", "--x", "hi"]),
             ("claude-code", "bypass", ["claude", "--model", "m1", "--permission-mode", "bypassPermissions", "--x", "hi"]),
             ("claude-code", "manual", ["claude", "--model", "m1", "--permission-mode", "default", "--x", "hi"]),
-            ("codex", "native", ["codex", "-m", "m1", "--sandbox", "workspace-write", "--approve-for-me", "--x", "hi"]),
+            # --approve-for-me picks the workspace-write sandbox itself; codex 0.172 refuses it with --sandbox.
+            ("codex", "native", ["codex", "-m", "m1", "--approve-for-me", "--x", "hi"]),
             ("codex", "manual", ["codex", "-m", "m1", "--sandbox", "workspace-write", "--x", "hi"]),
             ("agy", "guard", ["agy", "--model", "m1", "--sandbox", "--dangerously-skip-permissions", "--x", "-i", "hi"]),
             ("agy", "manual", ["agy", "--model", "m1", "--sandbox", "--x", "-i", "hi"]),
@@ -49,6 +50,10 @@ class Flags(unittest.TestCase):
         ]
         for rt, mode, want in cases:
             self.assertEqual(A[rt].argv(lead(rt, mode), "hi", [], client_dir="/c"), want, (rt, mode))
+
+    def test_codex_native_keeps_add_dirs_without_sandbox(self):
+        got = A["codex"].argv(lead("codex", "native"), "hi", ["/cp"])
+        self.assertEqual(got, ["codex", "-m", "m1", "--add-dir", "/cp", "--approve-for-me", "--x", "hi"])
 
     def test_legacy_argv_is_todays_byte_for_byte(self):
         want = {
