@@ -36,6 +36,12 @@
 ~/.codex/review.config.toml
 ~/.codex/AGENTS.md
 
+# `bw setup instructions`: each lead runtime's user-level instructions file gets a block copied from
+# ~/.claude/CLAUDE.md (instructions.source); text outside the block stays yours. ~/.codex/AGENTS.md is above.
+~/.pi/agent/AGENTS.md
+~/.kimi-code/AGENTS.md
+~/.gemini/GEMINI.md
+
 # Agent Skills that Codex CLI and pi read. `bw setup skills` links the balancewheel user
 # skills here, one link per skill; your own skills stay as they are.
 ~/.agents/skills

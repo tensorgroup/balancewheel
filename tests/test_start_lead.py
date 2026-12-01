@@ -26,6 +26,11 @@ class ResolveLead(unittest.TestCase):
     def test_a_runtime(self):
         self.assertEqual(runner.resolve_lead(LEADS, "codex"), "astra")
 
+    def test_a_name_part_and_a_runtime_together_are_ambiguous(self):
+        leads = {"agy-neon": {"runtime": "agy"}, "gem": {"runtime": "agy"}}
+        with self.assertRaisesRegex(runner.LeadNameError, r"several leads \(agy-neon, gem\)"):
+            runner.resolve_lead(leads, "agy")
+
     def test_ambiguous_names_the_matches(self):
         with self.assertRaisesRegex(runner.LeadNameError, r"several leads \(agy-claude, agy-neon\)"):
             runner.resolve_lead(LEADS, "agy")
@@ -84,6 +89,25 @@ class StartWords(Case):
         self.assertEqual(code, 2)
         st.assert_not_called()
         self.assertIn("bw start: no lead named 'zz'; leads: la", err)
+
+
+class StartArgs(Case):
+    def test_a_path_after_a_flag(self):
+        with mock.patch.object(self.bw.start, "start", return_value=0) as st:
+            code, _, _ = self.main(["start", "la", "--dry-run", str(self.repo)], self.repo)
+        self.assertEqual(code, 0)
+        self.assertEqual((st.call_args.kwargs["use"], st.call_args.args[2]), ("la", str(self.repo)))
+
+    def test_an_empty_use_is_refused(self):
+        with mock.patch.object(self.bw.start, "start", return_value=0) as st:
+            code, _, err = self.main(["start", "--use="], self.repo)
+        self.assertEqual(code, 2)
+        st.assert_not_called()
+        self.assertIn("no lead named ''", err)
+
+    def test_other_commands_still_refuse_extra_words(self):
+        with self.assertRaises(SystemExit):
+            self.main(["status", "extra"], self.repo)
 
 
 class LeadOnce(Case):

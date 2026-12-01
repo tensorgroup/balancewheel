@@ -520,6 +520,10 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     started = now
     later = _Later()  # the Quota lines print after the checks, in both layouts, as they always did
     decision, quota_rows = _refresh_and_decide(config, state, project, profile, plans, run, fetch, env, now, later, use)
+    if use and decision.lead != use:  # refused before any update or check: no other lead's work is done
+        later.replay(rep)
+        rep.bad("Lead", _refusal(use, decision))
+        return 1
     lead_rt = config["leads"][decision.lead]["runtime"] if decision.lead else None
     back = [rt for rt in runtimes if verify and lead_rt and rt != lead_rt and verifymod.items_for_runtime(config, rt)]
     all_runtimes, runtimes = runtimes, [rt for rt in runtimes if rt not in back]
@@ -638,6 +642,9 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
         except Exception as e:  # never the start's end, and never the exception's text
             rep.bad("Also", f"guard review offer: failed to run ({type(e).__name__})")
 
+    # the instructions copies are refreshed before a lead can read them; their lines print with the checks
+    instruction_lines = instructions.refresh(config, state, env=env, now=now)
+
     # 6. the workspace
     code, launch = _workspace(state, project, run, bw, env, rep, orca.canvas(config), decision, here, chdir, execve,
                               open_lead=mode != "checks", use=use)
@@ -654,7 +661,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     rep.line("Also", "cockpit: run `bw cockpit` to see all of this in a browser")
     orca_lines = checks.marked("orca", orca_checks(state, run)) if orca.in_use(config) else []
     for state_, text in orca_lines + checks.marked("cc-switch", ccswitch.check_settings()) \
-            + instructions.refresh(config, state, env=env, now=now):
+            + instruction_lines:
         (rep.bad if state_ == "warn" else rep.line)("Also", text)  # only a warning is a failure
     registry_line[0]("Also", registry_line[1])
     for w in config.get("warnings", []):
@@ -852,6 +859,11 @@ def _pane_line(rep, config, lead):
                          "(an unsafe bw checkout uninstalls the pane)")
 
 
+def _refusal(use, d):
+    return (f"{use} cannot start now ({d.notice or 'not available'}); no other lead starts. "
+            f"Run bw start without a lead to rotate")
+
+
 def _announce(rep, d, here=False):
     """The lead decision's lines (the Lead section opens here). `here`: the lead starts in this terminal."""
     if d.notice:
@@ -896,10 +908,10 @@ def _workspace(state, project, run, bw, env, rep, canvas, decision, here=False, 
             return 0, None
     finally:
         os.close(lock.fd)  # closing releases the flock taken just to test it
-    _announce(rep, decision, here)
-    if use and decision.lead != use:  # the named lead cannot start now: say so, start no other
-        rep.bad("Lead", f"{use} cannot start now; run bw start without a lead to rotate")
+    if use and decision.lead != use:  # the decision after the checks: the named lead cannot start now
+        rep.bad("Lead", _refusal(use, decision))
         return 1, None
+    _announce(rep, decision, here)
     if here:
         return 0, _start_here(project, bw, env, rep, chdir, execve, use)
     code = _open_tab(state, project, run, bw, env, rep, canvas, use)
@@ -1004,6 +1016,9 @@ def _dry_run(config, state, project, profile, runtimes, rt_tool, tools, plans, r
                  + (" (--no-verify: a changed key stays pending)" if kinds and not verify else "")
                  + (" in the background (not the lead's runtime)" if bg else ""))
     later.replay(rep)
+    if use and decision.lead != use:
+        rep.bad("Lead", "would refuse: " + _refusal(use, decision))
+        return 1
     if offerable and not taskworktree.lock_free(state, project.worktree_key):
         for text, raw in _dry_offer(state, project, run, now):
             rep.line("Lead", text, raw=raw)

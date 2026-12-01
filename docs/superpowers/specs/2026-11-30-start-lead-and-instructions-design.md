@@ -78,8 +78,9 @@ target gets a block between `<!-- bw:instructions begin sha256=... -->` and
 `<!-- bw:instructions end -->`; text outside the block is kept; a hand-edited block is reported
 and left alone until `--force` (which backs the file up first); a broken or repeated marker is never
 written, `--force` included. A symlinked target is written through, and the file mode is kept. A backup goes to bw's backup dir before the first write.
-`--check` exits 1 on drift. `bw start` adds a check item when a block is stale or missing.
-Claude Code is the source runtime, so it is never a target.
+`--check` exits 1 on drift. `bw start` refreshes a block that is stale, before the lead opens, and says
+nothing about a runtime with no block. A target equal to the source is skipped (so with another source,
+Claude Code's file is a target like the others).
 
 ## Review
 
@@ -89,6 +90,13 @@ malformed markers and a backup before `--force` (11); the contained-lead fallbac
 Not taken now: bw making the worktree before launch (3; a question for the maintainer: where bw task
 worktrees live), one `.command` file per launch (7; there before this change), and verification picking
 the named lead when two leads share a bw-contained runtime (8; no such config yet).
+
+Code review (2026-11-30, `code-reviewer` and a deep panel): fixed the marker parsing (one ordered
+pair, an end line at EOF, a bad begin line), a source that holds a block, bw start's lines before any
+setup, the refresh order, the early refusal and the dry run, read errors, backup mode and names, the
+temp file, a write race, CRLF, `setup/paths.txt`, `targets` merged over the defaults, paths that start
+with `/` or `~/`, the git-dir test, name-or-runtime ambiguity, `bw start neon --tab <path>`, an empty
+`--use`, and the Kimi home. Left: bw adopting a worktree a lead made, and one `.command` file per launch.
 
 ## Left to the builder
 

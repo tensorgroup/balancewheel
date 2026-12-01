@@ -44,10 +44,14 @@ class Plan(Base):
         _, targets = ins.plan(self.config, {**self.env, "CODEX_HOME": str(self.home / "cx")})
         self.assertIn(("codex", str(self.home / "cx/AGENTS.md")), targets)
 
-    def test_configured_targets_and_false(self):
-        self.config["instructions"] = {"targets": {"codex": False, "agy": None, "pi": "~/my/pi.md"}}
+    def test_configured_targets_merge_over_the_defaults(self):
+        self.config["instructions"] = {"targets": {"codex": False, "pi": "~/my/pi.md"}}
         _, targets = ins.plan(self.config, self.env)
-        self.assertEqual(targets, [("agy", str(self.home / ".gemini/GEMINI.md")), ("pi", str(self.home / "my/pi.md"))])
+        self.assertEqual(targets, [("kimi", str(self.home / ".kimi-code/AGENTS.md")), ("pi", str(self.home / "my/pi.md"))])
+
+    def test_kimi_ignores_its_env_home(self):  # bw's Kimi lead always runs with ~/.kimi-code
+        _, targets = ins.plan(self.config, {**self.env, "KIMI_CODE_HOME": "/elsewhere"})
+        self.assertIn(("kimi", str(self.home / ".kimi-code/AGENTS.md")), targets)
 
 
 class Sync(Base):
@@ -132,6 +136,84 @@ class Sync(Base):
         self.sync()
         self.assertEqual(self.codex().read_text(), "codex is primary\n")
         self.assertIn("codex is primary", (self.home / ".claude" / "CLAUDE.md").read_text())  # claude is a target
+
+    def test_markers_out_of_shape_are_malformed(self):
+        good = ins.block("x\n", "s")
+        begin, end = good.splitlines()[0], "<!-- bw:instructions end -->"
+        for text in (end + "\n" + begin + "\n",                       # end before begin
+                     begin.replace("sha256=", "sha256=zz") + "\nx\n" + end + "\n",  # a bad begin line
+                     good + good):                                     # two blocks
+            self.assertEqual(ins.status(text, good), "malformed", text)
+
+    def test_an_end_line_at_eof_without_a_newline_is_one_block(self):
+        self.sync()
+        self.codex().write_text(self.codex().read_text().rstrip("\n"))
+        self.src.write_text("# Rules\n- Changed.\n")
+        self.assertEqual(self.sync(), 0)
+        text = self.codex().read_text()
+        self.assertEqual(text.count("bw:instructions begin"), 1)
+        self.assertIn("- Changed.", text)
+
+    def test_crlf_outside_the_block_is_kept(self):
+        self.codex().parent.mkdir()
+        self.codex().write_bytes(b"mine\r\nmore\r\n")
+        self.sync()
+        self.assertTrue(self.codex().read_bytes().endswith(b"\nmine\r\nmore\r\n"))
+        backup = next((Path(self.state) / "backups" / "instructions").iterdir())
+        self.assertEqual(backup.read_bytes(), b"mine\r\nmore\r\n")
+
+    def test_a_source_with_a_block_is_refused(self):
+        self.sync()
+        self.config["instructions"] = {"source": "~/.codex/AGENTS.md"}
+        before = self.src.read_text()
+        self.assertEqual(self.sync(), 1)
+        self.assertEqual(self.src.read_text(), before)  # ~/.claude/CLAUDE.md, now a target, is untouched
+        self.assertTrue(any("holds a bw:instructions marker" in s for s in self.said))
+
+    def test_refresh_says_nothing_before_setup_even_with_an_override_and_a_big_source(self):
+        self.codex().parent.mkdir()
+        (self.codex().parent / "AGENTS.override.md").write_text("x")
+        self.src.write_text("x" * (40 * 1024))
+        self.assertEqual(ins.refresh(self.config, self.state, env=self.env, now=NOW), [])
+
+    def test_a_target_that_cannot_be_read_is_one_line(self):
+        self.codex().mkdir(parents=True)  # a directory where the file should be
+        self.assertEqual(self.sync(), 1)
+        self.assertTrue(any("could not read" in s for s in self.said))
+        self.assertTrue((self.home / ".kimi-code" / "AGENTS.md").exists())  # the others still run
+
+    def test_backups_are_private_and_never_overwritten(self):
+        self.codex().parent.mkdir()
+        self.codex().write_text("one\n")
+        os.chmod(self.codex(), 0o644)
+        self.sync()
+        self.codex().write_text(self.codex().read_text().replace("Work in a worktree", "edited"))
+        self.sync(force=True)  # the same second (NOW)
+        backups = sorted((Path(self.state) / "backups" / "instructions").iterdir())
+        self.assertEqual(len(backups), 2)
+        self.assertTrue(all(b.stat().st_mode & 0o777 == 0o600 for b in backups))
+        self.assertEqual(backups[0].parent.stat().st_mode & 0o777, 0o700)
+
+    def test_a_change_during_the_write_is_kept(self):
+        self.sync()
+        self.src.write_text("# Rules\n- Changed.\n")
+        real_read = ins._read
+        calls = []
+
+        def read(path):
+            calls.append(path)
+            text = real_read(path)
+            if path.endswith("AGENTS.md") and ".codex" in path and len(calls) > 2:
+                return (text or "") + "typed meanwhile\n"  # what the user saved between bw's read and write
+            return text
+        ins._read = read
+        try:
+            self.sync()
+        finally:
+            ins._read = real_read
+        self.assertNotIn("- Changed.", self.codex().read_text())
+        self.assertTrue(any("changed while bw was writing" in s for s in self.said))
+        self.assertEqual([p for p in os.listdir(self.codex().parent) if p.endswith(".tmp")], [])
 
     def test_a_missing_source(self):
         self.src.unlink()

@@ -207,6 +207,11 @@ class StartCase(StartBase):
         self.assertEqual(code, 1, out)
         self.assertIn("lk cannot start now", out)
         self.assertEqual([a for a in run.argvs() if a[0] == "open"], [])  # no tab for another lead
+        self.assertNotIn("first in the profile's lead order", out)  # the other lead is never announced
+        self.assertEqual(self.attacks(run), [])  # refused before any check
+        code, out = self.start(FakeRun(), dry_run=True, use="lk")
+        self.assertEqual(code, 1, out)
+        self.assertIn("would refuse: lk cannot start now", out)
 
     def test_dry_run_with_a_named_lead(self):
         code, out = self.start(FakeRun(), dry_run=True, use="lk")

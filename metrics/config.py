@@ -455,6 +455,11 @@ def _validate_task_worktrees(obj):
     return {"disposable": disposable}
 
 
+def _home_or_abs(p):
+    """A path that does not depend on the directory bw runs in."""
+    return p.startswith("/") or p.startswith("~/")
+
+
 def _validate_instructions(obj):
     """`instructions`: the user's source file and each runtime's target (`bw setup instructions`). Paths stay
     as written ("~" is expanded when they are used); a target of false turns that runtime off."""
@@ -465,14 +470,16 @@ def _validate_instructions(obj):
         raise ConfigError(f"instructions.{_k(bad[0])}: unknown key")
     out = {}
     if "source" in given:
-        _expect(_single_line(given["source"]), "instructions.source: must be a one-line path")
+        _expect(_single_line(given["source"]) and _home_or_abs(given["source"]),
+                "instructions.source: must be a one-line path that starts with / or ~/")
         out["source"] = given["source"]
     if "targets" in given:
         t = given["targets"]
         _expect(isinstance(t, dict), "instructions.targets: must be an object")
         for rt, v in t.items():
             _expect(_in(rt, RUNTIMES), f"instructions.targets.{_k(rt)}: must be one of {sorted(RUNTIMES)}")
-            _expect(v is False or _single_line(v), f"instructions.targets.{_k(rt)}: must be a one-line path or false")
+            _expect(v is False or (_single_line(v) and _home_or_abs(v)),
+                    f"instructions.targets.{_k(rt)}: must be false or a one-line path that starts with / or ~/")
         out["targets"] = dict(t)
     return out
 

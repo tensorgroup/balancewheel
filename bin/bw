@@ -173,7 +173,7 @@ def cmd_lead(a, config, state):
     for line in lead_nudges(state, os.getcwd(), time.time(), config):
         print(line, file=sys.stderr)
     use = None
-    if a.use:
+    if a.use is not None:
         try:
             use = runner.resolve_lead(config["leads"], a.use)
         except runner.LeadNameError as e:
@@ -189,9 +189,9 @@ def start_target(leads, words, use=None, isdir=os.path.isdir, exists=os.path.exi
     """(lead or None, path or None) from `bw start`'s words. Two words: a lead, then a path. One word: a
     path when it has a `/` or is `.`/`..`; else a lead when it names one (refused when a folder of that
     name is here too); else a path when it exists. Raises runner.LeadNameError with the fix."""
-    if len(words) > 2 or (use and len(words) > 1):
+    if len(words) > 2 or (use is not None and len(words) > 1):
         raise runner.LeadNameError("give at most a lead and a path")
-    if use:
+    if use is not None:
         return runner.resolve_lead(leads, use), (words[0] if words else None)
     if len(words) == 2:
         return runner.resolve_lead(leads, words[0]), words[1]
@@ -682,7 +682,11 @@ def main(argv=None):
     argv, outside = default_argv(sys.argv[1:] if argv is None else argv, os.getcwd())
     if argv and argv[0] in ("seat", "panel", "run", "live"):
         return _dispatch(argparse.Namespace(cmd=argv[0], rest=argv[1:]))
-    a = ap.parse_args(argv)
+    a, extra = ap.parse_known_args(argv)
+    if extra and a.cmd == "start" and not any(x.startswith("-") for x in extra):
+        a.words += extra  # `bw start neon --tab ~/code/x`: argparse stops the words at the first flag
+    elif extra:
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
     if outside:
         code = _dispatch(a)
         sys.stdout.flush()  # the hint follows the status, also when stdout is a pipe

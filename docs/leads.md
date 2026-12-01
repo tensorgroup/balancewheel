@@ -669,7 +669,8 @@ can be a lead's name (`astra`), one dash-separated part of a name when only one 
 before any update and lists your leads. A word that is a lead and also a folder in this directory is
 refused: write `./name` for the folder or `--use name` for the lead. `bw start <lead> <path>` and
 `bw start --use <lead> [path]` name both. When the named lead cannot start now (its plan is capped or its
-pool is full), bw says so and starts no other lead. Once it runs, rotation works as for a pinned lead: a cap
+pool is full), bw says so before any update or check and starts no other lead; `--dry-run` says it would
+refuse. Once it runs, rotation works as for a pinned lead: a cap
 during the session hands over to the next lead.
 
 ## Where a lead works
@@ -677,7 +678,9 @@ during the session hands over to the next lead.
 The lead protocol tells every lead: make a quick, small fix on the branch that is checked out; for any other
 change, add a worktree on a new branch under `.claude/worktrees/<name>` at the top of the checkout and work
 there; never create or switch branches in the checkout bw started it in. A lead already in a linked worktree
-(a bw task worktree, for one) works where it is. A lead that bw contains (pi, Kimi) cannot write
+(a bw task worktree, for one; `git rev-parse --path-format=absolute --git-dir --git-common-dir` prints two
+different paths) works where it is. bw's lock, panels, and handoffs still name the checkout bw started the
+lead in, not the worktree the lead made. A lead that bw contains (pi, Kimi) cannot write
 `.git/worktrees`, so git refuses; that lead asks you, and recommends a bw task worktree.
 
 ## One set of instructions for every lead
@@ -694,7 +697,7 @@ yours (runtime-specific notes) and stays as it is. The first write to a file tha
 After that, `bw start` refreshes a block whose source changed, and adds no new block. A block that was
 edited by hand is reported and left alone; edit the source instead, or run `--force` (it backs up the file
 first). A broken or repeated marker is never written, with `--force` either. `--check` writes nothing and
-exits 1 on drift. Codex and pi read an `AGENTS.override.md` instead of `AGENTS.md` when it is there; bw names
+exits 1 on drift. A runtime whose file has no block is not mentioned at `bw start`. Codex and pi read an `AGENTS.override.md` instead of `AGENTS.md` when it is there; bw names
 it. Codex reads only the first 32 KiB of its instructions; bw warns above that.
 
 Config (schema 3, optional):
@@ -702,8 +705,12 @@ Config (schema 3, optional):
     "instructions": {"source": "~/.claude/CLAUDE.md",
                      "targets": {"codex": "~/.codex/AGENTS.md", "agy": false}}
 
-`targets` replaces the default list (one per lead runtime); `false` turns a runtime off. Your primary agent
-need not be Claude Code: set `source` to its file, and `~/.claude/CLAUDE.md` becomes a target like the others.
+The default list has one target per runtime your leads use. `targets` changes it: a path replaces that
+runtime's target (or adds a runtime no lead uses), and `false` turns a runtime off. Paths start with `/` or
+`~/`, so they do not depend on where bw runs. Your primary agent need not be Claude Code: set `source` to
+its file, and `~/.claude/CLAUDE.md` becomes a target like the others. A source that still holds a block
+(it was a target before) is refused; take the block out of it first. bw reads and writes each file's bytes
+as they are (CRLF stays CRLF), and when a file changes while bw writes it, bw writes nothing and says so.
 
 ## Start leading (first run)
 

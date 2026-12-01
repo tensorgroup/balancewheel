@@ -684,17 +684,17 @@ class LeadNameError(ValueError):
 
 
 def resolve_lead(leads, word):
-    """The lead a word names, from the config only: the exact name; else the one lead with a
-    dash-separated name part equal to the word (`neon` -> `agy-neon`); else the one lead whose
-    runtime is the word (`codex` -> the codex lead). LeadNameError when none or several match."""
+    """The lead a word names, from the config only: the exact name; else the one lead that has a
+    dash-separated name part equal to the word (`neon` -> `agy-neon`) or runs on the runtime the word
+    names (`codex` -> the codex lead). LeadNameError when none or several match."""
     if word in leads:
         return word
-    for found in ([n for n in leads if word in n.split("-")],
-                  [n for n, lead in leads.items() if (lead or {}).get("runtime") == word]):
-        if len(found) == 1:
-            return found[0]
-        if found:
-            raise LeadNameError(f"{word!r} matches several leads ({', '.join(sorted(found))}); name one")
+    found = sorted({n for n in leads if word in n.split("-")}
+                   | {n for n, lead in leads.items() if (lead or {}).get("runtime") == word})
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise LeadNameError(f"{word!r} matches several leads ({', '.join(found)}); name one")
     raise LeadNameError(f"no lead named {word!r}; leads: {', '.join(sorted(leads)) or 'none configured'}", unknown=True)
 
 

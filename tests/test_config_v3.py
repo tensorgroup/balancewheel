@@ -447,7 +447,8 @@ class Triage(unittest.TestCase):
         c = cfg.load_config(self.write({"instructions": {"source": "~/a.md", "targets": {"codex": False, "pi": "~/p.md"}}}))
         self.assertEqual(c["instructions"], {"source": "~/a.md", "targets": {"codex": False, "pi": "~/p.md"}})
         for bad in ({"instructions": []}, {"instructions": {"nope": 1}}, {"instructions": {"source": "a\nb"}},
-                    {"instructions": {"targets": {"vim": "x"}}}, {"instructions": {"targets": {"pi": True}}}):
+                    {"instructions": {"targets": {"vim": "/x"}}}, {"instructions": {"targets": {"pi": True}}},
+                    {"instructions": {"source": "CLAUDE.md"}}, {"instructions": {"targets": {"pi": "rel/p.md"}}}):
             with self.assertRaises(cfg.ConfigError, msg=bad):
                 cfg.load_config(self.write(bad))
 
