@@ -51,6 +51,7 @@ from .guard.review import safe
 from .locks import RuntimeLock
 from .paths import ROOT, guarded as _guarded, locked_dir, read_json, write_json_atomic
 from .projects import refuse_inside, resolve_project
+from . import codexcheck, runtimes
 from .runtimes import ADAPTERS
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "metrics"))
@@ -230,7 +231,10 @@ class Session:
         # own sandbox stops at the worktree (Codex, agy) get it as an extra writable dir. The panel
         # request dir is inside it, so it needs no grant of its own.
         extra = {"system_prompt": system_prompt} if system else {}
-        argv = self.adapter.argv(self.lead, argv_prompt, [cp_dir] if self.adapter.contained_by == "self" else [],
+        if _codex_bypass(ctx, self.lead):  # again, right before the fork: the worktree may have changed since
+            extra["mcp_off"] = codexcheck.check(ctx.config, ctx.state, ctx.project, self.lead, ctx.backend, run=ctx.run)
+        contained = runtimes.containment(self.lead, self.adapter)
+        argv = self.adapter.argv(self.lead, argv_prompt, [cp_dir] if contained == "self" else [],
                                  client_dir=client_dir, **extra)
         # Every BW_GUARD_* in bw's own environment is stale for this lead; only a guarded session's
         # own values (below) are real.
@@ -244,8 +248,9 @@ class Session:
             env.update(BW_GUARD_SOCKET=self.broker.sock_path, BW_GUARD_TOKEN=self.broker.token,
                        BW_GUARD_MODE=self.broker.mode, BW_GUARD_DIR=client_dir, BW_GUARD_MARKERS=self.markers_path)
         self.cleanup = lambda: None
-        if self.adapter.contained_by == "bw":
-            rg = self.adapter.grants(self.lead, client_dir=client_dir)
+        if contained == "bw":
+            rg = runtimes.grants_for(self.adapter, self.lead, ctx.state, client_dir=client_dir,
+                                     worktree=ctx.project.worktree)
             home = os.path.expanduser("~")
             if rg.private_home:
                 home = os.path.join(ctx.state, "homes", ctx.project.worktree_key)
@@ -522,6 +527,7 @@ class Context:
         # them, and the user's typing lands on top: they wait here and print when bw has the terminal back.
         self._held = None
         self.notify = desktop.notify
+        self.run = proc.run
         self._notifiers = []  # started notifier processes, reaped at each say and when the terminal comes back
 
     def pass_fds(self):
@@ -720,6 +726,37 @@ def judge_child(cfg, text):
         {"verdict": "ask", "reason": "no verdict", "failed": True}
 
 
+CODEX_RECHECK_S = 60
+
+
+def _codex_bypass(ctx, lead):
+    return lead["runtime"] == "codex" and runtimes.bypass_by_bw(lead)
+
+
+def _codex_ready(ctx, lead_name):
+    """Why a Codex bypass lead cannot start (None when it can or is not one): checked before the current
+    lead stops, so a failure keeps it (lead/codexcheck.py). The launch checks again just before it forks."""
+    lead = ctx.config["leads"][lead_name]
+    if not _codex_bypass(ctx, lead):
+        return None
+    failed = getattr(ctx, "codex_failed", {})
+    ctx.codex_failed = failed
+    last = failed.get(lead_name)
+    if last and time.time() - last[0] < CODEX_RECHECK_S:  # rotation polls often; the check runs codex 3 times
+        return last[1]
+    try:
+        codexcheck.check(ctx.config, ctx.state, ctx.project, lead, ctx.backend, run=ctx.run)
+    except (codexcheck.NotReady, OSError, ValueError) as e:
+        failed[lead_name] = (time.time(), str(e))
+        return str(e)
+    failed.pop(lead_name, None)
+    return None
+
+
+def _launch_ready(ctx, lead_name):
+    return _guard_ready(ctx, lead_name) or _codex_ready(ctx, lead_name)
+
+
 def _guard_ready(ctx, lead_name):
     """Why a guarded lead cannot start (None when it can or is not guarded)."""
     lead = ctx.config["leads"][lead_name]
@@ -776,10 +813,11 @@ def _take_cap_signal(ctx, state, key):
 def _verified(ctx, lead_name):
     lead = ctx.config["leads"][lead_name]
     ad = ctx.adapters[lead["runtime"]]
-    if ad.contained_by != "bw":
+    if runtimes.containment(lead, ad) != "bw":
         return True
     key = containment.verification_key(lead["runtime"], ad.version_argv, ctx.backend,
-                                       ports=sandbox.denied_ports(ctx.config))
+                                       ports=sandbox.denied_ports(ctx.config),
+                                       grants=runtimes.verify_flags_for(ad, lead, ctx.state))
     return containment.is_verified(ctx.state, lead["runtime"], key)
 
 
@@ -817,6 +855,7 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
         print(f"bw: {holder_line(project.worktree, lock.path)}", file=out)
         return LOCKED
     ctx = Context(config, state, project, lock, adapters, backend or sandbox.backend(), out)
+    ctx.run = run
     stale = lock.read()
     if stale.get("session_id") and isinstance(stale["session_id"], str):
         ctx.log({"type": "session", "phase": "end", "project": project.worktree_key,
@@ -882,7 +921,7 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
         rt = config["leads"][d.lead]["runtime"]
         ctx.say(f"bw: {rt} has no verified containment for this version; run `bw sandbox verify {rt}`")
         return UNVERIFIED
-    why = _guard_ready(ctx, d.lead)
+    why = _launch_ready(ctx, d.lead)
     if why:
         ctx.release_runtime_lock()
         ctx.say(f"bw: {d.lead} cannot start: {why}")
@@ -966,7 +1005,7 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
                                 f"run `bw sandbox verify {rt}` (staying on {current})")
                         warned = True
                     continue
-                why = _guard_ready(ctx, d.lead)
+                why = _launch_ready(ctx, d.lead)
                 if why:
                     nxt.release()
                     if not warned:

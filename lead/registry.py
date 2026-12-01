@@ -24,7 +24,7 @@ import os
 import shutil
 import time
 
-from . import ccswitch, containment, orca, proc, quota, sandbox
+from . import ccswitch, containment, orca, proc, quota, runtimes, sandbox
 from .guard.review import safe
 from .locks import DEFAULT_TOOL_RUNTIME, RuntimeLock, runtime_tools, tool_runtime
 from .paths import guarded as _guarded, read_json, write_json_atomic
@@ -57,18 +57,21 @@ def _lock_state(state, runtime):
         lock.release()
 
 
-def _runtime_verification(state, runtime, leads, run, ports=None) -> str:
-    """verified | pending | none for one runtime: the containment key and each guard key its leads need."""
+def _lead_verification(state, lead, run, ports=None) -> str:
+    """verified | pending | none for one lead: its containment key when bw contains it, and its guard key
+    when it is guarded. Per lead: a Codex native lead needs none while a bypass one needs a pass."""
+    runtime = lead.get("runtime")
     ad = ADAPTERS.get(runtime)
     if ad is None:
         return "none"
     which = sandbox.backend()
     states = []
     try:
-        if ad.contained_by == "bw":
-            key = containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports)
+        if runtimes.containment(lead, ad) == "bw":
+            key = containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports,
+                                               grants=runtimes.verify_flags_for(ad, lead, state))
             states.append(containment.is_verified(state, runtime, key))
-        if ad.guard_argv is not None and any(_guarded(l) for l in leads):
+        if ad.guard_argv is not None and _guarded(lead):
             key = containment.guard_key(runtime, ad.version_argv, which, ad.guard_hook_files(), run=run, ports=ports)
             states.append(containment.is_verified(state, runtime, key, store="guard-verify.json"))
     except Exception:  # an unreadable key is not a verification
@@ -190,12 +193,9 @@ def build(config, state, now, run=proc.run) -> dict:
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5))
     prices = _prices(state)
 
-    # leads: verification per runtime once
-    by_runtime = {}
-    for l in leads_cfg.values():
-        by_runtime.setdefault(l.get("runtime"), []).append(l)
+    # leads: verification per lead (containment is per lead)
     ports = sandbox.denied_ports(config)
-    verification = {rt: _runtime_verification(state, rt, ls, run, ports) for rt, ls in by_runtime.items()}
+    verification = {name: _lead_verification(state, l, run, ports) for name, l in leads_cfg.items()}
 
     def plan_capped(plan):
         return plan in caps
@@ -203,11 +203,11 @@ def build(config, state, now, run=proc.run) -> dict:
     leads = []
     for name, l in sorted(leads_cfg.items()):
         ad = ADAPTERS.get(l.get("runtime"))
-        v = verification.get(l.get("runtime"), "none")
+        v = verification.get(name, "none")
         health = "capped" if plan_capped(l.get("plan")) else v if v in ("verified", "pending") else "unknown"
         leads.append({"id": f"lead:{name}", "name": name, "runtime": l.get("runtime"), "model": l.get("model"),
                       "plan": l.get("plan"), "autonomy": l.get("autonomy"),
-                      "contained_by": ad.contained_by if ad else "unknown",
+                      "contained_by": runtimes.containment(l, ad),
                       "verified": v if v != "none" else "not required", "health": health})
 
     seats = []

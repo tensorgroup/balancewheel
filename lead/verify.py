@@ -18,7 +18,7 @@ import sys
 import time
 from collections import namedtuple
 
-from . import containment, guard as guardpkg, proc, quota, sandbox
+from . import containment, guard as guardpkg, proc, quota, runtimes, sandbox
 from .guard import interactive, verify as guard_judge
 from .locks import RuntimeLock
 from .paths import ROOT, guarded as _guarded, locked_dir, read_json, write_json_atomic
@@ -97,20 +97,38 @@ def _attack_locked(run, argv, key_fn, record, failure_message, what, runtime, wh
     return True, head + f"bw: recorded a {what} pass for {runtime} on {which}"
 
 
+def _bw_lead(config, runtime, lead_name=None):
+    """(name, lead) of the named lead, else of the first lead of the runtime (preferred order) that bw
+    contains; (None, None) when there is none."""
+    ad = ADAPTERS.get(runtime)
+    names = [lead_name] if lead_name else _preferred_leads(config)
+    for n in names:
+        lead = config["leads"].get(n)
+        if lead and lead["runtime"] == runtime and runtimes.containment(lead, ad) == "bw":
+            return n, lead
+    return None, None
+
+
 def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     ad = ADAPTERS.get(runtime)
-    if not ad or ad.contained_by != "bw":
-        return False, f"bw: {runtime} is not contained by bw (contained_by={ad.contained_by if ad else 'unknown'})"
-    lead = _lead(config, runtime, lead_name)
+    if not ad:
+        return False, f"bw: {runtime} is not a known runtime"
+    _, lead = _bw_lead(config, runtime, lead_name)
     if not lead:
-        return False, f"bw: no lead in the config uses runtime {runtime}"
+        return False, (f"bw: lead {lead_name} is not contained by bw" if lead_name
+                       else f"bw: no {runtime} lead is contained by bw")
     which = sandbox.backend()
     ports = sandbox.denied_ports(config)
     script = os.path.join(ROOT, "tests", "attack", "lead_containment.sh")
     deny = [a for p in ports for a in ("--deny-port", str(p))]
-    argv = [script, "--backend", which, *deny, *ad.verify_flags(lead), "--", *ad.verify_argv(lead)]
+    if lead.get("runtime") == "codex" and runtimes.bypass_by_bw(lead):  # its home must exist, as at a start
+        from . import codexhome
+        codexhome.seed(state, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
+    flags = runtimes.verify_flags_for(ad, lead, state)
+    argv = [script, "--backend", which, *deny, *flags, "--", *ad.verify_argv(lead)]
     def real_key():
-        return containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports)
+        return containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports,
+                                            grants=flags)
 
     def attack(key_fn):
         return _attack(state, run, argv, key_fn, lambda key, ev: containment.record_pass(state, runtime, key, ev),
@@ -124,7 +142,7 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
         return key
 
     ok, msg = attack(first_key)
-    if ok or not retry_after(msg):
+    if ok or not retry_after(msg) or runtimes.deterministic_verify(ad, lead):
         _clear_declined(state, runtime)
         return ok, msg
     plan = lead.get("plan")
@@ -202,8 +220,9 @@ def items_for_runtime(config, runtime) -> list:
     if ad is None or not names:
         return []
     out = []
-    if ad.contained_by == "bw":
-        out.append(("containment", names[0]))
+    bw = [n for n in names if runtimes.containment(config["leads"][n], ad) == "bw"]
+    if bw:
+        out.append(("containment", bw[0]))
     guarded = [n for n in names if _guarded(config["leads"][n])]
     if guarded and ad.guard_argv is not None:
         out.append(("guard", guarded[0]))
@@ -237,11 +256,13 @@ def _pending_reason(config, state, runtime, kind, lead_name, now, allow_run, ver
         return "--no-verify"
     if not version_ok or (isinstance(key, dict) and key.get("runtime_version") == "unreadable"):
         return "version unreadable"
-    plan = config["leads"][lead_name].get("plan")
-    cap = quota.read_caps(state, now).get(plan) if plan else None
+    lead = config["leads"][lead_name]
+    free = kind == "containment" and runtimes.deterministic_verify(ADAPTERS.get(runtime), lead)
+    plan = lead.get("plan")
+    cap = quota.read_caps(state, now).get(plan) if plan and not free else None
     if cap:
         return f"plan {plan} capped until {time.ctime(cap['resets_at'])}"
-    declined = _declined(state, runtime, key, now) if skip_declined and kind == "containment" else None
+    declined = _declined(state, runtime, key, now) if skip_declined and kind == "containment" and not free else None
     if declined:
         return (f"the model declined the attack on this key at {time.strftime('%H:%M', time.localtime(declined))}; "
                 f"run `bw sandbox verify {runtime}` to try again")
@@ -278,7 +299,9 @@ def _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack
         which = sandbox.backend()
         if kind == "containment":
             key, store, attack = containment.verification_key(runtime, ad.version_argv, which, run=run,
-                                                              ports=sandbox.denied_ports(config)), \
+                                                              ports=sandbox.denied_ports(config),
+                                                              grants=runtimes.verify_flags_for(
+                                                                  ad, config["leads"][lead_name], state)), \
                 "containment.json", sandbox_verify
         else:
             key, store, attack = containment.guard_key(runtime, ad.version_argv, which, ad.guard_hook_files(), run=run,

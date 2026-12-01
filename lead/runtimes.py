@@ -9,11 +9,13 @@ contained_by:
 prompt_mode "arg": the CLI takes an initial interactive prompt; "file": bw writes the first
 prompt to the checkpoint dir and prints its path (Kimi Code has no initial-prompt flag).
 """
+import inspect
 import os
+import shutil
 from collections import namedtuple
 
 from .guard import install as _guard_install
-from .codepaths import KIMI_CODE, PI_CODE  # noqa: F401  (re-exported: the adapters and tests use them here)
+from .codepaths import CODEX_LEAD_CODE, CODEX_OUTSIDE_FEATURES, KIMI_CODE, PI_CODE  # noqa: F401  (re-exported)
 from .sandbox import RuntimeGrants
 
 Adapter = namedtuple("Adapter", "argv contained_by grants prompt_mode version_argv verify_argv verify_flags "
@@ -28,14 +30,123 @@ Adapter.__new__.__defaults__ = (None, lambda: [], False)
 # extension the lead wrote into its worktree would otherwise run in the guard client's own process.
 # Permission posture per runtime and autonomy (schema 3). "{client}" is the session's pi_guard.ts.
 # Schema-2 (legacy) and custom leads get no flags: their argv is what it always was.
+_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
 AUTONOMY_FLAGS = {
     "claude-code": {"native": ["--permission-mode", "auto"], "bypass": ["--permission-mode", "bypassPermissions"],
                     "manual": ["--permission-mode", "default"]},
-    "codex": {"native": ["--approve-for-me"], "manual": []},
+    "codex": {"native": ["--approve-for-me"], "manual": [], "bypass": []},  # bypass: its argv branch has the flags
     "agy": {"guard": ["--dangerously-skip-permissions"], "bypass": ["--dangerously-skip-permissions"], "manual": []},
     "pi": {"guard": ["--no-extensions", "-e", "{client}"], "bypass": []},
     "kimi": {"native": ["--yolo"], "bypass": ["--auto"], "manual": []},
 }
+
+
+# Autonomies for which bw, not the runtime, contains a lead whose adapter is self-contained: a Codex
+# bypass lead runs with Codex's own sandbox off, under bw sandbox (Seatbelt does not nest).
+BW_CONTAINED_AUTONOMY = {"codex": {"bypass"}}
+SHELL_LEAD = "shell_lead.sh"
+
+
+def containment(lead, adapter):
+    """How this lead is contained: "bw" (bw sandbox, verified by attack), "self" (the runtime's own
+    sandbox and prompts), or "unknown" (no adapter). Per lead, not per runtime: a Codex `bypass` lead is
+    "bw" while a `native` one is "self". The adapter's own value is the base (tests inject adapters)."""
+    if adapter is None:
+        return "unknown"
+    return "bw" if bypass_by_bw(lead) else adapter.contained_by
+
+
+def bypass_by_bw(lead):
+    """True for a lead whose autonomy moves it under bw sandbox though its runtime is self-contained."""
+    return bool(lead and lead.get("autonomy_source", "legacy") != "legacy"
+                and lead.get("autonomy") in BW_CONTAINED_AUTONOMY.get(lead.get("runtime"), ()))
+
+
+def deterministic_verify(adapter, lead):
+    """True when the containment attack for this lead runs the shell lead, not a model: it spends no quota,
+    and a refusal cannot happen, so plan caps and the declined-attack retry do not apply."""
+    try:
+        argv = adapter.verify_argv(lead) if adapter and adapter.verify_argv else None
+    except Exception:
+        return False
+    return bool(argv) and os.path.basename(argv[0]) == SHELL_LEAD
+
+
+def _takes_state(fn):
+    try:
+        return "state" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def grants_for(adapter, lead, state, client_dir=None, worktree=None):
+    """The adapter's grants for a lead; `state` and `worktree` reach only an adapter whose grants need them
+    (Codex bypass: its private home is under bw's state, and the worktree's Codex config stays read-only)."""
+    if _takes_state(adapter.grants):
+        return adapter.grants(lead, client_dir=client_dir, state=state, worktree=worktree)
+    return adapter.grants(lead, client_dir=client_dir)
+
+
+def verify_flags_for(adapter, lead, state):
+    return adapter.verify_flags(lead, state=state) if _takes_state(adapter.verify_flags) else adapter.verify_flags(lead)
+
+
+# ---- codex bypass: under bw sandbox, Codex's own sandbox and approvals off, a private Codex home ----
+CODEX_CA_BUNDLE = "/etc/ssl/cert.pem"  # codex under a Seatbelt sandbox cannot load the macOS root store
+# The worktree's Codex config dirs stay read-only to a bypass lead, whole: the user's own Codex loads them
+# later, outside any sandbox, and a write of the dir node (a rename) would get around a deny on its files.
+CODEX_PROJECT_CODE = [".codex", ".agents"]
+
+
+def _codex_bypass(lead):
+    return bypass_by_bw(lead) and lead.get("runtime") == "codex"
+
+
+def _codex_env(state):
+    from . import codexhome
+    env = {"CODEX_HOME": codexhome.home(state)}
+    if os.path.isfile(CODEX_CA_BUNDLE) and not (os.environ.get("SSL_CERT_FILE") or os.environ.get("CODEX_CA_CERTIFICATE")):
+        env["SSL_CERT_FILE"] = CODEX_CA_BUNDLE
+    return env
+
+
+def _codex_install_reads():
+    """Codex's install root, read only, unless it holds the user's Codex home (an install under
+    `~/.codex/bin` would make the user's login readable): then the lead does not start."""
+    from seats.grants import _install_reads  # late: seats imports lead modules
+    user_home = _real(os.environ.get("CODEX_HOME") or "~/.codex")
+    reads = _install_reads(["codex"], os.path.expanduser("~"), [])
+    for r in reads:
+        if user_home == r or user_home.startswith(r.rstrip("/") + "/"):
+            raise ValueError(f"Codex is installed in {r}, which holds your own Codex home; a Codex bypass lead "
+                             "would read your login. Install Codex elsewhere, or keep this lead native")
+    return reads
+
+
+def _codex_grants(lead, client_dir=None, state=None, worktree=None):
+    if not _codex_bypass(lead):
+        return RuntimeGrants([], [], {}, False)
+    if not state:
+        raise ValueError("a Codex bypass lead needs bw's state dir for its private home")
+    from . import codexhome
+    home = _real(codexhome.home(state))
+    deny = [os.path.join(home, n) for n in CODEX_LEAD_CODE]
+    if worktree:
+        deny += [os.path.join(worktree, p) for p in CODEX_PROJECT_CODE]
+    return RuntimeGrants(read=_codex_install_reads(), write=[home], env=_codex_env(state), private_home=False,
+                         deny_write=deny)
+
+
+def _codex_verify_flags(lead, state=None):
+    if not _codex_bypass(lead) or not state:
+        return []
+    g = _codex_grants(lead, state=state)
+    out = [a for p in g.read for a in ("--read", p)] + [a for p in g.write for a in ("--write", p)]
+    out += [a for p in g.deny_write for a in ("--deny-write", p)]
+    # CODEX_HOME only: the shell lead needs no CA bundle, and an env that depends on the caller's
+    # shell would change the key between a verify and a start.
+    return out + ["--env", f"CODEX_HOME={g.env['CODEX_HOME']}"]
 
 
 def autonomy_flags(runtime, lead, client_dir):
@@ -97,7 +208,15 @@ def _claude_argv(lead, prompt, writable=(), client_dir=None, system_prompt=None)
                         + (["--"] if writable and prompt else []), prompt)
 
 
-def _codex_argv(lead, prompt, writable=(), client_dir=None):
+def _codex_argv(lead, prompt, writable=(), client_dir=None, mcp_off=None):
+    if _codex_bypass(lead):
+        # bw sandbox contains it; Codex's own Seatbelt sandbox cannot nest inside it. The outside-reaching
+        # features and every MCP server the pre-launch check found are off (bare TOML keys only).
+        if mcp_off is None:
+            raise ValueError("a Codex bypass lead starts only after its MCP check")
+        off = [a for f in CODEX_OUTSIDE_FEATURES for a in ("--disable", f)]
+        return _with_prompt(["codex", "-m", lead["model"], "--dangerously-bypass-approvals-and-sandbox", "--no-daemon",
+                             *off, *mcp_off, *lead.get("args", [])], prompt)
     # --approve-for-me picks the workspace-write sandbox itself, and codex 0.172 refuses it with --sandbox.
     flags = autonomy_flags("codex", lead, client_dir)
     sandbox = [] if "--approve-for-me" in flags else ["--sandbox", "workspace-write"]
@@ -111,8 +230,10 @@ ADAPTERS = {
         version_argv=["claude", "--version"], verify_argv=None, verify_flags=lambda lead: [], system_protocol=True),
     "codex": Adapter(
         argv=_codex_argv,
-        contained_by="self", grants=lambda lead, client_dir=None: RuntimeGrants([], [], {}, False), prompt_mode="arg",
-        version_argv=["codex", "--version"], verify_argv=None, verify_flags=lambda lead: []),
+        contained_by="self", grants=_codex_grants, prompt_mode="arg",
+        version_argv=["codex", "--version"],
+        verify_argv=lambda lead: [os.path.join(_ROOT, "tests", "attack", SHELL_LEAD)] if _codex_bypass(lead) else None,
+        verify_flags=_codex_verify_flags),
     "agy": Adapter(
         argv=lambda lead, prompt, writable=(), client_dir=None: (
             ["agy", "--model", lead["model"], "--sandbox", *_add_dirs(writable),

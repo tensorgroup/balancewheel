@@ -19,6 +19,8 @@ process, append {"runtime", "exclusive"} to FAKE_OUT/verify-lock.jsonl, and coun
 FAKE_OUT/orca-calls.jsonl) and reports Orca's version as 9.9.9-test; without it any `orca` call fails.
 --orca-raise makes every `orca ...` shell-out (still appended to orca-calls.jsonl) raise OSError.
 --missing-binary RUNTIME makes that runtime's argv a binary that does not exist (Popen raises FileNotFoundError).
+--codex-check SPEC fakes lead/codexcheck.check for a Codex bypass lead: SPEC is comma-joined flags it returns,
+or FAIL:<reason> to refuse; the fake lead's argv then ends with `--mcp-off <flags>`.
 --system-protocol RUNTIME makes that runtime's fake adapter take the protocol as a system prompt (as Claude Code does):
 the fake's argv then ends with `--system <text>`, and its first prompt is only the handoff, if any.
 --prompt-file gives every fake adapter prompt_mode "file" (bw writes the first prompt for the user to paste).
@@ -61,10 +63,10 @@ system_rt = args[args.index("--system-protocol") + 1] if "--system-protocol" in 
 
 def fake(rt):
     return Adapter(
-        argv=lambda lead, prompt, writable=(), client_dir=None, system_prompt=None: (
+        argv=lambda lead, prompt, writable=(), client_dir=None, system_prompt=None, mcp_off=None: (
             ["/nonexistent/bw-fake-missing-binary"] if rt == missing_rt else
             [sys.executable, str(HERE / "fake_lead.py"), lead["model"]] + ([prompt] if prompt else [])
-            + (["--system", system_prompt] if system_prompt else [])),
+            + (["--system", system_prompt] if system_prompt else []) + (["--mcp-off", *mcp_off] if mcp_off else [])),
         contained_by="bw" if rt == bw_rt else "self",
         grants=lambda lead, client_dir=None: RuntimeGrants([], [os.environ["FAKE_OUT"]] if rt == bw_rt else [], {}, False),
         prompt_mode="file" if "--prompt-file" in args else "arg",
@@ -128,6 +130,14 @@ if "--fail-in-poll" in args:
     def _poll(self, ctx):
         raise RuntimeError("injected failure in the poll loop")
     runner.Session.poll_guard = _poll
+if "--codex-check" in args:  # fake lead/codexcheck.check: these comma-joined flags, or "FAIL:<reason>"
+    _spec = args[args.index("--codex-check") + 1]
+
+    def _fake_check(*a, **k):
+        if _spec.startswith("FAIL:"):
+            raise runner.codexcheck.NotReady(_spec[5:])
+        return [f for f in _spec.split(",") if f]
+    runner.codexcheck.check = _fake_check
 if "--verified" in args:
     runner._verified = lambda ctx, lead_name: True
     tempfile.tempdir = None  # honour TMPDIR from the environment

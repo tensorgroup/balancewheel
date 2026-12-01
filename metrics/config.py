@@ -44,7 +44,7 @@ SCHEMA_VERSIONS = (1, 2, 3)
 AUTONOMY = {"native", "guard", "bypass", "manual"}
 SUPPORTED_AUTONOMY = {
     "claude-code": {"native", "bypass", "manual"},
-    "codex": {"native", "manual"},
+    "codex": {"native", "manual", "bypass"},
     "agy": {"guard", "bypass", "manual"},
     "pi": {"guard", "bypass"},
     "kimi": {"native", "bypass", "manual"},
@@ -64,6 +64,29 @@ PERMISSION_ARGS = {
     "kimi": ["-y", "--yolo", "--auto"],
 }
 MODEL_ARGS = ("--model", "-m", "--models")
+# A Codex bypass lead runs under bw sandbox with its tools checked (lead/codexcheck.py): its args are an
+# allow-list, because a Codex flag or config key can turn a tool back on or pick another config.
+CODEX_BYPASS_FLAGS = {"--search", "--no-alt-screen"}
+CODEX_BYPASS_VALUE_FLAGS = set()  # not -i/--image: it takes several values and would swallow the prompt
+CODEX_BYPASS_CONFIG_KEYS = {"model_reasoning_effort", "model_reasoning_summary", "model_verbosity"}
+
+
+def codex_bypass_refused(args):
+    """The first arg a Codex bypass lead may not hold, else None."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in CODEX_BYPASS_FLAGS:
+            i += 1
+        elif a in CODEX_BYPASS_VALUE_FLAGS and i + 1 < len(args):
+            i += 2
+        elif a in ("-c", "--config") and i + 1 < len(args):
+            if args[i + 1].split("=", 1)[0].strip() not in CODEX_BYPASS_CONFIG_KEYS:
+                return f"{a} {args[i + 1]}"
+            i += 2
+        else:
+            return a
+    return None
 DEFAULT_PROTECTED_BRANCHES = ["main", "master"]
 V2_TOP_KEYS = {"plans", "tools", "leads", "profiles", "projects", "default_profile", "rotation", "updates", "cockpit", "team"}
 SEAT_KEYS = {"runtime", "model", "effort", "roles", "args", "provider", "policy", "enabled"}
@@ -307,6 +330,9 @@ def _validate_leads(obj, plans, version=2):
                 autonomy, source = DEFAULT_AUTONOMY[rt], "default"
             owned = _has_permission_arg(rt, args)
             _expect(owned is None, f"{kp}.args: an argument sets the permission posture, which autonomy owns under schema 3; remove it")
+            if rt == "codex" and autonomy == "bypass":
+                bad = codex_bypass_refused(args)
+                _expect(bad is None, f"{kp}.args: {bad} is not allowed for a Codex bypass lead")
             if autonomy == "guard":  # the self-judge check reads `model`; an args model would win at launch
                 for a in args:
                     _expect(not (a in MODEL_ARGS or a.startswith(tuple(f + "=" for f in MODEL_ARGS))),

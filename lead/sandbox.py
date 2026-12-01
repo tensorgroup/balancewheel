@@ -49,6 +49,12 @@ IPC_DENIES = ["(deny lsopen)", "(deny appleevent-send)", "(deny user-preference-
 # socket under its config dir). A filesystem allow-list does not cover asking an uncontained
 # process to write: hide the token and refuse the socket. Denied whether or not installed.
 CANVAS_CONTROL_DIRS = ["Library/Application Support/orca", ".config/herdr"]
+# The user's own Codex background server runs outside any sandbox and takes turns from local clients
+# over sockets under ~/.codex: a lead must not read them or connect to them (a Codex bypass lead has its
+# own home; this is for every lead's shell). Kept apart from CANVAS_CONTROL_DIRS, which the guard's
+# rules version hashes.
+SERVER_SOCKET_DIRS = [".codex/app-server-daemon", ".codex/app-server-control", ".codex/ipc",
+                      f"/private/tmp/codex-daemon-{os.getuid()}"]  # the daemon socket's link target
 # Loopback ports that take commands or hand out data: Orca's orcad WebSocket and cc-switch's
 # proxy. The cockpit's port is denied too: cookies are not port-isolated (RFC 6265 §8.5).
 CANVAS_CONTROL_PORTS = [6768, 15721]
@@ -247,6 +253,10 @@ def lead_grants(project, runtime, state_dir):
     # All of bw's seat state (homes and logins hold a seat's own OAuth login; staging may hold staged
     # token bytes; a lead that opened the login lock could hold it), and the seat attack's run dirs.
     denied += [os.path.join(state, "seats"), _real(SEAT_ATTACK_ROOT)]
+    # A Codex bypass lead's private home holds its login: readable to that lead only (its write grant).
+    codex_lead = os.path.join(state, "homes", "codex-lead")
+    if not any(_real(p) == codex_lead for p in runtime.write):
+        denied.append(codex_lead)
     return Grants(rules, reads, [check_path(p) for p in denied], [check_path(own_view)])
 
 
@@ -262,8 +272,8 @@ def _rule(action, kind, path):
 def canvas_denies(ports):
     home = os.path.expanduser("~")
     out = []
-    for d in CANVAS_CONTROL_DIRS:
-        p = check_path(os.path.realpath(os.path.join(home, d)))
+    for d in CANVAS_CONTROL_DIRS + SERVER_SOCKET_DIRS:
+        p = check_path(os.path.realpath(d if os.path.isabs(d) else os.path.join(home, d)))
         out += [f'(deny file-read* (subpath "{p}"))',
                 f'(deny network-outbound (remote unix-socket (subpath "{p}")))']
     # Any host, not just localhost: a service bound to 0.0.0.0 is also reachable through the
