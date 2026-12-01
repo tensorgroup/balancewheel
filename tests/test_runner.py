@@ -208,6 +208,14 @@ class Runner(RunnerCase):
         self.assertIsNotNone(self.fake("a"))
         self.assertEqual(json.loads((self.state / "leads.json").read_text()), {})
 
+    def test_use_once_leads_without_a_pin(self):
+        p = self.start("--use", "lb", "--once", env={"FAKE_MODE_b": "exit"})
+        self.assertEqual(p.wait(10), 0)
+        self.assertIsNotNone(self.fake("b"))
+        pins = self.state / "leads.json"
+        self.assertEqual(json.loads(pins.read_text()) if pins.exists() else {}, {})
+        self.assertEqual([e["reason"] for e in self.events("leads") if e.get("reason") == "override"], ["override"])
+
     def test_unverified_runtime_refused_with_verify_hint(self):
         p = self.start("--contained-by-bw", "codex")
         self.assertEqual(p.wait(10), 4)

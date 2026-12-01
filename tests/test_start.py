@@ -181,6 +181,27 @@ class StartCase(StartBase):
         self.assertEqual(run.argvs()[-1][:3], ["open", "-a", "Terminal"])
         self.assertNotIn("orca", out.lower())
 
+    def test_a_named_lead_starts_for_this_start_only(self):
+        runner.write_pin(self.state, runner_key(self.repo), "lp")
+        run = FakeRun()
+        code, out = self.start(run, verify=False, update=False, use="lk")
+        self.assertEqual(code, 0, out)
+        self.assertIn("lk (named at bw start, for this start only)", out)
+        body = Path(self.state, "start", f"{runner_key(self.repo)}.command").read_text()
+        self.assertIn(f"exec {shlex.join([self.bw, 'lead', '--use', 'lk', '--once'])}", body)
+        self.assertEqual(runner.read_pin(self.state, runner_key(self.repo)), "lp")  # the pin is untouched
+
+    def test_a_named_lead_starts_here_with_once(self):
+        run = FakeRun()
+        code, out, calls = self.here_start(run, use="lk")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls["execve"][0][1], [self.bw, "lead", "--use", "lk", "--once"])
+
+    def test_dry_run_with_a_named_lead(self):
+        code, out = self.start(FakeRun(), dry_run=True, use="lk")
+        self.assertIn("lk (named at bw start, for this start only)", out)
+        self.assertIn("lead --use lk --once", out)
+
     def test_terminal_canvas_dry_run_runs_only_git(self):
         run = FakeRun(orca="running")
         code, out = self.start(run, dry_run=True)
@@ -295,9 +316,9 @@ class StartCase(StartBase):
             seen["refresh"] = now
             return real_refresh(config, state, now, **kw)
 
-        def ql(config, state, project, profile, plans, now, rep):
+        def ql(config, state, project, profile, plans, now, rep, use=None):
             seen["decide"] = now
-            return real_ql(config, state, project, profile, plans, now, rep)
+            return real_ql(config, state, project, profile, plans, now, rep, use)
 
         def build(config, state, now, **kw):
             seen["registry"] = now
@@ -1153,9 +1174,9 @@ class StartCase(StartBase):
         real = start._quota_and_lead
         calls = []
 
-        def ql(config, state, project, profile, plans, now, rep):
+        def ql(config, state, project, profile, plans, now, rep, use=None):
             calls.append(now)
-            d, rows = real(config, state, project, profile, plans, now, rep)
+            d, rows = real(config, state, project, profile, plans, now, rep, use)
             if len(calls) > 1:  # the second decision: the cap on pi's plan came during the checks
                 d = d._replace(lead="lk")
             return d, rows

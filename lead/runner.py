@@ -677,6 +677,25 @@ def write_pin(state, key, lead):
         write_json_atomic(_pins_path(state), pins)
 
 
+class LeadNameError(ValueError):
+    pass
+
+
+def resolve_lead(leads, word):
+    """The lead a word names, from the config only: the exact name; else the one lead with a
+    dash-separated name part equal to the word (`neon` -> `agy-neon`); else the one lead whose
+    runtime is the word (`codex` -> the codex lead). LeadNameError when none or several match."""
+    if word in leads:
+        return word
+    for found in ([n for n in leads if word in n.split("-")],
+                  [n for n, lead in leads.items() if (lead or {}).get("runtime") == word]):
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise LeadNameError(f"{word!r} matches several leads ({', '.join(sorted(found))}); name one")
+    raise LeadNameError(f"no lead named {word!r}; leads: {', '.join(sorted(leads)) or 'none configured'}")
+
+
 def triage_cfg(ctx):
     t = ctx.config["triage"]
     return {"model": t["model"], "key_env": t["key_env"], "thresholds": t["thresholds"]}
@@ -776,7 +795,9 @@ def _logged_quota(q):
 
 
 def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, out=None,
-        run=proc.run, bw_path=None):
+        run=proc.run, bw_path=None, once=False):
+    """`use` pins that lead for this worktree; with `once` it leads this session only and no pin is
+    written (`bw start <lead>`)."""
     out = out or sys.stdout
     adapters = adapters or ADAPTERS
     project = resolve_project(cwd, config)
@@ -798,11 +819,12 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
         ctx.log({"type": "session", "phase": "end", "project": project.worktree_key,
                  "session_id": stale["session_id"], "reason": "lost"})
         lock.write({})  # recorded once; an early exit below must not leave it to be logged again
-    if use:
+    if use and not once:
         write_pin(state, project.worktree_key, use)
     elif auto:
         write_pin(state, project.worktree_key, None)
-    pinned = read_pin(state, project.worktree_key)
+    # a one-run lead stays `pinned` for every decision of this session: start, running, and boundary
+    pinned = use if use and once else read_pin(state, project.worktree_key)
     rot = config["rotation"]
     poll_s = float(os.environ.get("BW_PROBE_SECONDS", rot["probe_every_min"] * 60))
     grace = float(os.environ.get("BW_STOP_GRACE", 10))
