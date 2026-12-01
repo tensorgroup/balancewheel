@@ -22,7 +22,9 @@ absent (Orca, cc-switch, a tool, seats.json, start.json) shows as unknown or "un
 import fcntl
 import os
 import shutil
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from . import ccswitch, containment, orca, proc, quota, runtimes, sandbox
 from .guard.review import safe
@@ -173,6 +175,67 @@ def _last_seen(config, now) -> dict:
     return seen
 
 
+class _ReadOnce:
+    """`run` for one build: a command with no keyword arguments (a version read) runs at most once, and
+    its result, or its exception, is kept for the rest of the build. `warm` runs a list of them at the
+    same time, so `bw start` waits for the slowest one, not for the sum. Nothing is kept after the build:
+    a verification key must read the live version."""
+
+    def __init__(self, run):
+        self.run = run
+        self.lock = threading.Lock()
+        self.kept = {}
+
+    def __call__(self, argv, timeout, **kw):
+        if kw:
+            return self.run(argv, timeout, **kw)
+        key = tuple(argv)
+        with self.lock:
+            event = self.kept.get(key)
+            first = event is None
+            if first:
+                event = self.kept[key] = [threading.Event(), None, None]
+        if first:
+            try:
+                event[1] = self.run(argv, timeout)
+            except BaseException as e:
+                event[2] = e
+            finally:
+                event[0].set()
+        else:
+            event[0].wait()
+        if event[2] is not None:
+            raise event[2]
+        return event[1]
+
+    def warm(self, argvs):
+        argvs = list(dict.fromkeys(tuple(a) for a in argvs if a))
+        if len(argvs) < 2:
+            return
+        with ThreadPoolExecutor(max_workers=len(argvs)) as pool:
+            for f in [pool.submit(self, list(a), VERSION_TIMEOUT_S) for a in argvs]:
+                try:
+                    f.result()
+                except Exception:  # the build's own call sees the same exception and handles it
+                    pass
+
+
+def _version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools):
+    """The version commands a build is likely to run: each runtime's, each configured tool's, and nono's.
+    A guess only; a command left out runs when the build reaches it."""
+    rts = {x.get("runtime") for x in list(leads_cfg.values()) + list(seats_cfg.values()) if isinstance(x, dict)}
+    argvs = []
+    for name, t in tools_cfg.items():
+        t = _dict(t)
+        rts.add(tool_runtime(name, t))
+        if t.get("version") and not isinstance(_dict(start_tools.get(name)).get("after"), str):
+            argvs.append(t["version"])
+    argvs += [ADAPTERS[rt].version_argv for rt in sorted(r for r in rts if r in ADAPTERS)]
+    if sandbox.backend() == "nono" and shutil.which("nono"):
+        argvs.append(["nono", "--version"])
+    return argvs
+
+
 def build(config, state, now, run=proc.run) -> dict:
     plans_cfg = _dict(config.get("plans"))
     leads_cfg = _dict(config.get("leads"))
@@ -192,6 +255,8 @@ def build(config, state, now, run=proc.run) -> dict:
         arbitrated = {}
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5))
     prices = _prices(state)
+    run = _ReadOnce(run)
+    run.warm(_version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools))
 
     # leads: verification per lead (containment is per lead)
     ports = sandbox.denied_ports(config)

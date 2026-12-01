@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -281,6 +282,65 @@ class RegistryCase(unittest.TestCase):
         r = subprocess.run([sys.executable, bw, "registry", "--print"], env=env, capture_output=True, text=True)
         self.assertEqual(json.loads(r.stdout)["leads"][0]["name"], "la")
 
+
+
+class VersionReads(RegistryCase):
+    """bw start waits for the registry: each version command runs once per build, all at the same time."""
+
+    def nono_backend(self):
+        p = mock.patch.object(sandbox, "backend", return_value="nono")
+        p.start(); self.addCleanup(p.stop)
+        w = mock.patch("lead.containment.shutil.which", return_value="/bin/nono")
+        w.start(); self.addCleanup(w.stop)
+
+    def test_each_version_command_runs_once_per_build(self):
+        self.nono_backend()
+        seen = []
+        lock = threading.Lock()
+
+        def run(argv, timeout, **kw):
+            with lock:
+                seen.append(tuple(argv))
+            return fake_run(argv, timeout, **kw)
+        registry.build(self.config, self.state, NOW, run=run)
+        versions = [a for a in seen if a[-1:] == ("--version",)]
+        self.assertIn(("pi", "--version"), versions)
+        self.assertIn(("nono", "--version"), versions)
+        self.assertEqual(len(versions), len(set(versions)), versions)
+        registry.build(self.config, self.state, NOW, run=run)  # a new build reads again: nothing kept on disk
+        self.assertEqual(len([a for a in seen if a == ("pi", "--version")]), 2)
+
+    def test_version_commands_run_at_the_same_time(self):
+        expected = {("claude", "--version"), ("pi", "--version"), ("codex", "--version")}
+        barrier = threading.Barrier(len(expected), timeout=5)
+        broken = []
+
+        def run(argv, timeout, **kw):
+            if tuple(argv) in expected:
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    broken.append(tuple(argv))
+            return fake_run(argv, timeout, **kw)
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(broken, [])
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], "1.2.3")
+
+    def test_a_failed_read_is_kept_as_failed(self):
+        def run(argv, timeout, **kw):
+            if tuple(argv) == ("pi", "--version"):
+                return Result(127, "", "pi: not found", False)
+            return fake_run(argv, timeout, **kw)
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], registry.UNREADABLE)
+
+    def test_a_raising_read_does_not_stop_the_build(self):
+        def run(argv, timeout, **kw):
+            if tuple(argv) == ("pi", "--version"):
+                raise OSError("boom")
+            return fake_run(argv, timeout, **kw)
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], registry.UNREADABLE)
 
 
 class PerLeadVerification(RegistryCase):
