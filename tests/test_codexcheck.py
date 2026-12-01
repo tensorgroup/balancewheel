@@ -92,7 +92,8 @@ class CodexCheck(unittest.TestCase):
     def test_failures_and_unknown_shapes_refuse(self):
         self.login()
         for run in (FakeCodex({}, rc=2), FakeCodex({}, timed_out=True), FakeCodex({}, raw="not json"),
-                    FakeCodex({}, raw='[{"nom": "x"}]')):
+                    FakeCodex({}, raw='[{"nom": "x"}]'), FakeCodex({}, raw="{}"),
+                    FakeCodex({}, raw='[{"name": "x", "enabled": null}]'), FakeCodex({}, raw='[{"name": 3, "enabled": true}]')):
             with self.assertRaises(codexcheck.NotReady):
                 self.check(run)
 

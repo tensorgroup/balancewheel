@@ -68,6 +68,10 @@ def check(config, state, project, lead, backend, run=proc.run, user_codex_home=N
         def servers(extra):
             try:
                 data = json.loads(codex(extra, "mcp", "list", "--json"))
+                if not isinstance(data, list) or not all(
+                        isinstance(s, dict) and isinstance(s.get("name"), str) and isinstance(s.get("enabled"), bool)
+                        for s in data):
+                    raise ValueError("shape")
                 return {s["name"]: s["enabled"] for s in data}
             except NotReady:
                 raise
