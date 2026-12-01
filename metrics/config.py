@@ -21,13 +21,14 @@ TOP_KEYS = {"_comment", "schema_version", "seats", "state_dir", "metrics_log", "
 TASK_WORKTREE_DISPOSABLE = (
     "node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/",
     ".ruff_cache/", "dist/", "build/", "target/", ".next/", ".DS_Store")
-V3_TOP_KEYS = {"guard", "triage", "improve", "task_worktrees", "panel", "canvas", "claude_pane", "local"}
+V3_TOP_KEYS = {"guard", "triage", "improve", "inbox", "task_worktrees", "panel", "canvas", "claude_pane", "local"}
 CANVASES = {"terminal", "orca", "ghostty"}
 V3_LEAD_KEYS = {"autonomy"}
 V3_PROFILE_KEYS = {"protected_branches", "deploy_commands"}
 GUARD_KEYS = {"mode", "model", "key_env", "on_judge_failure", "rules_on_native"}
 GUARD_MODES = {"shadow", "auto", "acting"}
 JUDGE_FAILURES = {"allow", "ask"}
+INBOX_DEFAULTS = {"stale_hours": 24}  # `bw inbox` marks an open ask older than this "maybe stale"; 0: never
 TRIAGE_KEYS = {"mode", "model", "key_env", "thresholds"}
 TRIAGE_MODES = {"off", "shadow", "acting"}
 LOCAL_KEYS = {"seats", "logs", "run_max_s", "families"}
@@ -653,6 +654,7 @@ def _from_obj(obj, p):
     triage = _validate_triage(obj, profiles)
     improve = _validate_improve(obj)
     task_worktrees = _validate_task_worktrees(obj)
+    inbox = _validate_defaults(obj, "inbox", INBOX_DEFAULTS)
     local = _validate_local(obj, seats)
     claude_pane = obj.get("claude_pane", True)
     _expect(isinstance(claude_pane, bool), "claude_pane: must be true or false")
@@ -701,6 +703,7 @@ def _from_obj(obj, p):
         "triage": triage,
         "improve": improve,
         "task_worktrees": task_worktrees,
+        "inbox": inbox,
         "local": local,
         "claude_pane": claude_pane,
         "path": p,

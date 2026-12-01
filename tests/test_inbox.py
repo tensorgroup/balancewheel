@@ -252,6 +252,7 @@ class Records(InboxCase):
         self.assertEqual(len(lines), inbox.HANDOFF_ITEMS + 1)
         self.assertTrue(all(len(l) <= inbox.HANDOFF_ITEM_CHARS for l in lines))
         self.assertEqual(lines[-1], "190 more — run `bw inbox --project`")
+        self.assertTrue(lines[0].startswith("[00000000] q0 "))
         self.assertNotIn("\x1b", "".join(lines))
         from lead.handoff import build_handoff, INBOX_LIMIT
         h = build_handoff(str(self.root), None, self.state, KEY, ["x" * 5000] * 10)
@@ -370,6 +371,31 @@ class Cli(InboxCase):
         self.assertIn(r["id"], out)
         self.assertIn("which \\x1b[2J branch?", out)
         self.assertNotIn("\x1b", out)
+
+    def test_inbox_expires_gone_worktrees_flags_old_asks_and_all_shows_reasons(self):
+        gone = self.root / "gone"
+        old = inbox.ask(self.state, self.key, str(self.repo), "la", "s1", "old one?", "bbbb0001",
+                        now=time.time() - 30 * 3600)
+        new = inbox.ask(self.state, self.key, str(self.repo), "la", "s1", "new one?", "bbbb0002")
+        dead = inbox.ask(self.state, self.key, str(gone), "la", "s1", "dead one?", "bbbb0003")
+        inbox.withdraw(self.state, new["id"], "lead", "learned it")
+        out = self.bw("inbox").stdout
+        self.assertIn("closed 1 ask whose worktree no longer exists", out)
+        inbox.ask(self.state, "other0000000", str(gone), "la", "s1", "elsewhere?", "bbbb0004")
+        self.assertNotIn("closed", self.bw("inbox", "--project").stdout)
+        line = next(l for l in out.splitlines() if l.startswith(f"[{old['id']}]"))
+        self.assertIn("30h ago · maybe stale", line)
+        self.assertNotIn(dead["id"], out.replace("closed 1 ask", ""))
+        self.assertNotIn(new["id"], out)
+        full = self.bw("inbox", "--all").stdout
+        self.assertIn("withdrawn by the lead: learned it", full)
+        self.assertIn("expired by bw: its worktree", full)
+        cfg = json.loads(self.cfg.read_text()); cfg.update(schema_version=3, inbox={"stale_hours": 48})
+        self.cfg.write_text(json.dumps(cfg))
+        r = self.bw("inbox")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("maybe stale", r.stdout)
+
 
 
 class Triage(InboxCase):
@@ -517,6 +543,189 @@ class Receipts(InboxCase):
         self.assertEqual(i["status"], "open")
         self.assertIn("real question", i["text"])
 
+
+class Withdraw(InboxCase):
+    def ask(self, name="a", text="which db?"):
+        self.publish(name, text)
+        (r,), _ = self.ingest()
+        return r
+
+    def status(self, item_id):
+        return next(i for i in self.items() if i["id"] == item_id)
+
+    def test_a_lead_withdraws_by_file_name_with_a_reason(self):
+        r = self.ask("q1")
+        self.publish("w1", "@withdraw q1\nfound it in the config\n")
+        recs, note = self.ingest()
+        self.assertEqual((recs, note), ([], None))
+        self.assertEqual(list(self.asks.iterdir()), [])
+        i = self.status(r["id"])
+        self.assertEqual(i["status"], "withdrawn")
+        self.assertEqual((i["withdrawn"]["from"], i["withdrawn"]["reason"]), ("lead", "found it in the config"))
+        self.assertEqual(inbox.open_items(self.state), [])
+        events = [json.loads(l) for l in Path(inbox.path(self.state)).read_text().splitlines()]
+        self.assertEqual([e["type"] for e in events], ["ask", "withdraw"])  # kept in the record
+
+    def test_withdraw_by_id_and_several_refs_and_no_reason(self):
+        a, b = self.ask("q1"), self.ask("q2", "deploy?")
+        self.publish("w1", f"@withdraw {a['id']} q2.ask")
+        self.ingest()
+        self.assertEqual({self.status(a["id"])["status"], self.status(b["id"])["status"]}, {"withdrawn"})
+        self.assertEqual(self.status(a["id"])["withdrawn"]["reason"], inbox.NO_REASON)
+
+    def test_an_ask_and_its_withdraw_in_one_drain(self):
+        self.publish("zz", "q?")
+        self.publish("aa", "@withdraw zz\ntask ended")
+        self.assertEqual(self.ingest(), ([], None))
+        (i,) = self.items()
+        self.assertEqual((i["status"], i["withdrawn"]["reason"]), ("withdrawn", "task ended"))
+
+    def test_a_lead_cannot_withdraw_another_worktrees_ask(self):
+        other = inbox.ask(self.state, "other0000000", "/o", "lb", "s9", "theirs?", "feedf00d", file="q1")
+        self.publish("w1", "@withdraw feedf00d q1")
+        self.ingest()
+        self.assertEqual(self.status(other["id"])["status"], "open")
+
+    def test_an_answered_ask_stays_answered(self):
+        r = self.ask("q1")
+        inbox.answer(self.state, r["id"], "yes")
+        self.publish("w1", "@withdraw q1\nmoot")
+        self.ingest()
+        self.assertEqual(self.status(r["id"])["status"], "answered")
+
+    def test_the_user_can_still_answer_a_withdrawn_ask_and_triage_cannot(self):
+        r = self.ask("q1")
+        self.assertIsNotNone(inbox.withdraw(self.state, r["id"], "lead", "moot"))
+        self.assertIsNone(inbox.triage_answer(self.state, r["id"], {}))
+        self.assertIsNone(inbox.withdraw(self.state, r["id"], "lead", "again"))
+        inbox.answer(self.state, r["id"], "do it anyway")
+        i = self.status(r["id"])
+        self.assertEqual((i["status"], i["answer"]["text"]), ("answered", "do it anyway"))
+
+    def test_a_withdraw_works_at_the_session_limit_and_is_not_an_ask(self):
+        r = self.ask("q1")
+        with mock.patch.object(inbox, "MAX_ASKS_PER_SESSION", 1):
+            self.publish("w1", "@withdraw q1\nmoot")
+            recs, note = self.ingest()
+            self.assertEqual((recs, note), ([], None))
+            self.assertEqual(self.status(r["id"])["status"], "withdrawn")
+            self.publish("w2", "@withdraw nothing")
+            self.ingest()
+            self.publish("x", "q?")  # withdraw files never use up the limit, and asks still hit it
+            recs, note = self.ingest()
+        self.assertEqual(recs, [])
+        self.assertIn("over this session's limit", note)
+
+    def test_withdraw_files_per_drain_are_capped_and_the_rest_wait(self):
+        with mock.patch.object(inbox, "WITHDRAWS_PER_DRAIN", 2):
+            for n in range(3):
+                self.publish(f"w{n}", "@withdraw nothing")
+            self.ingest()
+            self.assertEqual(len(list(self.asks.iterdir())), 1)
+            self.ingest()
+        self.assertEqual(list(self.asks.iterdir()), [])
+
+    def test_a_failed_write_keeps_the_withdraw_file(self):
+        r = self.ask("q1")
+        self.publish("w1", "@withdraw q1")
+        with mock.patch.object(inbox, "_append", side_effect=OSError("full")):
+            _, note = self.ingest()
+        self.assertIn("w1.ask", note)
+        self.assertTrue((self.asks / "w1.ask").exists())
+        self.ingest()
+        self.assertEqual(self.status(r["id"])["status"], "withdrawn")
+
+    def test_a_question_starting_with_withdrawal_is_a_question(self):
+        self.publish("a", "@withdrawal plan: should I roll back?")
+        (r,), _ = self.ingest()
+        self.assertEqual(r["text"], "@withdrawal plan: should I roll back?")
+
+    def test_a_ref_closes_one_ask_id_first_then_the_newest_by_name(self):
+        old = inbox.ask(self.state, KEY, "/w", "la", "s0", "old?", "cafe0001", file="q1")
+        new = inbox.ask(self.state, KEY, "/w", "la", "s1", "new?", "cafe0002", file="q1")
+        named_like_id = inbox.ask(self.state, KEY, "/w", "la", "s1", "x?", "cafe0003", file="cafe0001")
+        self.publish("w1", "@withdraw q1 cafe0001")
+        self.ingest()
+        st = {i: self.status(i)["status"] for i in ("cafe0001", "cafe0002", "cafe0003")}
+        self.assertEqual(st, {"cafe0001": "withdrawn", "cafe0002": "withdrawn", "cafe0003": "open"})
+        del old, new, named_like_id
+
+    def test_a_long_file_name_still_matches(self):
+        name = "n" * 100
+        r = self.ask(name)
+        self.publish("w1", f"@withdraw {name}.ask")
+        self.ingest()
+        self.assertEqual(self.status(r["id"])["status"], "withdrawn")
+
+    def test_replay_rules_on_stored_events(self):
+        a = inbox.ask(self.state, KEY, "/w", "la", "s1", "a?", "dddd0001")
+        b = inbox.ask(self.state, KEY, "/w", "la", "s1", "b?", "dddd0002")
+        n = inbox.notice(self.state, KEY, "all-capped", "capped")
+        inbox.answer(self.state, b["id"], "yes")
+        for e in ({"type": "withdraw", "id": "e1", "ask_id": a["id"], "ts": 1, "from": "lead", "reason": "r"},
+                  {"type": "answer", "id": "e2", "ask_id": a["id"], "ts": 2, "from": "triage", "text": "t"},
+                  {"type": "withdraw", "id": "e3", "ask_id": b["id"], "ts": 3, "from": "lead", "reason": "r"},
+                  {"type": "withdraw", "id": "e4", "ask_id": n["id"], "ts": 4, "from": "lead", "reason": "r"},
+                  {"type": "withdraw", "id": "e5", "ask_id": ["x"], "ts": 5, "from": "lead", "reason": "r"}):
+            inbox._append(self.state, e)
+        st = {i["id"]: i["status"] for i in self.items()}
+        self.assertEqual((st[a["id"]], st[b["id"]], st[n["id"]]), ("withdrawn", "answered", "open"))
+
+    def test_handoff_lines_carry_the_id(self):
+        r = self.ask("q1")
+        self.assertEqual(inbox.handoff_items(self.state, KEY), [f"[{r['id']}] which db?"])
+
+
+class Expire(InboxCase):
+    def test_an_ask_whose_worktree_is_gone_expires_and_others_stay(self):
+        gone, here = self.root / "gone", self.root / "here"
+        here.mkdir()
+        a = inbox.ask(self.state, KEY, str(gone), "la", "s1", "q1?", "aaaa0001")
+        b = inbox.ask(self.state, KEY, str(here), "la", "s1", "q2?", "aaaa0002")
+        (self.root / "sibling").mkdir()
+        c = inbox.ask(self.state, KEY, "/no-such-volume-bw/x/repo", "la", "s1", "q3?", "aaaa0003")
+        n = inbox.notice(self.state, KEY, "all-capped", "capped")
+        recs = inbox.expire(self.state)
+        self.assertEqual([r["ask_id"] for r in recs], [a["id"]])
+        by = {i["id"]: i for i in self.items()}
+        self.assertEqual(by[a["id"]]["status"], "withdrawn")
+        self.assertEqual(by[a["id"]]["withdrawn"]["from"], "bw")
+        self.assertIn("no longer exists", by[a["id"]]["withdrawn"]["reason"])
+        for other in (b, c, n):  # an unmounted volume (parent gone) never counts
+            self.assertEqual(by[other["id"]]["status"], "open")
+        self.assertEqual(inbox.expire(self.state), [])
+
+    def test_gone_needs_a_missing_folder_and_a_non_empty_folder_above(self):
+        (self.root / "mnt" / "drive").mkdir(parents=True)  # an unmounted volume's empty mount point
+        (self.root / "code").mkdir(); (self.root / "code" / "other").mkdir()
+        (self.root / "code" / "afile").write_text("x")
+        self.assertFalse(inbox._gone(str(self.root / "mnt" / "drive" / "repo")))
+        self.assertTrue(inbox._gone(str(self.root / "code" / "repo")))
+        self.assertTrue(inbox._gone(str(self.root / "code" / "other.bw" / "ID1")))  # <main>.bw went too
+        self.assertFalse(inbox._gone(str(self.root / "code" / "nomain.bw" / "ID1")))
+        self.assertFalse(inbox._gone(str(self.root / "gone-volume" / "repo")))
+        self.assertTrue(inbox._gone(str(self.root / "code" / "afile")))  # a file, not a folder
+        self.assertFalse(inbox._gone(str(self.root / "code" / "other")))
+        self.assertFalse(inbox._gone("./missing"))
+        self.assertFalse(inbox._gone("missing"))
+        locked = self.root / "code" / "locked"; locked.mkdir(); (locked / "repo").mkdir()
+        locked.chmod(0o600)  # no search permission: a lookup fails with a permission error, not "not found"
+        try:
+            if os.geteuid() != 0:
+                self.assertFalse(inbox._gone(str(locked / "repo")))
+        finally:
+            locked.chmod(0o700)
+
+    def test_stale_marks_only_old_open_asks(self):
+        now = 1_000_000.0
+        old = {"type": "ask", "status": "open", "ts": now - 25 * 3600}
+        self.assertTrue(inbox.stale(old, now, 24))
+        self.assertFalse(inbox.stale(old, now, 0))
+        self.assertFalse(inbox.stale(old, now, 48))
+        self.assertFalse(inbox.stale(dict(old, ts=now - 3600), now, 24))
+        self.assertFalse(inbox.stale(dict(old, status="answered"), now, 24))
+        self.assertFalse(inbox.stale(dict(old, type="notice"), now, 24))
+        self.assertFalse(inbox.stale(dict(old, ts=True), now, 24))
 
 if __name__ == "__main__":
     unittest.main()

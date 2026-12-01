@@ -1,6 +1,6 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`); later that day, the final review's safety rules (new keep reasons, a re-scan before the remove, admin dirs left to git, `gh --repo`) and the new exit message. Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
+*Updated 2026-11-30: stale asks (a lead withdraws its own ask, bw expires an ask whose worktree is gone, `bw inbox` marks old asks; "Stale asks" under the inbox). Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`); later that day, the final review's safety rules (new keep reasons, a re-scan before the remove, admin dirs left to git, `gh --repo`) and the new exit message. Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
 lead protocol as a system prompt and `--add-dir` for the checkpoint dir; `bw start` prints sections with marks on
 a terminal, says what it is waiting for before a slow step and every 15 s while it runs, says when a check waits
 for a runtime lock, lists the repositories to start when the folder is not one, and starts the lead in this
@@ -35,7 +35,7 @@ outside a git worktree it shows `bw status`.
     bw lead --use <lead>     # pin a lead for this worktree; bw lead --auto unpins
     bw status                # plans (quota, caps), worktrees, leads, how each is contained, open inbox items
     bw probe [plan...]       # read quota now (OpenRouter key, Orca when mapped), one line per plan
-    bw inbox [--project] [--all]   # open asks from leads and notices from bw (--all: answered too)
+    bw inbox [--project] [--all]   # open asks from leads and notices from bw (--all: answered and withdrawn too)
     bw improve [note "…"|done <key>] # changes worth making, from how you work; add a note; mark one dealt with
     bw pack export --to <dir> [--dry-run] # regenerate bw's catalog entries ("owner": "bw") in esc's model-seats pack.json from the log
     bw triage install claude       # the question-triage hook in Claude Code's settings (uninstall removes it)
@@ -508,8 +508,25 @@ once for each bw-contained lead runtime.
   writes; it drains once more when the lead exits or is switched, so open asks reach the
   handoff. `bw inbox` lists open asks and bw's own notices (all leads capped, a pinned lead
   capped, a guard that could not be reached, an ingest problem); `--project` limits it to
-  this worktree and `--all` adds answered ones. `bw answer <id> "<text>"` answers an ask or
-  closes a notice, and `bw status` shows open items. While a lead runs, `bw lead` prints nothing
+  this worktree and `--all` adds answered and withdrawn ones. `bw answer <id> "<text>"` answers an ask or
+  closes a notice, and `bw status` shows open items.
+  **Stale asks.** An ask closes without `bw answer` in two ways. (1) The lead withdraws it: it
+  publishes a file the same way as an ask, with `@withdraw` and the ask's file name (or its id) on
+  the first line and a short reason after. The lead protocol tells a lead to do this when it learns
+  the answer another way or its task ends, at each task boundary and before its session ends. bw
+  closes only an open ask of the same worktree. An id names that ask; a file name names the newest
+  open ask published under it. bw applies at most 20 withdraw files per drain (the rest wait), and
+  they never count toward the 50 asks of a session. A handoff lists each open ask with its id, so
+  a successor lead can withdraw an inherited ask. (2) bw expires it: at `bw start` and `bw inbox`,
+  an open ask whose worktree folder is gone (a removed task worktree, a deleted folder) closes as
+  withdrawn by bw. The folder above must be a folder that is not empty (or, for a task worktree,
+  the main worktree must still be there). So an unmounted volume, whose mount point is missing or
+  empty, does not count, and neither does a permission error. One limit: a worktree at a volume's
+  own root expires when that volume is unmounted.
+  bw does not expire an ask because its lead stopped: the next lead in that worktree gets the
+  open asks in its handoff. Both stay in `inbox.jsonl` as `withdraw` events, and `bw inbox --all`
+  shows each with its reason. A user answer to a withdrawn ask still counts. `bw inbox` marks an
+  open ask older than `inbox.stale_hours` (schema 3; default 24, 0 turns it off) `maybe stale`. While a lead runs, `bw lead` prints nothing
   into its terminal: a full-screen lead draws over the line, and your typing lands on top of it.
   It keeps its lines and prints them under `bw: while the lead ran:` when the lead exits. A new
   question also sends a desktop notification (`osascript` on macOS, `notify-send` elsewhere when

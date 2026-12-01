@@ -836,7 +836,7 @@ class InboxRunner(RunnerCase):
         self.assertEqual(item["session_id"], self.session_of("la"))
         handoff = " ".join(self.fake("b")["argv"])
         self.assertIn("open questions for the user:", handoff)
-        self.assertIn("- keep the \\x1b[2J cache?", handoff)
+        self.assertRegex(handoff, r"- \[[0-9a-f]{8}\] keep the \\x1b\[2J cache\?")
         self.assertNotIn("\x1b", handoff)
 
     def test_switch_with_hundreds_of_open_asks_launches_with_a_bounded_handoff(self):
