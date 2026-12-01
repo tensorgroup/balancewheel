@@ -529,6 +529,27 @@ class Reverify(unittest.TestCase):
         self.assertEqual([c[0][0].rsplit("/", 1)[-1] for c in self.attacks(run)], ["guard_attack.sh"])
 
 
+
+class CodexBypassSelection(unittest.TestCase):
+    CONFIG = {"leads": {"cn": {"runtime": "codex", "model": "c", "plan": "o", "autonomy": "native", "autonomy_source": "config"},
+                        "cb": {"runtime": "codex", "model": "c", "plan": "o", "autonomy": "bypass", "autonomy_source": "config"}},
+              "profiles": {"default": {"lead_order": ["cn", "cb"]}}}
+
+    def test_items_pick_the_bw_lead(self):
+        self.assertEqual(verify.items_for_runtime(self.CONFIG, "codex"), [("containment", "cb")])
+
+    def test_no_containment_item_for_native_only(self):
+        c = {"leads": {"cn": dict(self.CONFIG["leads"]["cn"])}, "profiles": {}}
+        self.assertEqual(verify.items_for_runtime(c, "codex"), [])
+
+    def test_sandbox_verify_refuses_a_named_native_lead(self):
+        ok, msg = verify.sandbox_verify(self.CONFIG, "/nonexistent", "codex", lead_name="cn")
+        self.assertFalse(ok)
+        self.assertIn("lead cn is not contained by bw", msg)
+
+    def test_bw_lead_pick(self):
+        self.assertEqual(verify._bw_lead(self.CONFIG, "codex")[0], "cb")
+
 if __name__ == "__main__":
     unittest.main()
 

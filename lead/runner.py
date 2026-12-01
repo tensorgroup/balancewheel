@@ -51,6 +51,7 @@ from .guard.review import safe
 from .locks import RuntimeLock
 from .paths import ROOT, guarded as _guarded, locked_dir, read_json, write_json_atomic
 from .projects import refuse_inside, resolve_project
+from . import runtimes
 from .runtimes import ADAPTERS
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "metrics"))
@@ -230,7 +231,8 @@ class Session:
         # own sandbox stops at the worktree (Codex, agy) get it as an extra writable dir. The panel
         # request dir is inside it, so it needs no grant of its own.
         extra = {"system_prompt": system_prompt} if system else {}
-        argv = self.adapter.argv(self.lead, argv_prompt, [cp_dir] if self.adapter.contained_by == "self" else [],
+        contained = runtimes.containment(self.lead, self.adapter)
+        argv = self.adapter.argv(self.lead, argv_prompt, [cp_dir] if contained == "self" else [],
                                  client_dir=client_dir, **extra)
         # Every BW_GUARD_* in bw's own environment is stale for this lead; only a guarded session's
         # own values (below) are real.
@@ -244,7 +246,7 @@ class Session:
             env.update(BW_GUARD_SOCKET=self.broker.sock_path, BW_GUARD_TOKEN=self.broker.token,
                        BW_GUARD_MODE=self.broker.mode, BW_GUARD_DIR=client_dir, BW_GUARD_MARKERS=self.markers_path)
         self.cleanup = lambda: None
-        if self.adapter.contained_by == "bw":
+        if contained == "bw":
             rg = self.adapter.grants(self.lead, client_dir=client_dir)
             home = os.path.expanduser("~")
             if rg.private_home:
@@ -776,7 +778,7 @@ def _take_cap_signal(ctx, state, key):
 def _verified(ctx, lead_name):
     lead = ctx.config["leads"][lead_name]
     ad = ctx.adapters[lead["runtime"]]
-    if ad.contained_by != "bw":
+    if runtimes.containment(lead, ad) != "bw":
         return True
     key = containment.verification_key(lead["runtime"], ad.version_argv, ctx.backend,
                                        ports=sandbox.denied_ports(ctx.config), grants=ad.verify_flags(lead))

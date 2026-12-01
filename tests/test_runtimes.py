@@ -155,5 +155,18 @@ class Flags(unittest.TestCase):
         self.assertEqual(ad.guard_hook_files(), [])
 
 
+
+class PerLeadContainment(unittest.TestCase):
+    def test_containment_per_lead(self):
+        cx = runtimes.ADAPTERS["codex"]
+        self.assertEqual(runtimes.containment({"runtime": "codex", "autonomy": "native", "autonomy_source": "config"}, cx), "self")
+        self.assertEqual(runtimes.containment({"runtime": "codex", "autonomy": "bypass", "autonomy_source": "config"}, cx), "bw")
+        self.assertEqual(runtimes.containment({"runtime": "codex", "autonomy": "bypass", "autonomy_source": "legacy"}, cx), "self")
+        self.assertEqual(runtimes.containment({"runtime": "pi", "autonomy": "guard", "autonomy_source": "default"},
+                                              runtimes.ADAPTERS["pi"]), "bw")
+        fake = runtimes.ADAPTERS["codex"]._replace(contained_by="bw")  # an injected test adapter wins
+        self.assertEqual(runtimes.containment({"runtime": "codex", "autonomy": "native"}, fake), "bw")
+        self.assertEqual(runtimes.containment({"runtime": "codex"}, None), "unknown")
+
 if __name__ == "__main__":
     unittest.main()

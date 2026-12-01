@@ -7,7 +7,7 @@ import math
 import os
 import time
 
-from lead import ccswitch, inbox, orca, proc, quota, runner
+from lead import ccswitch, inbox, orca, proc, quota, runner, runtimes
 from lead.checks import Check
 from lead.guard import review as guard_review
 from lead.guard.review import safe
@@ -79,7 +79,7 @@ def _worktrees(state):
 
 def _leads(config):
     return [{"name": name, "runtime": ld["runtime"], "model": ld["model"], "plan": ld["plan"],
-             "contained_by": ADAPTERS[ld["runtime"]].contained_by}
+             "contained_by": runtimes.containment(ld, ADAPTERS[ld["runtime"]])}
             for name, ld in sorted(config["leads"].items())]
 
 

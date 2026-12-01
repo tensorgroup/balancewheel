@@ -282,6 +282,17 @@ class RegistryCase(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)["leads"][0]["name"], "la")
 
 
+
+class PerLeadVerification(RegistryCase):
+    def test_native_and_bypass_codex_leads_differ(self):
+        self.config["leads"]["cn"] = {"runtime": "codex", "model": "c", "plan": "pc", "autonomy": "native",
+                                      "autonomy_source": "config"}
+        self.config["leads"]["cb"] = {"runtime": "codex", "model": "c", "plan": "pc", "autonomy": "bypass",
+                                      "autonomy_source": "config"}
+        leads = {l["name"]: l for l in self.build()["leads"]}
+        self.assertEqual((leads["cn"]["contained_by"], leads["cn"]["verified"]), ("self", "not required"))
+        self.assertEqual((leads["cb"]["contained_by"], leads["cb"]["verified"]), ("bw", "pending"))
+
 if __name__ == "__main__":
     unittest.main()
 

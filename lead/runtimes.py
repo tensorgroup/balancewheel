@@ -38,6 +38,34 @@ AUTONOMY_FLAGS = {
 }
 
 
+# Autonomies for which bw, not the runtime, contains a lead whose adapter is self-contained: a Codex
+# bypass lead runs with Codex's own sandbox off, under bw sandbox (Seatbelt does not nest).
+BW_CONTAINED_AUTONOMY = {"codex": {"bypass"}}
+SHELL_LEAD = "shell_lead.sh"
+
+
+def containment(lead, adapter):
+    """How this lead is contained: "bw" (bw sandbox, verified by attack), "self" (the runtime's own
+    sandbox and prompts), or "unknown" (no adapter). Per lead, not per runtime: a Codex `bypass` lead is
+    "bw" while a `native` one is "self". The adapter's own value is the base (tests inject adapters)."""
+    if adapter is None:
+        return "unknown"
+    if (lead and lead.get("autonomy_source", "legacy") != "legacy"
+            and lead.get("autonomy") in BW_CONTAINED_AUTONOMY.get(lead.get("runtime"), ())):
+        return "bw"
+    return adapter.contained_by
+
+
+def deterministic_verify(adapter, lead):
+    """True when the containment attack for this lead runs the shell lead, not a model: it spends no quota,
+    and a refusal cannot happen, so plan caps and the declined-attack retry do not apply."""
+    try:
+        argv = adapter.verify_argv(lead) if adapter and adapter.verify_argv else None
+    except Exception:
+        return False
+    return bool(argv) and os.path.basename(argv[0]) == SHELL_LEAD
+
+
 def autonomy_flags(runtime, lead, client_dir):
     if lead.get("autonomy_source", "legacy") == "legacy":
         return []
