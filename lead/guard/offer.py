@@ -10,7 +10,7 @@ import os
 import random
 
 from ..paths import guarded, read_json, write_json_atomic
-from . import gate, record, review
+from . import any_judge, gate, record, review
 
 FILE = "guard-offer.json"
 DAY_S, WEEK_S = 86400, 7 * 86400
@@ -43,7 +43,7 @@ def record_offer(state, profile, now):
 
 def _offers(config, profile):
     """False when no mark can lead to promotion: a profile pinned shadow, or no judge model."""
-    return gate.pin(config, profile) != "shadow" and bool((config.get("guard") or {}).get("model"))
+    return gate.pin(config, profile) != "shadow" and any_judge(config)
 
 
 def due(config, state, profile, summary, mode, pending, now, needs_marks=False):

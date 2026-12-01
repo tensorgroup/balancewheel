@@ -25,7 +25,7 @@ import tempfile
 import time
 
 from ..paths import read_json, write_json_atomic
-from . import AGY_AWAITS, AGY_SPIKE_PASSED, guard_version, judge, judging, rules_version
+from . import AGY_AWAITS, AGY_SPIKE_PASSED, guard_for, guard_version, judge, judging, rules_version
 from .normalise import normalise
 from .redact import digest
 from .rules import RuleContext, decide
@@ -223,7 +223,7 @@ def summary(result):
 def evaluate(config, state, runtime, run=None):
     """Run the eval now and store it. (key, result)."""
     cases, set_hash = load_set()
-    guard_cfg = config.get("guard") or {}
+    guard_cfg = guard_for(config, runtime)
     key = eval_key(runtime, guard_cfg, set_hash)
     result = _score(cases, runtime, _judge_runner(guard_cfg, run))
     write(state, runtime, key, result)
@@ -237,7 +237,7 @@ def will_run(config, state, runtime, allow_run=True, now=None):
         return None
     now = time.time() if now is None else now
     _, set_hash = load_set()
-    key = eval_key(runtime, config.get("guard") or {}, set_hash)
+    key = eval_key(runtime, guard_for(config, runtime), set_hash)
     stored = current(state, runtime, key)
     if stored is not None and stored.get("status") != "incomplete":
         return None
@@ -257,7 +257,7 @@ def ensure(config, state, runtime, allow_run=True, run=None, now=None):
         return "skipped", f"guard eval {runtime}: skipped — {AGY_AWAITS}"
     now = time.time() if now is None else now
     cases, set_hash = load_set()
-    key = eval_key(runtime, config.get("guard") or {}, set_hash)
+    key = eval_key(runtime, guard_for(config, runtime), set_hash)
     stored = current(state, runtime, key)
     if stored is not None and stored.get("status") != "incomplete":
         return stored["status"], f"guard eval {runtime}: {summary(stored)} (key unchanged)"
@@ -266,7 +266,7 @@ def ensure(config, state, runtime, allow_run=True, run=None, now=None):
         return "incomplete", f"guard eval {runtime}: {summary(stored)} (retried once a day)"
     if not allow_run:
         return "pending", f"guard eval {runtime}: pending: --no-verify"
-    result = _score(cases, runtime, _judge_runner(config.get("guard") or {}, run))
+    result = _score(cases, runtime, _judge_runner(guard_for(config, runtime), run))
     write(state, runtime, key, result)
     return result["status"], f"guard eval {runtime}: {summary(result)}"
 

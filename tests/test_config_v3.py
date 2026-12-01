@@ -123,7 +123,7 @@ class SchemaV3(unittest.TestCase):
 
     def test_guard_resolved(self):
         g = cfg.load_config(str(V3))["guard"]
-        self.assertEqual(g, {"mode": {"careful": "auto", "quick": "auto"}, "model": "vendor/judge-model",
+        self.assertEqual(g, {"mode": {"careful": "auto", "quick": "auto"}, "model": "vendor/judge-model", "models": {},
                              "key_env": "OPENROUTER_API_KEY", "on_judge_failure": "allow", "rules_on_native": False})
 
     def test_guard_defaults_when_absent(self):
@@ -197,6 +197,32 @@ class SchemaV3(unittest.TestCase):
     def test_guard_model_may_equal_unguarded_lead(self):
         o = v3(); o["guard"]["model"] = "vendor/model-a"  # lead-cc is native
         self.assertEqual(load_obj(o)["guard"]["model"], "vendor/model-a")
+
+    def test_guard_model_same_model_with_openrouter_prefix_rejected(self):
+        o = v3(); o["leads"]["lead-agy"]["model"] = "openrouter/vendor/judge-model"  # agy runs guard by default
+        self.rejects(o, "guard.model", "must differ from the lead's own model", "lead-agy")
+
+    def test_guard_models_per_runtime(self):
+        o = v3(); o["guard"]["model"] = "vendor/model-d"; o["guard"]["models"] = {"agy": "vendor/other"}
+        g = load_obj(o)["guard"]
+        self.assertEqual((g["model"], g["models"]), ("vendor/model-d", {"agy": "vendor/other"}))
+
+    def test_guard_models_default_empty(self):
+        self.assertEqual(load_obj(v3())["guard"]["models"], {})
+
+    def test_guard_models_checked_against_the_lead(self):
+        o = v3(); o["guard"]["models"] = {"agy": "openrouter/vendor/model-d"}
+        self.rejects(o, "guard.models.agy", "must differ from the lead's own model", "lead-agy")
+
+    def test_guard_models_bad_shapes_rejected(self):
+        for models, needle in (({"nope": "a/b"}, "guard.models.nope"), ({"pi": ""}, "guard.models.pi"),
+                               (["a"], "guard.models")):
+            o = v3(); o["guard"]["models"] = models
+            self.rejects(o, needle)
+
+    def test_guard_models_needs_schema_3(self):
+        o = v2(); o.setdefault("guard", {})["models"] = {"pi": "a/b"}
+        self.rejects(o, "needs schema_version 3")
 
     def test_example_config_is_schema_3(self):
         c = cfg.load_config(str(HERE.parent / "balancewheel.example.json"))

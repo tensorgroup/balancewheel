@@ -26,7 +26,7 @@ V3_TOP_KEYS = {"guard", "triage", "improve", "inbox", "task_worktrees", "panel",
 CANVASES = {"terminal", "orca", "ghostty"}
 V3_LEAD_KEYS = {"autonomy"}
 V3_PROFILE_KEYS = {"protected_branches", "deploy_commands"}
-GUARD_KEYS = {"mode", "model", "key_env", "on_judge_failure", "rules_on_native"}
+GUARD_KEYS = {"mode", "model", "models", "key_env", "on_judge_failure", "rules_on_native"}
 GUARD_MODES = {"shadow", "auto", "acting"}
 JUDGE_FAILURES = {"allow", "ask"}
 INBOX_DEFAULTS = {"stale_hours": 24}  # `bw inbox` marks an open ask older than this "maybe stale"; 0: never
@@ -367,6 +367,14 @@ def _validate_profiles(obj, leads, seats, version=2):
     return out
 
 
+def same_model(a, b):
+    """Two model ids name one model: OpenRouter's `openrouter/` prefix (pi's form) does not count."""
+    def bare(m):
+        m = m.strip().lower()
+        return m[len("openrouter/"):] if m.startswith("openrouter/") else m
+    return bare(a) == bare(b)
+
+
 def _validate_guard(obj, profiles, leads, version):
     given = obj.get("guard", {})
     _expect(isinstance(given, dict), "guard: must be an object")
@@ -385,9 +393,17 @@ def _validate_guard(obj, profiles, leads, version):
     model = given.get("model")
     if model is not None:
         _expect(isinstance(model, str) and model.strip(), "guard.model: must be a non-empty string")
-        for name, ld in leads.items():
-            _expect(not (ld["autonomy"] == "guard" and ld["model"] == model),
-                    f"guard.model: must differ from the lead's own model (lead {_k(name)})")
+    models = given.get("models", {})
+    _expect(version >= 3 or "models" not in given, "guard.models: needs schema_version 3")
+    _expect(isinstance(models, dict), "guard.models: must be an object (runtime -> model id)")
+    for rt, m in models.items():
+        _expect(_in(rt, RUNTIMES), f"guard.models.{_k(rt)}: unknown runtime; valid: {sorted(RUNTIMES)}")
+        _expect(isinstance(m, str) and m.strip(), f"guard.models.{_k(rt)}: must be a non-empty string")
+    for name, ld in leads.items():
+        judge = models.get(ld["runtime"]) or model
+        where = f"guard.models.{_k(ld['runtime'])}" if ld["runtime"] in models else "guard.model"
+        _expect(not (ld["autonomy"] == "guard" and judge and same_model(ld["model"], judge)),
+                f"{where}: must differ from the lead's own model (lead {_k(name)})")
     key_env = given.get("key_env", "OPENROUTER_API_KEY")
     _expect(isinstance(key_env, str) and key_env.strip(), "guard.key_env: must be a non-empty string")
     # Deprecated and inert: every judge failure records and applies the rules' own decision. It is still
@@ -397,7 +413,8 @@ def _validate_guard(obj, profiles, leads, version):
     rules = given.get("rules_on_native", False)
     _expect(isinstance(rules, bool), "guard.rules_on_native: must be true or false")
     _expect(not rules, "guard.rules_on_native: not built yet")
-    return {"mode": mode, "model": model, "key_env": key_env, "on_judge_failure": failure, "rules_on_native": False}
+    return {"mode": mode, "model": model, "models": dict(models), "key_env": key_env, "on_judge_failure": failure,
+            "rules_on_native": False}
 
 
 def _validate_triage(obj, profiles):

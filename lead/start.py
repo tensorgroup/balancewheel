@@ -63,7 +63,7 @@ from .progress import Progress
 from .projects import NotARepository, refuse_inside, resolve_project
 from .rotation import Decision, decide
 from .startout import BAD, INFO, OK, Report
-from .guard import evaluate, gate, interactive, offer
+from .guard import any_judge, evaluate, gate, interactive, judge_model, offer
 from seats import verify as seat_verify
 
 PASSED_ENV = ("BALANCEWHEEL_CONFIG", "BW_STATE_DIR")
@@ -774,9 +774,11 @@ def _guard_evals(config, runtimes, state, verify, run, rep, profile=None, progre
     judge model, or a profile pinned shadow, nothing can promote: no eval runs and no line prints.
     Returns [(runtime, status)] for the evals that ran."""
     results = []
-    if not (config.get("guard") or {}).get("model") or (profile and gate.pin(config, profile) == "shadow"):
+    if not any_judge(config) or (profile and gate.pin(config, profile) == "shadow"):
         return results
     for rt in runtimes:
+        if not judge_model(config, rt):
+            continue
         if not any(kind == "guard" for kind, _ in verifymod.items_for_runtime(config, rt)):
             continue
         try:

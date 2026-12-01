@@ -34,3 +34,23 @@ def guard_version(directory=None):
     with os.scandir(d) as it:
         names = sorted(e.name for e in it if e.is_file() and not e.name.endswith(".pyc"))
     return _hash(d, names)
+
+
+def judge_model(config, runtime):
+    """The judge for a runtime: `guard.models[runtime]`, else `guard.model`, else None. The evidence key is
+    per runtime, so the judge is too: a lead must not be judged by its own model."""
+    g = (config or {}).get("guard") or {}
+    return (g.get("models") or {}).get(runtime) or g.get("model")
+
+
+def guard_for(config, runtime):
+    """The guard config with `model` resolved for one runtime (a copy)."""
+    g = dict((config or {}).get("guard") or {})
+    g["model"] = judge_model(config, runtime)
+    return g
+
+
+def any_judge(config):
+    """True when some runtime has a judge."""
+    g = (config or {}).get("guard") or {}
+    return bool(g.get("model") or any((g.get("models") or {}).values()))
