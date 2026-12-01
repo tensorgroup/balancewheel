@@ -54,10 +54,13 @@ def containment(lead, adapter):
     "bw" while a `native` one is "self". The adapter's own value is the base (tests inject adapters)."""
     if adapter is None:
         return "unknown"
-    if (lead and lead.get("autonomy_source", "legacy") != "legacy"
-            and lead.get("autonomy") in BW_CONTAINED_AUTONOMY.get(lead.get("runtime"), ())):
-        return "bw"
-    return adapter.contained_by
+    return "bw" if bypass_by_bw(lead) else adapter.contained_by
+
+
+def bypass_by_bw(lead):
+    """True for a lead whose autonomy moves it under bw sandbox though its runtime is self-contained."""
+    return bool(lead and lead.get("autonomy_source", "legacy") != "legacy"
+                and lead.get("autonomy") in BW_CONTAINED_AUTONOMY.get(lead.get("runtime"), ()))
 
 
 def deterministic_verify(adapter, lead):
@@ -95,7 +98,7 @@ CODEX_PROJECT_CODE = [".codex/config.toml", ".codex/hooks.json", ".codex/skills"
 
 
 def _codex_bypass(lead):
-    return containment(lead, ADAPTERS["codex"]) == "bw" if "ADAPTERS" in globals() else False
+    return bypass_by_bw(lead) and lead.get("runtime") == "codex"
 
 
 def _codex_env(state):
