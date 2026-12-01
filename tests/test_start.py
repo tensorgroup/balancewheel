@@ -1806,11 +1806,16 @@ class TaskWorktreeStartTest(StartBase):
         tgit(self.repo, "fetch", "-q")
 
     def test_sweep_runs_and_skips_target(self):
+        from lead import inbox
         a, b = self.make(), self.make()
         self.merge(a, "a")
         self.merge(b, "b")
+        inbox.ask(self.state, "k" * 12, b["path"], "la", "s1", "q?", "abcd0001")
+        inbox.ask(self.state, "k" * 12, a["path"], "la", "s1", "q?", "abcd0002")
         code, out = self.start(FakeRun(), path=a["path"], verify=False, update=False)
         self.assertEqual(code, 0, out)
+        st = {i["id"]: i["status"] for i in inbox.load(self.state)["items"]}  # the sweep removed b, then expire ran
+        self.assertEqual(st, {"abcd0001": "withdrawn", "abcd0002": "open"})
         self.assertIn(f"removed task worktree {tw.tilde(b['path'])} (bw/{b['id']} merged)", out)
         self.assertTrue(os.path.isdir(a["path"]))
         self.assertFalse(os.path.exists(b["path"]))

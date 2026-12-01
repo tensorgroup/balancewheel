@@ -50,6 +50,7 @@ RECEIPT_HEADER = "@session decided"
 NOTE_HEADER = "@improve"  # a lead's note for `bw improve`, not a question
 WITHDRAW_HEADER = "@withdraw"  # a lead closes its own open ask
 WITHDRAW_REFS = 20       # ask refs read from one withdraw file
+WITHDRAWS_PER_DRAIN = 20  # withdraw files applied in one drain; the rest wait for the next drain
 NO_REASON = "no reason given"
 DECISION_TEXT = ("bw decided this without the user: go with your recommendation. This is not the user's answer "
                  "and not permission for anything you would otherwise have to ask for.")
@@ -91,9 +92,12 @@ def load(state):
             items.append(item)
             by_id.setdefault(item.get("id"), item)
     for e in events:
+        if not isinstance(e.get("ask_id"), str):
+            e = dict(e, ask_id=None)
         if e["type"] == "triage" and e.get("ask_id") in by_id:
             by_id[e["ask_id"]]["triage"] = {"verdict": e.get("verdict"), "scores": e.get("scores")}
-        if e["type"] == "withdraw" and by_id.get(e.get("ask_id"), {}).get("status") == "open":
+        target = by_id.get(e.get("ask_id")) or {}
+        if e["type"] == "withdraw" and target.get("type") == "ask" and target.get("status") == "open":
             by_id[e["ask_id"]].update(status="withdrawn", withdrawn={
                 "id": e.get("id"), "ts": e.get("ts"), "from": e.get("from"), "reason": e.get("reason")})
         if e["type"] != "answer":
@@ -154,7 +158,8 @@ def handoff_items(state, worktree_key):
     at most HANDOFF_ITEM_CHARS each, then a count of the rest. Asks accumulate across sessions and
     the handoff can travel on argv, so this is bounded whatever the lead wrote."""
     items = open_items(state, worktree_key)
-    lines = [first_line(i.get("text", ""), HANDOFF_ITEM_CHARS) for i in items[:HANDOFF_ITEMS]]
+    lines = [f"[{safe(i.get('id'))}] " + first_line(i.get("text", ""), HANDOFF_ITEM_CHARS - 11)
+             for i in items[:HANDOFF_ITEMS]]  # the id lets a successor lead withdraw an inherited ask
     if len(items) > HANDOFF_ITEMS:
         lines.append(f"{len(items) - HANDOFF_ITEMS} more — run `bw inbox --project`")
     return lines
@@ -236,36 +241,86 @@ def note_verdict(state, item_id, verdict, scores, now=None):
 
 def withdraw(state, item_id, frm, reason, project=None, by=None, now=None) -> Optional[dict]:
     """Close an open ask as withdrawn; None when it is not an open ask (of `project`, when given)."""
+    recs = withdraw_many(state, [item_id], frm, reason, project=project, by=by, now=now)
+    return recs[0] if recs else None
+
+
+def withdraw_many(state, item_ids, frm, reason, project=None, by=None, now=None) -> list:
+    """Withdraw each id that is an open ask (of `project`, when given), under one lock and one load."""
     with store.locked(path(state)):
         items = load(state)["items"]
-        item = next((i for i in items if i.get("id") == item_id), None)
-        if item is None or item["type"] != "ask" or item["status"] != "open" or \
-                (project is not None and item.get("project") != project):
-            return None
-        rec = {"type": "withdraw", "id": _new_id(items), "ask_id": item_id,
-               "ts": time.time() if now is None else now, "from": frm, "reason": reason}
-        if by is not None:
-            rec["by"] = by
-        _append(state, rec)
-        return rec
+        by_id = {i.get("id"): i for i in items if i["type"] == "ask"}
+        out = []
+        for item_id in dict.fromkeys(item_ids):
+            item = by_id.get(item_id)
+            if item is None or item["status"] != "open" or (project is not None and item.get("project") != project):
+                continue
+            rec = {"type": "withdraw", "id": _new_id(items + out), "ask_id": item_id,
+                   "ts": time.time() if now is None else now, "from": frm,
+                   "project": item.get("project"), "reason": reason(item) if callable(reason) else reason}
+            if by is not None:
+                rec["by"] = by
+            _append(state, rec)
+            out.append(rec)
+        return out
 
 
 def _gone(worktree):
-    """True when the worktree folder is gone and its parent is there, so an unmounted volume never counts."""
+    """True when the worktree folder is gone. A file at its path counts; otherwise nothing may be there
+    (proven by "not found", never by another error) and the folder above it must be a folder that is not
+    empty, or, for a task worktree `<main>.bw/<ID>` whose `<main>.bw/` is gone too, `<main>` must be a folder. An unmounted volume
+    looks like a missing or empty folder above, so it never counts. Limit: a worktree at a volume's own
+    root has a folder above it that stays."""
     if not isinstance(worktree, str) or not os.path.isabs(worktree):
         return False
-    return not os.path.lexists(worktree) and os.path.isdir(os.path.dirname(worktree.rstrip(os.sep)))
+    try:
+        return not stat.S_ISDIR(os.lstat(worktree).st_mode)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    parent = os.path.dirname(worktree.rstrip(os.sep))
+    if _full_dir(parent):
+        return True
+    name = os.path.basename(parent)
+    return (name.endswith(".bw") and len(name) > len(".bw") and _missing(parent)
+            and _is_dir(os.path.join(os.path.dirname(parent), name[:-len(".bw")])))
+
+
+def _is_dir(p):
+    try:
+        return stat.S_ISDIR(os.lstat(p).st_mode)
+    except OSError:
+        return False
+
+
+def _missing(p):
+    try:
+        os.lstat(p)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _full_dir(p):
+    """A real folder (not a link) with at least one entry."""
+    if not _is_dir(p):
+        return False
+    try:
+        with os.scandir(p) as it:
+            return next(it, None) is not None
+    except OSError:
+        return False
 
 
 def expire(state, now=None) -> list:
     """Withdraw, from bw, every open ask whose worktree folder no longer exists; the withdraw records."""
-    out = []
-    for i in open_items(state):
-        if i["type"] == "ask" and _gone(i.get("worktree")):
-            rec = withdraw(state, i["id"], "bw", f"its worktree {i['worktree']} no longer exists", now=now)
-            if rec is not None:
-                out.append(rec)
-    return out
+    gone = [i["id"] for i in open_items(state) if i["type"] == "ask" and _gone(i.get("worktree"))]
+    if not gone:
+        return []
+    return withdraw_many(state, gone, "bw", lambda i: f"its worktree {i['worktree']} no longer exists", now=now)
 
 
 def stale(item, now, hours):
@@ -277,22 +332,34 @@ def stale(item, now, hours):
 
 def _withdraw_file(data):
     """(refs, reason) from a withdraw file."""
-    text = data.decode("utf-8", errors="replace").strip()[len(WITHDRAW_HEADER):]
+    text = data.decode("utf-8", errors="replace").strip()[len(WITHDRAW_HEADER):]  # caller checked _is_withdraw
     head, _, rest = text.partition("\n")
     refs = [r for r in head.split() if r][:WITHDRAW_REFS]
     reason = rest.strip()[:TEXT_LIMIT] or NO_REASON
     return refs, reason
 
 
-def _apply_withdraws(state, worktree_key, frm, session_id, files):
-    """Withdraw the open asks of this worktree that each file names by id or by file name."""
-    for refs, reason in files:
-        mine = [i for i in open_items(state, worktree_key) if i["type"] == "ask"]
-        for ref in refs:
-            stem = ref[:-len(".ask")] if ref.endswith(".ask") else ref
-            for i in mine:
-                if i.get("id") == stem or i.get("file") == stem:
-                    withdraw(state, i["id"], "lead", reason, project=worktree_key, by=frm)
+def _is_withdraw(data):
+    """The whole `@withdraw` word, then a space or a line end: `@withdrawal plan?` stays a question."""
+    head = data.lstrip()
+    return head.startswith(WITHDRAW_HEADER.encode()) and head[len(WITHDRAW_HEADER):][:1] in (b"", b" ", b"\t", b"\r", b"\n")
+
+
+def _targets(state, worktree_key, refs):
+    """The ids of this worktree's open asks that `refs` name: an id names that ask; otherwise a file
+    name (with or without `.ask`, compared as stored) names the newest open ask published under it."""
+    mine = [i for i in open_items(state, worktree_key) if i["type"] == "ask"]
+    ids = {i.get("id") for i in mine}
+    out = []
+    for ref in refs:
+        stem = ref[:-len(".ask")] if ref.endswith(".ask") else ref
+        if stem in ids:
+            out.append(stem)
+            continue
+        named = [i for i in mine if i.get("file") == stem[:NAME_CHARS]]
+        if named:
+            out.append(named[-1]["id"])
+    return out
 
 
 def decided(item):
@@ -415,6 +482,7 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                    and i.get("source") != "session")  # a pop-up's receipt must not use up real asks
         used += sum(1 for n in notes(state) if n.get("session_id") == session_id)
         dropped, dirs, failed, withdraws = 0, [], [], []
+        closed = set()
         for name in names:
             try:
                 st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
@@ -424,23 +492,19 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                 if not stat.S_ISREG(st.st_mode):
                     os.unlink(name, dir_fd=dfd)
                     continue
+                data = read_at(dfd, name)
+                if data is not None and _is_withdraw(data):  # not an ask: the ask limit never blocks it
+                    withdraws.append(name)
+                    continue
                 if used >= MAX_ASKS_PER_SESSION:
                     os.unlink(name, dir_fd=dfd)
                     dropped += 1
                     continue
-                data = read_at(dfd, name)
                 if data is not None and data.lstrip().startswith(NOTE_HEADER.encode()):
                     text = data.decode("utf-8", errors="replace").strip()[len(NOTE_HEADER):].strip()[:TEXT_LIMIT]
                     if text:
                         item_id = hashlib.sha1(name.encode("utf-8", errors="surrogateescape") + data).hexdigest()[:8]
                         note(state, worktree_key, worktree, frm, session_id, text, item_id)
-                        used += 1
-                    os.unlink(name, dir_fd=dfd)
-                    continue
-                if data is not None and data.lstrip().startswith(WITHDRAW_HEADER.encode()):
-                    refs, reason = _withdraw_file(data)
-                    if refs:
-                        withdraws.append((refs, reason))
                         used += 1
                     os.unlink(name, dir_fd=dfd)
                     continue
@@ -461,10 +525,21 @@ def ingest(state, worktree_key, worktree, frm, session_id, receipts=False):
                 os.unlink(name, dir_fd=dfd)
             except OSError as e:
                 failed.append(f"{name}: {type(e).__name__}")
-        try:
-            _apply_withdraws(state, worktree_key, frm, session_id, withdraws)
-        except OSError as e:
-            failed.append(f"withdraw: {type(e).__name__}")
+        # After the asks, so an ask and its withdraw can come in one drain. A file is deleted only
+        # after its withdraw is recorded: a failed write leaves it for the next drain.
+        for name in withdraws[:WITHDRAWS_PER_DRAIN]:
+            try:
+                data = read_at(dfd, name)
+                if data is not None and _is_withdraw(data):
+                    refs, reason = _withdraw_file(data)
+                    recs = withdraw_many(state, _targets(state, worktree_key, refs), "lead", reason,
+                                         project=worktree_key, by=frm)
+                    closed.update(r["ask_id"] for r in recs)
+                os.unlink(name, dir_fd=dfd)
+            except OSError as e:
+                failed.append(f"{name}: {type(e).__name__}")
+                break
+        records = [r for r in records if r["id"] not in closed]  # withdrawn already: never announce or triage it
         if dropped:
             problems.append(f"{dropped} ask(s) over this session's limit of {MAX_ASKS_PER_SESSION} were deleted unread")
         if failed:

@@ -514,9 +514,15 @@ once for each bw-contained lead runtime.
   publishes a file the same way as an ask, with `@withdraw` and the ask's file name (or its id) on
   the first line and a short reason after. The lead protocol tells a lead to do this when it learns
   the answer another way or its task ends, at each task boundary and before its session ends. bw
-  closes only an open ask of the same worktree. (2) bw expires it: at `bw start` and `bw inbox`,
+  closes only an open ask of the same worktree. An id names that ask; a file name names the newest
+  open ask published under it. bw applies at most 20 withdraw files per drain (the rest wait), and
+  they never count toward the 50 asks of a session. A handoff lists each open ask with its id, so
+  a successor lead can withdraw an inherited ask. (2) bw expires it: at `bw start` and `bw inbox`,
   an open ask whose worktree folder is gone (a removed task worktree, a deleted folder) closes as
-  withdrawn by bw. A folder whose parent folder is also gone (an unmounted volume) does not count.
+  withdrawn by bw. The folder above must be a folder that is not empty (or, for a task worktree,
+  the main worktree must still be there). So an unmounted volume, whose mount point is missing or
+  empty, does not count, and neither does a permission error. One limit: a worktree at a volume's
+  own root expires when that volume is unmounted.
   bw does not expire an ask because its lead stopped: the next lead in that worktree gets the
   open asks in its handoff. Both stay in `inbox.jsonl` as `withdraw` events, and `bw inbox --all`
   shows each with its reason. A user answer to a withdrawn ask still counts. `bw inbox` marks an

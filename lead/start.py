@@ -500,7 +500,7 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     swept = [] if cwd_skip is None else taskworktree.sweep(state, project, run, now, config,
                                                            {project.worktree, target.worktree} | cwd_skip)
     try:  # asks whose worktree is gone (a removed task worktree, a deleted folder) close as withdrawn
-        inbox.expire(state)
+        inbox.expire(state, now=now)
     except OSError:
         pass
 

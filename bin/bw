@@ -283,6 +283,10 @@ def cmd_inbox(a, config, state):
         return 2
     try:
         expired = inbox.expire(state)
+    except OSError:  # the inbox cannot be written: still list it
+        expired = []
+    expired = [r for r in expired if project is None or r.get("project") == project]
+    try:
         loaded = inbox.load(state)
     except OSError as e:
         print(f"bw: the inbox could not be read ({type(e).__name__}): {inbox.path(state)}", file=sys.stderr)
