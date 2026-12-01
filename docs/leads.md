@@ -1,6 +1,8 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-11-30 (later): `bw start <lead>` starts a named lead for this start only (`bw lead --use X --once`);
+*Updated 2026-11-30 (last): `bw start` also asks on a main checkout with no lead, so a lead starts in a task
+worktree ("Second tasks and task worktrees"); the lead protocol no longer has a lead make a worktree under
+`.claude/worktrees/` ("Where a lead works"). Updated 2026-11-30 (later): `bw start <lead>` starts a named lead for this start only (`bw lead --use X --once`);
 the lead protocol says where to work (a small fix on the checked-out branch, other work in a worktree under
 `.claude/worktrees/`); `bw setup instructions` copies your user instructions into each lead runtime's own file
 ("One set of instructions for every lead" under "Start leading"). Updated 2026-11-30: stale asks (later: quoted file names and volume-root worktrees) (a lead withdraws its own ask, bw expires an ask whose worktree is gone, `bw inbox` marks old asks; "Stale asks" under the inbox). Updated 2026-11-29: a second task in a new task worktree ("Second tasks and task worktrees" under `bw start`); later that day, the final review's safety rules (new keep reasons, a re-scan before the remove, admin dirs left to git, `gh --repo`) and the new exit message. Updated 2026-11-28: `bw seat login kimi` defaults to `--region global` (kimi.ai). Updated 2026-11-27: `canvas: "ghostty"` (a Ghostty tab instead of a Terminal tab); a Claude Code lead gets the
@@ -322,10 +324,29 @@ once for each bw-contained lead runtime.
   **Second tasks and task worktrees (since 2026-11-29).** Two leads must not work in one
   checkout. They would edit the same files and share one git index. Two worktrees of one
   repository are separate, so bw makes a second worktree for a second task.
-  - **Who gets the question.** Only a person at a terminal. The target worktree must already
-    have a running lead. Stdin and stdout must be terminals, `bw start` must own the terminal
-    (not a job started with `&`), and `BW_SESSION` must not be set. In every other case,
-    `bw start` prints the holder line and `not opening another`, and runs the checks, as before.
+  - **Who gets the question.** Only a person at a terminal. Stdin and stdout must be terminals,
+    `bw start` must own the terminal (not a job started with `&`), and `BW_SESSION` must not be
+    set. The target must already have a running lead, or (since 2026-11-30) be the main checkout
+    with no lead (below). In every other case with a running lead, `bw start` prints the holder
+    line and `not opening another`, and runs the checks, as before.
+  - **A main checkout with no lead (since 2026-11-30).** bw asks before the lead starts, so every
+    lead runtime (Codex included) starts in the worktree that bw's lock, panels, and handoffs
+    name. On the default branch, Enter makes a new task worktree and `h` works here:
+
+    ```
+      · ~/code/library is on main
+        [Enter] start a new task in a new worktree (from main)
+        [h]     work here (a quick, small fix)
+        [c]     just run the checks
+    ```
+
+    On another branch, Enter works here (`[Enter] work here (on feat/x)`) and `n` makes a task
+    worktree. On a detached `HEAD`, Enter works here. Idle task worktrees are listed as numbers,
+    as below. `c`, any other answer, and end of input only run the checks (`just running the
+    checks`). A linked worktree with no lead (a task worktree, or one you made) gets no question.
+    A repository with no default branch and no idle task worktree gets no question either; the
+    lead starts here. `--dry-run` prints `would offer a new task: git worktree add …` or
+    `would ask; Enter works here (on <branch>)`.
   - **The question.** `bw start` prints the holder line and the choices, before any slow step.
     Enter makes a new task worktree. A number resumes an idle task worktree. `c` only runs the
     checks. Any other answer takes `c`. End of input also takes `c`; it is never Enter. bw discards
@@ -675,13 +696,13 @@ during the session hands over to the next lead.
 
 ## Where a lead works
 
-The lead protocol tells every lead: make a quick, small fix on the branch that is checked out; for any other
-change, add a worktree on a new branch under `.claude/worktrees/<name>` at the top of the checkout and work
-there; never create or switch branches in the checkout bw started it in. A lead already in a linked worktree
-(a bw task worktree, for one; `git rev-parse --path-format=absolute --git-dir --git-common-dir` prints two
-different paths) works where it is. bw's lock, panels, and handoffs still name the checkout bw started the
-lead in, not the worktree the lead made. A lead that bw contains (pi, Kimi) cannot write
-`.git/worktrees`, so git refuses; that lead asks you, and recommends a bw task worktree.
+`bw start` makes the worktree before the lead starts (see "Second tasks and task worktrees"). The lead
+protocol tells every lead: in a linked worktree (a bw task worktree, for one; `git rev-parse
+--path-format=absolute --git-dir --git-common-dir` prints two different paths), work on its branch. In the
+main checkout, make only a quick, small fix on the branch that is checked out, and create no branch or
+worktree. For any other change, the lead asks you to run `bw start` and press Enter for a new task worktree.
+Until 2026-11-30 a lead made its own worktree under `.claude/worktrees/`; then bw's lock, panels, and
+handoffs named the main checkout, not the folder with the edits. Worktrees made that way stay yours.
 
 ## One set of instructions for every lead
 
