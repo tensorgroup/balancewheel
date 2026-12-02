@@ -97,45 +97,61 @@ def resolve_project(cwd, config, run=proc.run):
 
 
 def _inside(path, root):
-    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+    if path == root or path.startswith(root.rstrip(os.sep) + os.sep):
+        return True
+    if not os.path.exists(root):
+        return False
+    cur = path
+    while True:
+        try:
+            if os.path.exists(cur) and os.path.samefile(cur, root):
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
 
 
-def _git_common_dir(path) -> Optional[str]:
-    """The git common dir of the checkout holding `path`, read from `.git` with no subprocess."""
+def _git_common_dir(path):
+    """`(common_dir, error)` for the checkout holding `path`, read from `.git` with no subprocess.
+    Returns `(None, None)` when `path` is outside any git checkout, and `(None, reason)` when
+    `.git` metadata exists but cannot be read or parsed (so callers fail closed)."""
     cur = os.path.realpath(path)
     if not os.path.isdir(cur):
         cur = os.path.dirname(cur)
     while True:
         dot = os.path.join(cur, ".git")
-        if os.path.isdir(dot):
-            return os.path.realpath(dot)
-        if os.path.isfile(dot):
-            try:
-                with open(dot, "r", encoding="utf-8") as f:
-                    line = f.readline().strip()
-            except OSError:
-                return None
-            if not line.startswith("gitdir:"):
-                return None
-            gitdir = line[len("gitdir:"):].strip()
-            if not gitdir:
-                return None
-            if not os.path.isabs(gitdir):
-                gitdir = os.path.join(cur, gitdir)
-            gitdir = os.path.realpath(gitdir)
+        if os.path.exists(dot) or os.path.islink(dot):
+            if os.path.isdir(dot):
+                gitdir = os.path.realpath(dot)
+            else:
+                try:
+                    with open(dot, "r", encoding="utf-8") as f:
+                        line = f.readline().strip()
+                except OSError as e:
+                    return None, f"could not read {dot}: {e}"
+                if not line.startswith("gitdir:"):
+                    return None, f"unrecognized git metadata at {dot}"
+                raw = line[len("gitdir:"):].strip()
+                if not raw:
+                    return None, f"empty gitdir at {dot}"
+                gitdir = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(cur, raw))
             commondir = os.path.join(gitdir, "commondir")
-            if os.path.isfile(commondir):
+            if os.path.exists(commondir) or os.path.islink(commondir):
                 try:
                     with open(commondir, "r", encoding="utf-8") as f:
                         rel = f.readline().strip()
-                except OSError:
-                    return None
-                if rel:
-                    return os.path.realpath(rel if os.path.isabs(rel) else os.path.join(gitdir, rel))
-            return gitdir
+                except OSError as e:
+                    return None, f"could not read {commondir}: {e}"
+                if not rel:
+                    return None, f"empty commondir at {commondir}"
+                return os.path.realpath(rel if os.path.isabs(rel) else os.path.join(gitdir, rel)), None
+            return gitdir, None
         parent = os.path.dirname(cur)
         if parent == cur:
-            return None
+            return None, None
         cur = parent
 
 
@@ -157,7 +173,10 @@ def refuse_inside(project, bw_path, config_path=None) -> Optional[str]:
                 return f"refusing: {what} ({real}) lies inside {root}; {why}"
     if bw_path:
         real = os.path.realpath(bw_path)
-        bw_common = _git_common_dir(real)
+        bw_common, meta_err = _git_common_dir(real)
+        if meta_err:
+            return (f"refusing: bw ({real}) has unreadable git metadata ({meta_err}); "
+                    f"cannot verify that bw is outside {project.worktree}")
         if bw_common:
             for root in (project.worktree, project.common_dir):
                 if _inside(bw_common, os.path.realpath(root)):

@@ -618,7 +618,7 @@ class StartCase(StartBase):
         code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True, dry_run=True)
         self.assertEqual(code, 0, out)
         self.assertIn(f"would update bw: git -C {install} merge --ff-only --quiet '@{{u}}'", out)
-        self.assertIn(f"then git -C {install} fetch --quiet --no-write-fetch-head in the background", out)
+        self.assertIn(f"then git -C {install} fetch --quiet --no-write-fetch-head --atomic in the background", out)
         self.assertFalse((install / "b").exists())
 
     def test_refuses_linked_worktree_of_bw_install(self):

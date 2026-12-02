@@ -1,14 +1,17 @@
 """selfupdate.py — bw updates its own checkout at `bw start`, with no wait for the network.
 
 `bw start` fast-forwards the checkout to what the last fetch brought (`git merge --ff-only @{u}`, local
-and quick), then starts `git fetch --no-write-fetch-head` in a detached child for the next start. So a
-pushed version runs from the first `bw start` after a successful fetch completes; a `git pull` in the
-clone applies it at once. A failed background fetch is recorded in `bw-fetch.err` next to the lock and
-reported on the next `bw start`. It moves only to commits already pushed to the branch's upstream, and
-never touches a checkout with local changes (tracked files; untracked ones do not count), a detached
-HEAD, or one with no upstream: it says why and goes on. When HEAD moved cleanly, `bw start` starts again
-once on the new code (RESTARTED_ENV). `updates.self_update: false` or `--no-self-update` turns it off.
+and quick), then starts `git fetch --no-write-fetch-head --atomic` in a detached child for the next
+start. So a pushed version runs from the first `bw start` after a successful fetch completes; a `git
+pull` in the clone applies it at once. A failed background fetch is recorded in `bw-fetch.err` in the
+checkout's git directory and reported on the next `bw start`. An interrupted merge is recorded in
+`bw-merge.incomplete` until the checkout is clean again. It moves only to commits already pushed to the
+branch's upstream, and never touches a checkout with local changes (tracked files; untracked ones do not
+count), a detached HEAD, or one with no upstream: it says why and goes on. When HEAD moved cleanly,
+`bw start` starts again once on the new code (RESTARTED_ENV). `updates.self_update: false` or
+`--no-self-update` turns it off.
 """
+import errno
 import fcntl
 import os
 import subprocess
@@ -22,6 +25,7 @@ GIT_TIMEOUT_S = 10
 RESTARTED_ENV = "BW_SELF_UPDATED"  # "<before> <after>" in the restarted bw start; never passed on to a lead
 FETCH_LOCK = "bw-fetch.lock"
 FETCH_ERR = "bw-fetch.err"
+MERGE_INCOMPLETE = "bw-merge.incomplete"
 
 # state: updated, current, skipped, failed, incomplete
 Result = namedtuple("Result", "state before after detail fetch_error spawn_error", defaults=("", ""))
@@ -32,43 +36,41 @@ def merge_argv(root):
 
 
 def fetch_argv(root):
-    return ["git", "-C", root, "fetch", "--quiet", "--no-write-fetch-head"]
+    return ["git", "-C", root, "fetch", "--quiet", "--no-write-fetch-head", "--atomic"]
 
 
-def _common_dir(root, run=proc.run, environ=None):
-    """The clone's git common directory (`.git` is a file in a linked worktree)."""
-    r = run(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"], GIT_TIMEOUT_S,
-            env=git_env(environ))
-    if r.rc != 0 or r.timed_out or not r.out.strip():
-        return None
-    return r.out.strip()
+def _git_dirs(root, run=proc.run, environ=None):
+    """`(git_dir, common_dir)` for `root` (different in a linked worktree), or `(None, None)`."""
+    r = run(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+            GIT_TIMEOUT_S, env=git_env(environ))
+    if r.rc != 0 or r.timed_out:
+        return None, None
+    lines = [ln.strip() for ln in r.out.splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return None, None
+    return lines[0], lines[1]
 
 
 def _lock_path(root, run=proc.run, environ=None):
-    """`bw-fetch.lock` in the clone's git directory (`.git` is a file in a linked worktree)."""
-    common = _common_dir(root, run, environ)
+    """`bw-fetch.lock` in the clone's git common directory (`.git` is a file in a linked worktree)."""
+    _, common = _git_dirs(root, run, environ)
     return os.path.join(common, FETCH_LOCK) if common else None
 
 
-def _err_path(common):
-    return os.path.join(common, FETCH_ERR) if common else None
-
-
-def _read_fetch_error(common) -> str:
-    path = _err_path(common)
-    if not path:
+def _read_note(directory, name) -> str:
+    if not directory:
         return ""
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(os.path.join(directory, name), "r", encoding="utf-8") as f:
             return f.readline().strip()
     except OSError:
         return ""
 
 
-def _write_fetch_error(common, text):
-    path = _err_path(common)
-    if not path:
+def _write_note(directory, name, text):
+    if not directory:
         return
+    path = os.path.join(directory, name)
     if not text:
         try:
             os.unlink(path)
@@ -89,27 +91,30 @@ def _write_fetch_error(common, text):
 
 def fetch(root, run=proc.run, environ=None):
     """The fetch for the next start, with its timeout; skipped while another one holds the lock.
-    Records a failure in `bw-fetch.err` next to the lock and clears it when a fetch passes."""
-    common = _common_dir(root, run, environ)
-    path = os.path.join(common, FETCH_LOCK) if common else None
+    Records a failure in `bw-fetch.err` in this checkout's git dir and clears it when a fetch passes."""
+    git_dir, common = _git_dirs(root, run, environ)
+    if not git_dir or not common:
+        return None
+    lock_path = os.path.join(common, FETCH_LOCK)
     try:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600) if path else None
-    except OSError:
-        fd = None
-    if fd is None:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        _write_note(git_dir, FETCH_ERR, f"could not open fetch lock: {e}")
         return None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                _write_note(git_dir, FETCH_ERR, f"could not lock fetch: {e}")
             return None
         r = run(fetch_argv(root), PULL_TIMEOUT_S, env=git_env(environ))
         if r.timed_out:
-            _write_fetch_error(common, f"git fetch gave no result after {PULL_TIMEOUT_S} s")
+            _write_note(git_dir, FETCH_ERR, f"git fetch gave no result after {PULL_TIMEOUT_S} s")
         elif r.rc != 0:
-            _write_fetch_error(common, _reason(r, cmd="git fetch"))
+            _write_note(git_dir, FETCH_ERR, _reason(r, cmd="git fetch"))
         else:
-            _write_fetch_error(common, "")
+            _write_note(git_dir, FETCH_ERR, "")
         return r
     finally:
         os.close(fd)
@@ -147,6 +152,10 @@ def _reason(r, cmd="git merge"):
     return text
 
 
+def _is_locked(git_dir) -> bool:
+    return bool(git_dir) and os.path.exists(os.path.join(git_dir, "index.lock"))
+
+
 def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
     """Fast-forward to the last fetch, then `spawn` the next fetch (not for a skipped or incomplete checkout)."""
     env = git_env(environ)
@@ -158,6 +167,15 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
     if head.rc != 0 or head.timed_out:
         return Result("skipped", None, None, f"{root} is not a git checkout")
     before = head.out.strip()
+    git_dir, _ = _git_dirs(root, run, environ)
+    fetch_err = _read_note(git_dir, FETCH_ERR)
+    incomplete = _read_note(git_dir, MERGE_INCOMPLETE)
+    if incomplete:
+        clean_r = git("status", "--porcelain", "--untracked-files=no")
+        clean = clean_r.rc == 0 and not clean_r.timed_out and not clean_r.out.strip()
+        if not clean or _is_locked(git_dir):
+            return Result("incomplete", before, before, incomplete, fetch_err, "")
+        _write_note(git_dir, MERGE_INCOMPLETE, "")
     if git("symbolic-ref", "-q", "HEAD").rc != 0:
         return Result("skipped", before, before, f"{root} is not on a branch (detached HEAD)")
     if git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").rc != 0:
@@ -165,9 +183,6 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
     dirty = git("status", "--porcelain", "--untracked-files=no")
     if dirty.rc != 0 or dirty.out.strip():
         return Result("skipped", before, before, f"{root} has local changes")
-    common_r = git("rev-parse", "--path-format=absolute", "--git-common-dir")
-    common = common_r.out.strip() if common_r.rc == 0 and not common_r.timed_out else None
-    fetch_err = _read_fetch_error(common)
 
     def start_fetch() -> str:
         try:
@@ -176,25 +191,25 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
         except Exception as e:  # the next start tries again; this one goes on
             return str(e) or type(e).__name__
 
+    def mark_incomplete(after, msg):
+        _write_note(git_dir, MERGE_INCOMPLETE, msg)
+        return Result("incomplete", before, after, msg, fetch_err, "")
+
     r = run(merge_argv(root), GIT_TIMEOUT_S, env=env)
     if r.timed_out or r.rc != 0:
         reason = f"git merge gave no result after {GIT_TIMEOUT_S} s" if r.timed_out else _reason(r)
         after_r = git("rev-parse", "--short", "HEAD")
         clean_r = git("status", "--porcelain", "--untracked-files=no")
         clean = clean_r.rc == 0 and not clean_r.timed_out and not clean_r.out.strip()
-        git_dir_r = git("rev-parse", "--path-format=absolute", "--git-dir")
-        locked = (git_dir_r.rc == 0 and not git_dir_r.timed_out and bool(git_dir_r.out.strip())
-                  and os.path.exists(os.path.join(git_dir_r.out.strip(), "index.lock")))
+        locked = _is_locked(git_dir)
         if after_r.rc != 0 or after_r.timed_out or not clean:
             after = after_r.out.strip() if after_r.rc == 0 and not after_r.timed_out else before
-            return Result("incomplete", before, after,
-                          f"{reason}; {root} may be partly updated — check git status there before running bw start again",
-                          fetch_err, "")
+            return mark_incomplete(
+                after, f"{reason}; {root} may be partly updated — check git status there before running bw start again")
         after = after_r.out.strip()
-        if after != before and locked:
-            return Result("incomplete", before, after,
-                          f"{reason}; {root} moved to {after} with index.lock present — check git status there before running bw start again",
-                          fetch_err, "")
+        if (r.timed_out or after != before) and locked:
+            return mark_incomplete(
+                after, f"{reason}; {root} has index.lock present — check git status there before running bw start again")
         spawn_err = start_fetch()
         if after != before:
             return Result("updated", before, after, reason, fetch_err, spawn_err)
@@ -202,9 +217,8 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
 
     after_r = git("rev-parse", "--short", "HEAD")
     if after_r.rc != 0 or after_r.timed_out:
-        return Result("incomplete", before, before,
-                      f"could not read HEAD after git merge; check git status in {root} before running bw start again",
-                      fetch_err, "")
+        return mark_incomplete(
+            before, f"could not read HEAD after git merge; check git status in {root} before running bw start again")
     after = after_r.out.strip()
     spawn_err = start_fetch()
     return Result("updated" if after != before else "current", before, after, "", fetch_err, spawn_err)

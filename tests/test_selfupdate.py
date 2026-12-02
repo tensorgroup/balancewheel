@@ -147,6 +147,72 @@ class SelfUpdate(unittest.TestCase):
         self.assertEqual(r.state, "incomplete")
         self.assertIn("partly updated", r.detail)
         self.assertEqual(spawned, [])
+        # A retry before repair stays incomplete instead of treating the broken files as local edits.
+        r2 = selfupdate.update(str(self.install), spawn=lambda root, environ: spawned.append(root))
+        self.assertEqual(r2.state, "incomplete")
+        self.assertEqual(spawned, [])
+        # Once repaired, the incomplete marker clears and startup resumes normally.
+        git(self.install, "checkout", "--", "a")
+        r3 = selfupdate.update(str(self.install), spawn=lambda root, environ: spawned.append(root))
+        self.assertEqual(r3.state, "current")
+        self.assertEqual(spawned, [str(self.install)])
+
+    def test_merge_timeout_with_unchanged_head_and_surviving_lock_returns_incomplete(self):
+        from lead.proc import Result
+        real_run = selfupdate.proc.run
+        spawned = []
+        lock = self.install / ".git" / "index.lock"
+
+        def interrupted_before_head(argv, timeout, **kw):
+            if "merge" in argv:
+                (self.install / "new-untracked").write_text("half\n")
+                lock.write_text("")
+                return Result(124, "", "", True)
+            return real_run(argv, timeout, **kw)
+
+        r = selfupdate.update(str(self.install), run=interrupted_before_head,
+                              spawn=lambda root, environ: spawned.append(root))
+        self.assertEqual(r.state, "incomplete")
+        self.assertIn("index.lock", r.detail)
+        self.assertEqual(spawned, [])
+        # Retry while index.lock survives stays incomplete.
+        self.assertEqual(selfupdate.update(str(self.install), spawn=lambda *a: None).state, "incomplete")
+        lock.unlink()
+        self.assertEqual(selfupdate.update(str(self.install), spawn=lambda *a: None).state, "current")
+
+    def test_lock_open_error_is_recorded_in_fetch_error(self):
+        from unittest import mock
+        real_open = os.open
+
+        def deny_lock(path, *args, **kw):
+            if str(path).endswith(selfupdate.FETCH_LOCK):
+                raise PermissionError(13, "denied")
+            return real_open(path, *args, **kw)
+
+        with mock.patch("os.open", side_effect=deny_lock):
+            self.assertIsNone(selfupdate.fetch(str(self.install)))
+        u = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertIn("could not open fetch lock", u.fetch_error)
+
+    def test_linked_worktrees_keep_separate_fetch_errors(self):
+        from lead.proc import Result
+        real_run = selfupdate.proc.run
+        wt_a = self.root / "wt-a"
+        wt_b = self.root / "wt-b"
+        git(self.install, "worktree", "add", "-q", "-b", "branch-a", str(wt_a), "origin/main")
+        git(wt_a, "branch", "-q", "--set-upstream-to=origin/main")
+        git(self.install, "worktree", "add", "-q", "-b", "branch-b", str(wt_b), "origin/main")
+        git(wt_b, "branch", "-q", "--set-upstream-to=origin/main")
+
+        def fail_fetch(argv, timeout, **kw):
+            if "fetch" in argv:
+                return Result(128, "", "fatal: remote-a down", False)
+            return real_run(argv, timeout, **kw)
+
+        selfupdate.fetch(str(wt_a), run=fail_fetch)
+        self.assertEqual(selfupdate.fetch(str(wt_b)).rc, 0)
+        self.assertEqual(selfupdate.update(str(wt_a), spawn=lambda *a: None).fetch_error, "fatal: remote-a down")
+        self.assertEqual(selfupdate.update(str(wt_b), spawn=lambda *a: None).fetch_error, "")
 
     def test_a_linked_worktree_clone_fetches_too(self):
         linked = self.root / "linked"

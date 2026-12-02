@@ -172,6 +172,39 @@ class Resolve(unittest.TestCase):
         project = resolve_project(str(other), cfg({}))
         self.assertIsNone(refuse_inside(project, str(install / "bin" / "bw")))
 
+    def test_refuse_inside_checks_commondir_in_directory_form_dot_git(self):
+        target = make_repo(self.root / "target")
+        fake_bw = self.root / "fake-bw"
+        (fake_bw / ".git").mkdir(parents=True)
+        (fake_bw / ".git" / "commondir").write_text(str(target / ".git") + "\n")
+        project = resolve_project(str(target), cfg({}))
+        refusal = refuse_inside(project, str(fake_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal)
+        self.assertIn("shares git directory", refusal)
+
+    def test_refuse_inside_fails_closed_on_malformed_git_metadata(self):
+        target = make_repo(self.root / "target")
+        broken_bw = self.root / "broken-bw"
+        broken_bw.mkdir()
+        (broken_bw / ".git").write_text("not-a-gitdir-line\n")
+        project = resolve_project(str(target), cfg({}))
+        refusal = refuse_inside(project, str(broken_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal)
+        self.assertIn("unreadable git metadata", refusal)
+
+    def test_inside_uses_filesystem_identity_when_string_spelling_differs(self):
+        from unittest import mock
+        from lead.projects import _inside
+        target = make_repo(self.root / "target")
+        alias = self.root / "Target"
+        if alias.exists() and os.path.samefile(alias, target):
+            self.assertTrue(_inside(str(alias / "bin" / "bw"), str(target)))
+        else:
+            other = self.root / "alias-dir"
+            other.mkdir()
+            with mock.patch("os.path.samefile", side_effect=lambda a, b: a == str(other) and b == str(target)):
+                self.assertTrue(_inside(str(other / "bin" / "bw"), str(target)))
+
 
 if __name__ == "__main__":
     unittest.main()
