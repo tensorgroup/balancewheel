@@ -752,7 +752,7 @@ def _from_obj(obj, p):
     rotation = _validate_defaults(obj, "rotation", ROTATION_DEFAULTS)
     _expect(rotation["cli_fresh_min"] >= 1, "rotation.cli_fresh_min: must be at least 1")
     given_updates = obj.get("updates", {})
-    self_update = True  # bw start pulls bw's own install clone (lead/selfupdate.py); false turns that off
+    self_update = True  # bw start updates bw's own install clone (lead/selfupdate.py); false turns that off
     if isinstance(given_updates, dict) and "self_update" in given_updates:
         _expect(isinstance(given_updates["self_update"], bool), "updates.self_update: must be true or false")
         self_update = given_updates["self_update"]

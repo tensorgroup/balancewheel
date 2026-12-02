@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Changed (a faster bw start)
+
+- **`bw start` no longer waits for the network to update bw.** With `updates.self_update` on, it fast-forwards the install clone to what the last fetch brought (`git merge --ff-only @{u}`) and starts `git fetch --no-write-fetch-head --atomic` in a detached child for the next start (one at a time, under `bw-fetch.lock` in the clone's git common directory; 60 s limit; failures are recorded in `bw-fetch.err` in the checkout's git directory and shown on the next `bw start`). A pushed version now arrives at the first `bw start` after a successful fetch completes; `git pull` in the clone applies it at once. The safety rules are the same: no local changes, a branch, an upstream, fast-forward only; an interrupted merge records `bw-merge.incomplete` and stops `bw start` until the checkout is clean again, and `bw start` and `bw lead` also refuse a target worktree that shares a git common directory with `bw`'s own checkout. The `bw-setup` and `bw-maintain` skills say so. `bw start` also reads each tool version once, all at the same time, when it builds the registry. On the reference setup, `bw start` went from about 2.5 s to about 0.6 s before the lead opens.
+
 ### Added (Codex bypass leads)
 
 - **A Codex lead may run `bypass` under `bw sandbox`.** Config: `"autonomy": "bypass"` is now valid for a Codex lead (schema 3); its `args` are an allow-list. The lead runs with `--dangerously-bypass-approvals-and-sandbox --no-daemon`, the outside-reaching Codex features off, and every MCP server off, checked under its own sandbox before it starts. Its Codex home is private: `<state>/homes/codex-lead` (new live state; not in `setup/paths.txt`; it holds the lead's own Codex login). `bw sandbox verify codex` attacks it with a new deterministic lead, `tests/attack/shell_lead.sh`. Containment is per lead: `bw status` and the registry report `contained_by` per lead. See `docs/leads.md`, "Codex bypass leads".

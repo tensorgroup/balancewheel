@@ -5,6 +5,7 @@ handoff directory belong to the worktree (two worktrees are two independent task
 """
 import hashlib
 import os
+import stat
 from collections import namedtuple
 from typing import Optional
 
@@ -97,13 +98,91 @@ def resolve_project(cwd, config, run=proc.run):
 
 
 def _inside(path, root):
-    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+    if path == root or path.startswith(root.rstrip(os.sep) + os.sep):
+        return True
+    if not os.path.exists(root):
+        return False
+    cur = path
+    while True:
+        try:
+            if os.path.exists(cur) and os.path.samefile(cur, root):
+                return True
+        except OSError:
+            pass
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
+def _read_regular_line(path):
+    """Read the first stripped line of a regular file (never blocking on a FIFO/socket/device)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except OSError as e:
+        return None, f"could not open {path}: {e}"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None, f"git metadata at {path} is not a regular file"
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            fd = -1  # owned by f now
+            return f.readline().strip(), None
+    except (OSError, UnicodeDecodeError) as e:
+        return None, f"could not read {path}: {e}"
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _git_common_dir(path):
+    """`(common_dir, error)` for the checkout holding `path`, read from `.git` with no subprocess.
+    Returns `(None, None)` when `path` is outside any git checkout, and `(None, reason)` when
+    `.git` metadata exists but cannot be read, parsed, or resolved to an accessible directory."""
+    cur = os.path.realpath(path)
+    if not os.path.isdir(cur):
+        cur = os.path.dirname(cur)
+    while True:
+        dot = os.path.join(cur, ".git")
+        if os.path.exists(dot) or os.path.islink(dot):
+            if os.path.isdir(dot):
+                gitdir = os.path.realpath(dot)
+            else:
+                line, err = _read_regular_line(dot)
+                if err:
+                    return None, err
+                if not line.startswith("gitdir:"):
+                    return None, f"unrecognized git metadata at {dot}"
+                raw = line[len("gitdir:"):].strip()
+                if not raw:
+                    return None, f"empty gitdir at {dot}"
+                gitdir = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(cur, raw))
+            if not (os.path.isdir(gitdir) and os.access(gitdir, os.R_OK | os.X_OK)):
+                return None, f"gitdir {gitdir} is not an accessible directory"
+            commondir = os.path.join(gitdir, "commondir")
+            if os.path.exists(commondir) or os.path.islink(commondir):
+                rel, err = _read_regular_line(commondir)
+                if err:
+                    return None, err
+                if not rel:
+                    return None, f"empty commondir at {commondir}"
+                common = os.path.realpath(rel if os.path.isabs(rel) else os.path.join(gitdir, rel))
+                if not (os.path.isdir(common) and os.access(common, os.R_OK | os.X_OK)):
+                    return None, f"commondir {common} is not an accessible directory"
+                return common, None
+            return gitdir, None
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return None, None
+        cur = parent
 
 
 def refuse_inside(project, bw_path, config_path=None) -> Optional[str]:
     """Why bw must not run against `project`, or None. bw's own code and its config (whose
     `tools.*.update`/`version` argv bw runs unsandboxed) must lie outside the target worktree and
-    its common git dir: a lead there could edit the next `bw lead` or what it runs."""
+    its common git dir, and bw's checkout must not share a git common dir with `project`: a lead
+    there has write access to refs in `project.common_dir` and could edit the next `bw lead` or
+    what `bw start` merges."""
     for what, p, why in (("bw", bw_path, "a lead there could edit the next `bw lead` — run bw from a "
                                           "checkout outside the target repository"),
                          ("the config", config_path, "a lead there could edit what bw runs — keep the "
@@ -114,4 +193,16 @@ def refuse_inside(project, bw_path, config_path=None) -> Optional[str]:
         for root in (project.worktree, project.common_dir):
             if _inside(real, root):
                 return f"refusing: {what} ({real}) lies inside {root}; {why}"
+    if bw_path:
+        real = os.path.realpath(bw_path)
+        bw_common, meta_err = _git_common_dir(real)
+        if meta_err:
+            return (f"refusing: bw ({real}) has unreadable git metadata ({meta_err}); "
+                    f"cannot verify that bw is outside {project.worktree}")
+        if bw_common:
+            for root in (project.worktree, project.common_dir):
+                if _inside(bw_common, os.path.realpath(root)):
+                    return (f"refusing: bw ({real}) shares git directory {bw_common} with {project.worktree}; "
+                            f"a lead there could write refs in that git directory and change what `bw start` runs — "
+                            f"run bw from a separate clone")
     return None

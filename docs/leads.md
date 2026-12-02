@@ -1,6 +1,8 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-01 (later): Codex bypass leads under `bw sandbox` ("Codex bypass leads").
+*Updated 2026-12-01 (latest): `bw start` updates bw from the last background fetch and reads tool
+versions at the same time, so it no longer waits for the network or for each version in turn.
+Updated 2026-12-01 (later): Codex bypass leads under `bw sandbox` ("Codex bypass leads").
 Updated 2026-12-01: `guard.models` sets a judge per runtime ("The judge, in shadow").
 Updated 2026-11-30 (later still): a native Codex lead no longer gets `--sandbox` ("Autonomy per lead").
 Updated 2026-11-30 (last): `bw start` also asks on a main checkout with no lead, so a lead starts in a task
@@ -301,12 +303,18 @@ once for each bw-contained lead runtime.
   to begin a session in a project (the path defaults to the current directory; a new repository needs
   only `git init`, no commit). When the folder is not in a git repository, it says so and lists the
   repositories directly under it as `bw start <path>` commands, most recently used first. It refuses
-  when `bw` itself lives inside the target worktree or its git directory (a lead could edit
-  the next `bw lead`), then:
-  0. **updates bw itself**: `git pull --ff-only` on the clone `bin/bw` runs from, so only commits
-     already pushed to its branch's upstream arrive. It skips, and says why, when that clone has
-     local changes to tracked files, a detached HEAD, or no upstream; a history that diverged fails
-     and changes nothing. Git runs without your shell's `GIT_*` variables and never asks for a
+  when `bw` itself lives inside the target worktree or its git directory, or shares a git common
+  directory with it (a lead could edit the next `bw lead` or write refs in that git directory), then:
+  0. **updates bw itself**: `git merge --ff-only @{u}` on the clone `bin/bw` runs from, then a
+     `git fetch --no-write-fetch-head --atomic` in a detached child for the next start (one at a time;
+     60 s limit; a fetch failure is recorded in `bw-fetch.err` in the checkout's git directory and
+     shown on the next `bw start`). The merge is local, so `bw start` does not wait for the network,
+     and a pushed version arrives at the first `bw start` after a successful fetch completes (a
+     `git pull` in the clone applies it at once). Only commits already pushed to its branch's upstream
+     arrive. It skips, and says why, when that clone has local changes to tracked files, a detached
+     HEAD, or no upstream; a history that diverged fails and changes nothing, and an interrupted merge
+     records `bw-merge.incomplete` and stops `bw start` until the checkout is clean again. Git runs
+     without your shell's `GIT_*` variables and never asks for a
      password. When a new version arrives, `bw start` starts again once on it, so every later step,
      the containment checks too, runs the new code. `--no-self-update` skips only this step,
      `--no-update` skips it with the tool updates, and `updates.self_update: false` in the config

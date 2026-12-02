@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -281,6 +282,155 @@ class RegistryCase(unittest.TestCase):
         r = subprocess.run([sys.executable, bw, "registry", "--print"], env=env, capture_output=True, text=True)
         self.assertEqual(json.loads(r.stdout)["leads"][0]["name"], "la")
 
+
+
+class VersionReads(RegistryCase):
+    """bw start waits for the registry: each version command runs once per build, all at the same time."""
+
+    def nono_backend(self):
+        p = mock.patch.object(sandbox, "backend", return_value="nono")
+        p.start(); self.addCleanup(p.stop)
+        w = mock.patch("lead.containment.shutil.which", return_value="/bin/nono")
+        w.start(); self.addCleanup(w.stop)
+
+    def test_each_version_command_runs_once_per_build(self):
+        self.nono_backend()
+        seen = []
+        lock = threading.Lock()
+
+        def run(argv, timeout, **kw):
+            with lock:
+                seen.append(tuple(argv))
+            return fake_run(argv, timeout, **kw)
+        registry.build(self.config, self.state, NOW, run=run)
+        versions = [a for a in seen if a[-1:] == ("--version",)]
+        self.assertIn(("pi", "--version"), versions)
+        self.assertIn(("nono", "--version"), versions)
+        self.assertEqual(len(versions), len(set(versions)), versions)
+        registry.build(self.config, self.state, NOW, run=run)  # a new build reads again: nothing kept on disk
+        self.assertEqual(len([a for a in seen if a == ("pi", "--version")]), 2)
+
+    def test_version_commands_run_at_the_same_time(self):
+        expected = {("claude", "--version"), ("pi", "--version"), ("codex", "--version")}
+        barrier = threading.Barrier(len(expected), timeout=5)
+        broken = []
+
+        def run(argv, timeout, **kw):
+            if tuple(argv) in expected:
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    broken.append(tuple(argv))
+            return fake_run(argv, timeout, **kw)
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(broken, [])
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], "1.2.3")
+
+    def counting(self, answer):
+        seen = []
+        lock = threading.Lock()
+
+        def run(argv, timeout, **kw):
+            with lock:
+                seen.append((tuple(argv), timeout))
+            return answer(tuple(argv), timeout, kw)
+        return run, seen
+
+    def test_a_failed_read_runs_once(self):
+        def answer(argv, timeout, kw):
+            return Result(127, "", "pi: not found", False) if argv == ("pi", "--version") else fake_run(argv, timeout)
+        run, seen = self.counting(answer)
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], registry.UNREADABLE)
+        self.assertEqual(len([a for a, _ in seen if a == ("pi", "--version")]), 1)
+
+    def test_a_raising_read_runs_once_and_does_not_stop_the_build(self):
+        def answer(argv, timeout, kw):
+            if argv == ("pi", "--version"):
+                raise OSError("boom")
+            return fake_run(argv, timeout)
+        run, seen = self.counting(answer)
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], registry.UNREADABLE)
+        self.assertEqual(self.by(reg, "leads", "lp")["verified"], "pending")
+        self.assertEqual(len([a for a, _ in seen if a == ("pi", "--version")]), 1)
+
+    def test_a_read_that_timed_out_runs_again_for_a_longer_timeout(self):
+        once = registry._ReadOnce(lambda argv, timeout: Result(124, "", "", True) if timeout < 30
+                                  else Result(0, "2.0.1\n", "", False))
+        self.assertTrue(once(["pi", "--version"], 10).timed_out)
+        self.assertEqual(once(["pi", "--version"], 30).out, "2.0.1\n")
+        self.assertEqual(once(["pi", "--version"], 10).out, "2.0.1\n")  # the longer read answers a shorter one
+
+    def test_a_slow_version_keeps_a_verified_lead_verified(self):
+        from lead import containment
+        slow = {"n": 0}
+
+        def run(argv, timeout, **kw):  # answers only a caller that waits 30 s, like a cold CLI
+            if tuple(argv) == ("pi", "--version"):
+                slow["n"] += 1
+                return Result(0, "2.0.1\n", "", False) if timeout >= 30 else Result(124, "", "", True)
+            return fake_run(argv, timeout)
+        ad = registry.ADAPTERS["pi"]
+        lead = self.config["leads"]["lp"]
+        key = containment.verification_key("pi", ad.version_argv, "sandbox-exec", run=run,
+                                           grants=registry.runtimes.verify_flags_for(ad, lead, self.state))
+        containment.record_pass(self.state, "pi", key, "evidence")
+        if registry._guarded(lead):
+            gkey = containment.guard_key("pi", ad.version_argv, "sandbox-exec", ad.guard_hook_files(), run=run)
+            containment.record_pass(self.state, "pi", gkey, "evidence", store="guard-verify.json")
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(self.by(reg, "leads", "lp")["verified"], "verified")
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], "2.0.1")
+        self.assertEqual(slow["n"], 2)  # one read for the key above, one in the build: no 10 s read first
+
+    def test_a_tool_only_read_waits_10_s_not_30(self):
+        self.config["leads"]["lp"]["autonomy"] = "native"
+        run, seen = self.counting(lambda argv, timeout, kw: fake_run(argv, timeout))
+        with mock.patch.object(registry, "_needs_key", return_value=False):
+            registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual({t for a, t in seen if a[-1:] == ("--version",)}, {registry.VERSION_TIMEOUT_S})
+
+    def test_a_call_with_keyword_arguments_runs_each_time(self):
+        calls = []
+        once = registry._ReadOnce(lambda argv, timeout, **kw: calls.append(kw) or fake_run(argv, timeout))
+        once(["git", "status"], 10, cwd="/x")
+        once(["git", "status"], 10, cwd="/x")
+        self.assertEqual(len(calls), 2)
+
+    def test_nothing_runs_when_no_version_is_needed(self):
+        self.nono_backend()
+        self.config["leads"] = {"lc": {"runtime": "codex", "model": "m", "plan": "pc", "autonomy": "native"}}
+        self.config["seats"] = {}
+        self.config["tools"] = {"codex": {}}
+        self.config["profiles"]["p"]["lead_order"] = ["lc"]
+        self.config["profiles"]["p"]["checkpoints"] = {}
+        os.makedirs(self.state, exist_ok=True)
+        with open(os.path.join(self.state, "start.json"), "w") as f:
+            json.dump({"tools": {"codex": {"after": "codex 1.0"}}}, f)
+        run, seen = self.counting(lambda argv, timeout, kw: fake_run(argv, timeout))
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual([a for a, _ in seen if a[-1:] == ("--version",)], [])
+        self.assertEqual(self.by(reg, "tools", "codex")["version"], "codex 1.0")
+
+    def test_empty_saved_versions_still_warm_in_parallel(self):
+        os.makedirs(self.state, exist_ok=True)
+        with open(os.path.join(self.state, "start.json"), "w") as f:
+            json.dump({"tools": {"claude": {"after": ""}, "pi": {"after": ""}, "codex": {"after": ""}}}, f)
+        expected = {("claude", "--version"), ("pi", "--version"), ("codex", "--version")}
+        barrier = threading.Barrier(len(expected), timeout=5)
+        broken = []
+
+        def run(argv, timeout, **kw):
+            if tuple(argv) in expected:
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    broken.append(tuple(argv))
+            return fake_run(argv, timeout, **kw)
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(broken, [])
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], "1.2.3")
 
 
 class PerLeadVerification(RegistryCase):
