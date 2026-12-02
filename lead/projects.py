@@ -116,18 +116,23 @@ def _inside(path, root):
 
 
 def _read_regular_line(path):
-    """Read the first stripped line of a regular file (never opening a FIFO/socket/device)."""
+    """Read the first stripped line of a regular file (never blocking on a FIFO/socket/device)."""
     try:
-        st = os.stat(path)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except OSError as e:
-        return None, f"could not stat {path}: {e}"
-    if not stat.S_ISREG(st.st_mode):
-        return None, f"git metadata at {path} is not a regular file"
+        return None, f"could not open {path}: {e}"
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None, f"git metadata at {path} is not a regular file"
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            fd = -1  # owned by f now
             return f.readline().strip(), None
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         return None, f"could not read {path}: {e}"
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def _git_common_dir(path):

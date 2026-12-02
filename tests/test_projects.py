@@ -207,6 +207,12 @@ class Resolve(unittest.TestCase):
         refusal2 = refuse_inside(project, str(fifo_bw / "bin" / "bw"))
         self.assertIsNotNone(refusal2)
         self.assertIn("not a regular file", refusal2)
+        bad_utf8_bw = self.root / "bad-utf8-bw"
+        bad_utf8_bw.mkdir()
+        (bad_utf8_bw / ".git").write_bytes(b"\xff\xfeinvalid\n")
+        refusal3 = refuse_inside(project, str(bad_utf8_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal3)
+        self.assertIn("unreadable git metadata", refusal3)
 
     def test_inside_uses_filesystem_identity_when_string_spelling_differs(self):
         from unittest import mock

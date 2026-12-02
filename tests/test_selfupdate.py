@@ -217,6 +217,57 @@ class SelfUpdate(unittest.TestCase):
         self.assertEqual(r.state, "skipped")
         self.assertEqual(r.fetch_error, "fatal: auth expired")
 
+    def test_failed_merge_leaving_new_untracked_file_without_lock_returns_incomplete(self):
+        from lead.proc import Result
+        real_run = selfupdate.proc.run
+
+        def fail_after_creating_file(argv, timeout, **kw):
+            if "merge" in argv:
+                (self.install / "stray-new-file").write_text("partial\n")
+                return Result(1, "", "error: failed mid-merge", False)
+            return real_run(argv, timeout, **kw)
+
+        r = selfupdate.update(str(self.install), run=fail_after_creating_file, spawn=lambda *a: None)
+        self.assertEqual(r.state, "incomplete")
+        self.assertTrue((self.install / ".git" / selfupdate.MERGE_INCOMPLETE).exists())
+
+    def test_incomplete_marker_ignores_status_show_untracked_files_no(self):
+        git(self.install, "config", "status.showUntrackedFiles", "no")
+        (self.install / ".git" / selfupdate.MERGE_INCOMPLETE).write_text("interrupted\n")
+        (self.install / "stray").write_text("partial\n")
+        r = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertEqual(r.state, "incomplete")
+        self.assertTrue((self.install / ".git" / selfupdate.MERGE_INCOMPLETE).exists())
+
+    def test_concurrent_update_waits_for_merge_lock_and_keeps_live_marker(self):
+        import threading
+        real_run = selfupdate.proc.run
+        entered = threading.Event()
+        release = threading.Event()
+        marker = self.install / ".git" / selfupdate.MERGE_INCOMPLETE
+
+        def slow_merge(argv, timeout, **kw):
+            if "merge" in argv:
+                entered.set()
+                release.wait(timeout=5)
+                self.assertTrue(marker.exists())  # second start must not have erased our live marker
+            return real_run(argv, timeout, **kw)
+
+        results = []
+        t1 = threading.Thread(target=lambda: results.append(
+            ("t1", selfupdate.update(str(self.install), run=slow_merge, spawn=lambda *a: None))))
+        t1.start()
+        self.assertTrue(entered.wait(timeout=5))
+        t2 = threading.Thread(target=lambda: results.append(
+            ("t2", selfupdate.update(str(self.install), spawn=lambda *a: None))))
+        t2.start()
+        t2.join(timeout=0.15)
+        self.assertTrue(t2.is_alive())  # blocked on bw-merge.lock while t1 holds the live marker
+        release.set()
+        t1.join(timeout=5)
+        t2.join(timeout=5)
+        self.assertEqual({k: v.state for k, v in results}, {"t1": "current", "t2": "current"})
+
     def test_lock_open_error_is_recorded_in_fetch_error(self):
         from unittest import mock
         real_open = os.open
