@@ -250,7 +250,8 @@ def _version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools, rt_tool):
     nodes = [(n, _dict(t), tool_runtime(n, _dict(t))) for n, t in tools_cfg.items()]
     nodes += [(n, {}, rt) for n, rt in _derived_tools(leads_cfg, seats_cfg, tools_cfg, dict(rt_tool)).items()]
     for name, t, rt in nodes:
-        if isinstance(_dict(start_tools.get(name)).get("after"), str):
+        after = _dict(start_tools.get(name)).get("after")
+        if isinstance(after, str) and after:
             continue
         if t.get("version"):
             argvs.append((t["version"], VERSION_TIMEOUT_S))

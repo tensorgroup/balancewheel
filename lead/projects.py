@@ -100,10 +100,51 @@ def _inside(path, root):
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
+def _git_common_dir(path) -> Optional[str]:
+    """The git common dir of the checkout holding `path`, read from `.git` with no subprocess."""
+    cur = os.path.realpath(path)
+    if not os.path.isdir(cur):
+        cur = os.path.dirname(cur)
+    while True:
+        dot = os.path.join(cur, ".git")
+        if os.path.isdir(dot):
+            return os.path.realpath(dot)
+        if os.path.isfile(dot):
+            try:
+                with open(dot, "r", encoding="utf-8") as f:
+                    line = f.readline().strip()
+            except OSError:
+                return None
+            if not line.startswith("gitdir:"):
+                return None
+            gitdir = line[len("gitdir:"):].strip()
+            if not gitdir:
+                return None
+            if not os.path.isabs(gitdir):
+                gitdir = os.path.join(cur, gitdir)
+            gitdir = os.path.realpath(gitdir)
+            commondir = os.path.join(gitdir, "commondir")
+            if os.path.isfile(commondir):
+                try:
+                    with open(commondir, "r", encoding="utf-8") as f:
+                        rel = f.readline().strip()
+                except OSError:
+                    return None
+                if rel:
+                    return os.path.realpath(rel if os.path.isabs(rel) else os.path.join(gitdir, rel))
+            return gitdir
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return None
+        cur = parent
+
+
 def refuse_inside(project, bw_path, config_path=None) -> Optional[str]:
     """Why bw must not run against `project`, or None. bw's own code and its config (whose
     `tools.*.update`/`version` argv bw runs unsandboxed) must lie outside the target worktree and
-    its common git dir: a lead there could edit the next `bw lead` or what it runs."""
+    its common git dir, and bw's checkout must not share a git common dir with `project`: a lead
+    there has write access to refs in `project.common_dir` and could edit the next `bw lead` or
+    what `bw start` merges."""
     for what, p, why in (("bw", bw_path, "a lead there could edit the next `bw lead` — run bw from a "
                                           "checkout outside the target repository"),
                          ("the config", config_path, "a lead there could edit what bw runs — keep the "
@@ -114,4 +155,13 @@ def refuse_inside(project, bw_path, config_path=None) -> Optional[str]:
         for root in (project.worktree, project.common_dir):
             if _inside(real, root):
                 return f"refusing: {what} ({real}) lies inside {root}; {why}"
+    if bw_path:
+        real = os.path.realpath(bw_path)
+        bw_common = _git_common_dir(real)
+        if bw_common:
+            for root in (project.worktree, project.common_dir):
+                if _inside(bw_common, os.path.realpath(root)):
+                    return (f"refusing: bw ({real}) shares git directory {bw_common} with {project.worktree}; "
+                            f"a lead there could write refs in that git directory and change what `bw start` runs — "
+                            f"run bw from a separate clone")
     return None

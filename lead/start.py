@@ -583,8 +583,11 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     if not restarted:  # a restarted bw start goes on under the header its first run printed
         rep.header(project.worktree)
     if update and self_update and (config.get("updates") or {}).get("self_update", True):
-        if _self_update(rep, bw_root, run, env, restarted, restart, spawn_fetch):
+        action = _self_update(rep, bw_root, run, env, restarted, restart, spawn_fetch)
+        if action == "restart":
             return 0  # only when the restart hook returns (a test); a real restart does not come back
+        if action == "stop":
+            return 1
 
     # 1a. a lead runs here: the one question (a task worktree, a resume, or the checks only), then the sweep
     target = project
@@ -1044,28 +1047,40 @@ def _open_tab(state, project, run, bw, env, rep, canvas, use=None):
 
 
 def _self_update(rep, root, run, env, restarted, restart, spawn_fetch=selfupdate.spawn_fetch):
-    """Fast-forward bw's own checkout to the last fetch and start the next fetch; True when bw start
-    restarts on the new code (once: not after a restart)."""
+    """Fast-forward bw's own checkout to the last fetch and start the next fetch.
+    Returns `"restart"` when bw start restarts on the new code (once: not after a restart),
+    `"stop"` when the install checkout was left incomplete, else `"continue"`."""
     if restarted:
         before, _, after = restarted.partition(" ")
         rep.ok("Updates", f"bw: updated {before} → {after}")
-        return False
+        return "continue"
     with Progress(lambda text: rep.wait("Updates", text)) as progress:
         progress.begin("merge", "the bw update (git merge --ff-only)")
         res = selfupdate.update(root, run, environ=env, spawn=spawn_fetch)
+    if res.fetch_error:
+        rep.bad("Updates", f"bw: last background fetch failed ({res.fetch_error})")
+    if res.state == "incomplete":
+        rep.bad("Updates", f"bw: update failed ({res.detail})")
+        return "stop"
+    if res.spawn_error:
+        rep.bad("Updates", f"bw: could not start background fetch ({res.spawn_error})")
     if res.state == "updated":
-        rep.ok("Updates", f"bw: updated {res.before} → {res.after}; starting again on the new version")
+        note = f" ({res.detail})" if res.detail else ""
+        rep.ok("Updates", f"bw: updated {res.before} → {res.after}{note}; starting again on the new version")
         if restart is not None:
             restart({**env, selfupdate.RESTARTED_ENV: f"{res.before} {res.after}"})
-            return True
+            return "restart"
         rep.line("Updates", "bw: the new version runs from the next command")
     elif res.state == "current":
-        rep.ok("Updates", f"bw: {res.after}, current as of the last fetch (the next one runs in the background)")
+        if res.spawn_error:
+            rep.ok("Updates", f"bw: {res.after}, current as of the last fetch")
+        else:
+            rep.ok("Updates", f"bw: {res.after}, current as of the last fetch (the next one runs in the background)")
     elif res.state == "skipped":
         rep.line("Updates", f"bw: not updated: {res.detail}")
     else:
         rep.bad("Updates", f"bw: update failed ({res.detail})")
-    return False
+    return "continue"
 
 
 def _dry_offer(state, project, run, now, held=True):

@@ -67,10 +67,12 @@ class SelfUpdate(unittest.TestCase):
         selfupdate.update(str(self.install), spawn=lambda root, environ: spawned.append(root))
         self.assertEqual(spawned, [])
 
-    def test_a_failed_spawn_does_not_stop_the_update(self):
+    def test_a_failed_spawn_does_not_stop_the_update_and_records_the_error(self):
         def boom(root, environ):
             raise OSError("no fork")
-        self.assertEqual(selfupdate.update(str(self.install), spawn=boom).state, "current")
+        r = selfupdate.update(str(self.install), spawn=boom)
+        self.assertEqual(r.state, "current")
+        self.assertEqual(r.spawn_error, "no fork")
 
     def test_a_fetch_skips_while_another_holds_the_lock(self):
         import fcntl
@@ -81,6 +83,70 @@ class SelfUpdate(unittest.TestCase):
         finally:
             os.close(fd)
         self.assertEqual(selfupdate.fetch(str(self.install)).rc, 0)
+
+    def test_fetch_does_not_overwrite_fetch_head(self):
+        fetch_head = self.install / ".git" / "FETCH_HEAD"
+        fetch_head.write_text("sentinel-fetch-head\n")
+        commit(self.writer, "b")
+        git(self.writer, "push", "-q", "origin", "main")
+        self.assertEqual(selfupdate.fetch(str(self.install)).rc, 0)
+        self.assertEqual(fetch_head.read_text(), "sentinel-fetch-head\n")
+        self.assertEqual(git(self.install, "rev-parse", "@{u}"), git(self.writer, "rev-parse", "HEAD"))
+
+    def test_a_failed_fetch_is_reported_until_a_fetch_passes(self):
+        from lead.proc import Result
+        real_run = selfupdate.proc.run
+
+        def failing_fetch(argv, timeout, **kw):
+            if "fetch" in argv:
+                return Result(128, "", "fatal: Could not read from remote repository.", False)
+            return real_run(argv, timeout, **kw)
+
+        r = selfupdate.fetch(str(self.install), run=failing_fetch)
+        self.assertEqual(r.rc, 128)
+        u = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertEqual(u.state, "current")
+        self.assertEqual(u.fetch_error, "fatal: Could not read from remote repository.")
+        # A passing fetch clears the recorded error.
+        self.assertEqual(selfupdate.fetch(str(self.install)).rc, 0)
+        u2 = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertEqual(u2.fetch_error, "")
+
+    def test_merge_timeout_after_head_moved_cleanly_still_reports_updated(self):
+        from lead.proc import Result
+        real_run = selfupdate.proc.run
+        commit(self.writer, "b")
+        git(self.writer, "push", "-q", "origin", "main")
+        selfupdate.fetch(str(self.install))
+
+        def slow_post_merge(argv, timeout, **kw):
+            r = real_run(argv, timeout, **kw)
+            if "merge" in argv:
+                return Result(124, r.out, r.err, True)  # simulates a post-merge hook timing out after HEAD moved
+            return r
+
+        r = selfupdate.update(str(self.install), run=slow_post_merge, spawn=lambda *a: None)
+        self.assertEqual(r.state, "updated")
+        self.assertNotEqual(r.before, r.after)
+        self.assertIn("gave no result", r.detail)
+        self.assertTrue((self.install / "b").exists())
+
+    def test_merge_timeout_leaving_dirty_worktree_returns_incomplete_and_spawns_no_fetch(self):
+        from lead.proc import Result
+        real_run = selfupdate.proc.run
+        spawned = []
+
+        def interrupted_merge(argv, timeout, **kw):
+            if "merge" in argv:
+                (self.install / "a").write_text("half-written\n")
+                return Result(124, "", "", True)
+            return real_run(argv, timeout, **kw)
+
+        r = selfupdate.update(str(self.install), run=interrupted_merge,
+                              spawn=lambda root, environ: spawned.append(root))
+        self.assertEqual(r.state, "incomplete")
+        self.assertIn("partly updated", r.detail)
+        self.assertEqual(spawned, [])
 
     def test_a_linked_worktree_clone_fetches_too(self):
         linked = self.root / "linked"
@@ -94,14 +160,9 @@ class SelfUpdate(unittest.TestCase):
     def test_the_detached_fetch_runs_and_brings_the_push(self):
         commit(self.writer, "b")
         git(self.writer, "push", "-q", "origin", "main")
-        selfupdate.spawn_fetch(str(self.install))
-        want = git(self.writer, "rev-parse", "HEAD")
-        for _ in range(100):
-            if git(self.install, "rev-parse", "@{u}") == want:
-                break
-            import time
-            time.sleep(0.05)
-        self.assertEqual(git(self.install, "rev-parse", "@{u}"), want)
+        p = selfupdate.spawn_fetch(str(self.install))
+        p.wait(timeout=10)
+        self.assertEqual(git(self.install, "rev-parse", "@{u}"), git(self.writer, "rev-parse", "HEAD"))
 
     def tearDown(self):
         self.tmp.cleanup()

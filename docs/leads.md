@@ -303,15 +303,17 @@ once for each bw-contained lead runtime.
   to begin a session in a project (the path defaults to the current directory; a new repository needs
   only `git init`, no commit). When the folder is not in a git repository, it says so and lists the
   repositories directly under it as `bw start <path>` commands, most recently used first. It refuses
-  when `bw` itself lives inside the target worktree or its git directory (a lead could edit
-  the next `bw lead`), then:
+  when `bw` itself lives inside the target worktree or its git directory, or shares a git common
+  directory with it (a lead could edit the next `bw lead` or write refs in that git directory), then:
   0. **updates bw itself**: `git merge --ff-only @{u}` on the clone `bin/bw` runs from, then a
-     `git fetch` in a detached child for the next start (one at a time; 60 s limit). The merge is
-     local, so `bw start` does not wait for the network, and a pushed version arrives at the second
-     `bw start` after the push (a `git pull` in the clone applies it at once). Only commits
-     already pushed to its branch's upstream arrive. It skips, and says why, when that clone has
+     `git fetch --no-write-fetch-head` in a detached child for the next start (one at a time; 60 s
+     limit; a fetch failure is recorded in `bw-fetch.err` and shown on the next `bw start`). The merge
+     is local, so `bw start` does not wait for the network, and a pushed version arrives at the first
+     `bw start` after a successful fetch completes (a `git pull` in the clone applies it at once). Only
+     commits already pushed to its branch's upstream arrive. It skips, and says why, when that clone has
      local changes to tracked files, a detached HEAD, or no upstream; a history that diverged fails
-     and changes nothing. Git runs without your shell's `GIT_*` variables and never asks for a
+     and changes nothing, and an interrupted merge that leaves tracked changes stops `bw start`. Git
+     runs without your shell's `GIT_*` variables and never asks for a
      password. When a new version arrives, `bw start` starts again once on it, so every later step,
      the containment checks too, runs the new code. `--no-self-update` skips only this step,
      `--no-update` skips it with the tool updates, and `updates.self_update: false` in the config

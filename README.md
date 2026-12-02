@@ -247,7 +247,8 @@ bw start · ~/code/my-project
 Updates
   · would update bw: git -C ~/.local/share/balancewheel merge --ff-only --quiet '@{u}'
     (only when its checkout has no local changes), then git -C
-    ~/.local/share/balancewheel fetch --quiet in the background for the next start
+    ~/.local/share/balancewheel fetch --quiet --no-write-fetch-head in the background
+    for the next start
   · would update claude: claude update · lock runtime-claude-code · installer claude
 
 Quota

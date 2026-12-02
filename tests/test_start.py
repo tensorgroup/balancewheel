@@ -618,8 +618,45 @@ class StartCase(StartBase):
         code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True, dry_run=True)
         self.assertEqual(code, 0, out)
         self.assertIn(f"would update bw: git -C {install} merge --ff-only --quiet '@{{u}}'", out)
-        self.assertIn(f"then git -C {install} fetch --quiet in the background", out)
+        self.assertIn(f"then git -C {install} fetch --quiet --no-write-fetch-head in the background", out)
         self.assertFalse((install / "b").exists())
+
+    def test_refuses_linked_worktree_of_bw_install(self):
+        writer, install, commit, git = self.install()
+        linked = self.root / "bw-linked"
+        git(install, "worktree", "add", "-q", "-b", "other", str(linked))
+        code, out = self.start(FakeRun(), path=linked, bw_path=str(install / "bin" / "bw"), self_update=True)
+        self.assertEqual(code, 2, out)
+        self.assertIn("shares git directory", out)
+
+    def test_reports_last_background_fetch_failure(self):
+        writer, install, commit, git = self.install()
+        (install / ".git" / "bw-fetch.err").write_text("fatal: auth expired\n")
+        code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True,
+                               restart=lambda env: self.fail("restarted"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("last background fetch failed (fatal: auth expired)", out)
+
+    def test_reports_spawn_failure_without_claiming_background_fetch(self):
+        writer, install, commit, git = self.install()
+
+        def boom(root, environ):
+            raise OSError("no fork")
+        code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True,
+                               restart=lambda env: self.fail("restarted"), spawn_fetch=boom)
+        self.assertEqual(code, 0, out)
+        self.assertIn("could not start background fetch (no fork)", out)
+        self.assertNotIn("the next one runs in the background", out)
+
+    def test_incomplete_self_update_stops_start(self):
+        writer, install, commit, git = self.install()
+        incomplete = start.selfupdate.Result("incomplete", "aaa", "bbb", "partly updated")
+        with mock.patch.object(start.selfupdate, "update", return_value=incomplete):
+            code, out = self.start(FakeRun(), bw_path=str(install / "bin" / "bw"), self_update=True,
+                                   restart=lambda env: self.fail("restarted"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("bw: update failed (partly updated)", out)
+        self.assertNotIn("Lead", out)
 
     def test_unresolvable_path_exits_2(self):
         plain = self.root / "plain"; plain.mkdir()

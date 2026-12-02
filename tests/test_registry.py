@@ -413,6 +413,25 @@ class VersionReads(RegistryCase):
         self.assertEqual([a for a, _ in seen if a[-1:] == ("--version",)], [])
         self.assertEqual(self.by(reg, "tools", "codex")["version"], "codex 1.0")
 
+    def test_empty_saved_versions_still_warm_in_parallel(self):
+        os.makedirs(self.state, exist_ok=True)
+        with open(os.path.join(self.state, "start.json"), "w") as f:
+            json.dump({"tools": {"claude": {"after": ""}, "pi": {"after": ""}, "codex": {"after": ""}}}, f)
+        expected = {("claude", "--version"), ("pi", "--version"), ("codex", "--version")}
+        barrier = threading.Barrier(len(expected), timeout=5)
+        broken = []
+
+        def run(argv, timeout, **kw):
+            if tuple(argv) in expected:
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    broken.append(tuple(argv))
+            return fake_run(argv, timeout, **kw)
+        reg = registry.build(self.config, self.state, NOW, run=run)
+        self.assertEqual(broken, [])
+        self.assertEqual(self.by(reg, "tools", "pi")["version"], "1.2.3")
+
 
 class PerLeadVerification(RegistryCase):
     def test_native_and_bypass_codex_leads_differ(self):

@@ -3,7 +3,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from lead.projects import NotARepository, resolve_project  # noqa: E402
+from lead.projects import NotARepository, refuse_inside, resolve_project  # noqa: E402
 
 
 def git(cwd, *args):
@@ -144,6 +144,33 @@ class Resolve(unittest.TestCase):
             resolve_project(str(parent), cfg({}))
         real = os.path.realpath(parent)
         self.assertEqual(e.exception.repos, [os.path.join(real, "new"), os.path.join(real, "old")])
+
+    def test_refuse_inside_rejects_linked_worktree_sharing_bw_common_dir(self):
+        install = make_repo(self.root / "install")
+        linked = self.root / "linked"
+        git(install, "worktree", "add", "-q", str(linked))
+        project = resolve_project(str(linked), cfg({}))
+        refusal = refuse_inside(project, str(install / "bin" / "bw"))
+        self.assertIsNotNone(refusal)
+        self.assertIn("shares git directory", refusal)
+
+    def test_refuse_inside_rejects_sibling_worktrees_when_bw_is_linked(self):
+        main = make_repo(self.root / "main")
+        bw_wt = self.root / "bw-wt"
+        other_wt = self.root / "other-wt"
+        git(main, "worktree", "add", "-q", str(bw_wt))
+        git(main, "worktree", "add", "-q", str(other_wt))
+        for target in (main, other_wt):
+            project = resolve_project(str(target), cfg({}))
+            refusal = refuse_inside(project, str(bw_wt / "bin" / "bw"))
+            self.assertIsNotNone(refusal, target)
+            self.assertIn("shares git directory", refusal)
+
+    def test_refuse_inside_allows_separate_clone(self):
+        install = make_repo(self.root / "install")
+        other = make_repo(self.root / "other")
+        project = resolve_project(str(other), cfg({}))
+        self.assertIsNone(refuse_inside(project, str(install / "bin" / "bw")))
 
 
 if __name__ == "__main__":
