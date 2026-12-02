@@ -339,6 +339,20 @@ class SelfUpdate(unittest.TestCase):
         finally:
             os.close(fd)
 
+    def test_marker_unlink_error_after_merge_returns_incomplete(self):
+        from unittest import mock
+        real_unlink = os.unlink
+
+        def deny_marker_unlink(path, *args, **kw):
+            if str(path).endswith(selfupdate.MERGE_INCOMPLETE):
+                raise PermissionError(13, "denied")
+            return real_unlink(path, *args, **kw)
+
+        with mock.patch("os.unlink", side_effect=deny_marker_unlink):
+            r = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertEqual(r.state, "incomplete")
+        self.assertIn("could not remove", r.detail)
+
     def test_lock_open_error_is_recorded_in_fetch_error(self):
         from unittest import mock
         real_open = os.open

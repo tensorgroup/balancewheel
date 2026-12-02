@@ -172,22 +172,18 @@ def _incomplete_marker(git_dir, root):
     return text or f"a previous bw update in {root} did not finish — check git status there before running bw start again"
 
 
-def _split_status_z(out):
-    """Split `git status --porcelain -z --untracked-files=all` into `(tracked, untracked)` sets."""
+def _split_status(out):
+    """Split `git -c core.quotePath=true status --porcelain --untracked-files=all` into
+    `(tracked, untracked)` sets. `core.quotePath=true` keeps every pathname pure ASCII (octal-escaping
+    non-ASCII bytes, control characters, and Unicode line separators), one line per entry."""
     tracked, untracked = set(), set()
-    parts = (out or "").split("\0")
-    i = 0
-    while i < len(parts):
-        entry = parts[i]
-        i += 1
-        if not entry:
+    for ln in (out or "").splitlines():
+        if not ln:
             continue
-        if entry.startswith("?? "):
-            untracked.add(entry)
+        if ln.startswith("?? "):
+            untracked.add(ln)
         else:
-            tracked.add(entry)
-            if len(entry) >= 2 and (entry[0] in ("R", "C") or entry[1] in ("R", "C")):
-                i += 1  # skip the original pathname token of a rename/copy
+            tracked.add(ln)
     return tracked, untracked
 
 
@@ -229,9 +225,11 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
         lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as e:
         return Result("incomplete", before_lock, before_lock, f"could not open merge lock: {e}", fetch_err, "")
+    locked_fd = False
     try:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            locked_fd = True
         except OSError as e:
             return Result("incomplete", before_lock, before_lock, f"could not lock merge: {e}", fetch_err, "")
 
@@ -241,8 +239,8 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
         incomplete = _incomplete_marker(git_dir, root)
         if incomplete:
             # Auto-clear only when HEAD is readable, index.lock is gone, and no tracked OR untracked files remain.
-            full_status = git("status", "--porcelain", "-z", "--untracked-files=all")
-            fully_clean = full_status.rc == 0 and not full_status.timed_out and not full_status.out
+            full_status = git("-c", "core.quotePath=true", "status", "--porcelain", "--untracked-files=all")
+            fully_clean = full_status.rc == 0 and not full_status.timed_out and not full_status.out.strip()
             if current_head is None or not fully_clean or _is_locked(git_dir):
                 return Result("incomplete", before, current_head, incomplete, fetch_err, "")
             if not _write_note(git_dir, MERGE_INCOMPLETE, ""):
@@ -253,10 +251,10 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
             return Result("skipped", before, current_head, f"{root} is not on a branch (detached HEAD)", fetch_err)
         if git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").rc != 0:
             return Result("skipped", before, current_head, "its branch has no upstream to pull from", fetch_err)
-        status_before = git("status", "--porcelain", "-z", "--untracked-files=all")
+        status_before = git("-c", "core.quotePath=true", "status", "--porcelain", "--untracked-files=all")
         if status_before.rc != 0 or status_before.timed_out:
             return Result("skipped", before, current_head, f"{root} has local changes", fetch_err)
-        pre_tracked, pre_untracked = _split_status_z(status_before.out)
+        pre_tracked, pre_untracked = _split_status(status_before.out)
         if pre_tracked:
             return Result("skipped", before, current_head, f"{root} has local changes", fetch_err)
 
@@ -273,11 +271,11 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
         if r.timed_out or r.rc != 0:
             reason = f"git merge gave no result after {GIT_TIMEOUT_S} s" if r.timed_out else _reason(r)
             after_r = git("rev-parse", "--short", "HEAD")
-            status_after = git("status", "--porcelain", "-z", "--untracked-files=all")
+            status_after = git("-c", "core.quotePath=true", "status", "--porcelain", "--untracked-files=all")
             if status_after.rc != 0 or status_after.timed_out:
                 clean = False
             else:
-                post_tracked, post_untracked = _split_status_z(status_after.out)
+                post_tracked, post_untracked = _split_status(status_after.out)
                 clean = not post_tracked and post_untracked <= pre_untracked
             locked = _is_locked(git_dir)
             if after_r.rc != 0 or after_r.timed_out or not clean:
@@ -291,7 +289,9 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
                 return mark_incomplete(
                     before, after,
                     f"{reason}; {root} has index.lock present — check git status there before running bw start again")
-            _write_note(git_dir, MERGE_INCOMPLETE, "")
+            if not _write_note(git_dir, MERGE_INCOMPLETE, ""):
+                return Result("incomplete", before, after,
+                              f"could not remove {MERGE_INCOMPLETE} in {git_dir}", fetch_err, "")
             spawn_err = start_fetch()
             if after != before:
                 return Result("updated", before, after, reason, fetch_err, spawn_err)
@@ -303,8 +303,16 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
                 before, current_head,
                 f"could not read HEAD after git merge; check git status in {root} before running bw start again")
         after = after_r.out.strip()
-        _write_note(git_dir, MERGE_INCOMPLETE, "")
+        if not _write_note(git_dir, MERGE_INCOMPLETE, ""):
+            return Result("incomplete", before, after,
+                          f"could not remove {MERGE_INCOMPLETE} in {git_dir}", fetch_err, "")
         spawn_err = start_fetch()
         return Result("updated" if after != before else "current", before, after, "", fetch_err, spawn_err)
     finally:
+        if locked_fd:
+            # Explicit LOCK_UN unlocks the open file description even if a hook child inherited lock_fd.
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
         os.close(lock_fd)
