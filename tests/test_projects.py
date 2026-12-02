@@ -192,6 +192,22 @@ class Resolve(unittest.TestCase):
         self.assertIsNotNone(refusal)
         self.assertIn("unreadable git metadata", refusal)
 
+    def test_refuse_inside_fails_closed_on_missing_gitdir_and_fifo_metadata(self):
+        target = make_repo(self.root / "target")
+        project = resolve_project(str(target), cfg({}))
+        missing_bw = self.root / "missing-bw"
+        missing_bw.mkdir()
+        (missing_bw / ".git").write_text("gitdir: ./does-not-exist\n")
+        refusal = refuse_inside(project, str(missing_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal)
+        self.assertIn("not an accessible directory", refusal)
+        fifo_bw = self.root / "fifo-bw"
+        fifo_bw.mkdir()
+        os.mkfifo(str(fifo_bw / ".git"))
+        refusal2 = refuse_inside(project, str(fifo_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal2)
+        self.assertIn("not a regular file", refusal2)
+
     def test_inside_uses_filesystem_identity_when_string_spelling_differs(self):
         from unittest import mock
         from lead.projects import _inside

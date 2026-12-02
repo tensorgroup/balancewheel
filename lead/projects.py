@@ -5,6 +5,7 @@ handoff directory belong to the worktree (two worktrees are two independent task
 """
 import hashlib
 import os
+import stat
 from collections import namedtuple
 from typing import Optional
 
@@ -114,10 +115,25 @@ def _inside(path, root):
         cur = parent
 
 
+def _read_regular_line(path):
+    """Read the first stripped line of a regular file (never opening a FIFO/socket/device)."""
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        return None, f"could not stat {path}: {e}"
+    if not stat.S_ISREG(st.st_mode):
+        return None, f"git metadata at {path} is not a regular file"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.readline().strip(), None
+    except OSError as e:
+        return None, f"could not read {path}: {e}"
+
+
 def _git_common_dir(path):
     """`(common_dir, error)` for the checkout holding `path`, read from `.git` with no subprocess.
     Returns `(None, None)` when `path` is outside any git checkout, and `(None, reason)` when
-    `.git` metadata exists but cannot be read or parsed (so callers fail closed)."""
+    `.git` metadata exists but cannot be read, parsed, or resolved to an accessible directory."""
     cur = os.path.realpath(path)
     if not os.path.isdir(cur):
         cur = os.path.dirname(cur)
@@ -127,27 +143,28 @@ def _git_common_dir(path):
             if os.path.isdir(dot):
                 gitdir = os.path.realpath(dot)
             else:
-                try:
-                    with open(dot, "r", encoding="utf-8") as f:
-                        line = f.readline().strip()
-                except OSError as e:
-                    return None, f"could not read {dot}: {e}"
+                line, err = _read_regular_line(dot)
+                if err:
+                    return None, err
                 if not line.startswith("gitdir:"):
                     return None, f"unrecognized git metadata at {dot}"
                 raw = line[len("gitdir:"):].strip()
                 if not raw:
                     return None, f"empty gitdir at {dot}"
                 gitdir = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(cur, raw))
+            if not (os.path.isdir(gitdir) and os.access(gitdir, os.R_OK | os.X_OK)):
+                return None, f"gitdir {gitdir} is not an accessible directory"
             commondir = os.path.join(gitdir, "commondir")
             if os.path.exists(commondir) or os.path.islink(commondir):
-                try:
-                    with open(commondir, "r", encoding="utf-8") as f:
-                        rel = f.readline().strip()
-                except OSError as e:
-                    return None, f"could not read {commondir}: {e}"
+                rel, err = _read_regular_line(commondir)
+                if err:
+                    return None, err
                 if not rel:
                     return None, f"empty commondir at {commondir}"
-                return os.path.realpath(rel if os.path.isabs(rel) else os.path.join(gitdir, rel)), None
+                common = os.path.realpath(rel if os.path.isabs(rel) else os.path.join(gitdir, rel))
+                if not (os.path.isdir(common) and os.access(common, os.R_OK | os.X_OK)):
+                    return None, f"commondir {common} is not an accessible directory"
+                return common, None
             return gitdir, None
         parent = os.path.dirname(cur)
         if parent == cur:

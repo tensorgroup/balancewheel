@@ -67,26 +67,30 @@ def _read_note(directory, name) -> str:
         return ""
 
 
-def _write_note(directory, name, text):
+def _write_note(directory, name, text) -> bool:
     if not directory:
-        return
+        return False
     path = os.path.join(directory, name)
     if not text:
         try:
             os.unlink(path)
+        except FileNotFoundError:
+            return True
         except OSError:
-            pass
-        return
+            return False
+        return True
     tmp = f"{path}.tmp.{os.getpid()}"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(text.strip() + "\n")
         os.replace(tmp, path)
+        return True
     except OSError:
         try:
             os.unlink(tmp)
         except OSError:
             pass
+        return False
 
 
 def fetch(root, run=proc.run, environ=None):
@@ -156,6 +160,17 @@ def _is_locked(git_dir) -> bool:
     return bool(git_dir) and os.path.exists(os.path.join(git_dir, "index.lock"))
 
 
+def _incomplete_marker(git_dir, root):
+    """If `MERGE_INCOMPLETE` exists in `git_dir` (even if unreadable), return its message; else `""`."""
+    if not git_dir:
+        return ""
+    path = os.path.join(git_dir, MERGE_INCOMPLETE)
+    if not (os.path.exists(path) or os.path.islink(path)):
+        return ""
+    text = _read_note(git_dir, MERGE_INCOMPLETE)
+    return text or f"a previous bw update in {root} did not finish — check git status there before running bw start again"
+
+
 def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
     """Fast-forward to the last fetch, then `spawn` the next fetch (not for a skipped or incomplete checkout)."""
     env = git_env(environ)
@@ -163,26 +178,34 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
     def git(*args, timeout=GIT_TIMEOUT_S):
         return run(["git", "-C", root, *args], timeout, env=env)
 
-    head = git("rev-parse", "--short", "HEAD")
-    if head.rc != 0 or head.timed_out:
-        return Result("skipped", None, None, f"{root} is not a git checkout")
-    before = head.out.strip()
     git_dir, _ = _git_dirs(root, run, environ)
+    if not git_dir:
+        dot = os.path.join(root, ".git")
+        if os.path.exists(dot) or os.path.islink(dot):
+            return Result("incomplete", None, None,
+                          f"could not read git directory for {root} — check git status there before running bw start again")
+        return Result("skipped", None, None, f"{root} is not a git checkout")
     fetch_err = _read_note(git_dir, FETCH_ERR)
-    incomplete = _read_note(git_dir, MERGE_INCOMPLETE)
+    head = git("rev-parse", "--short", "HEAD")
+    before = head.out.strip() if head.rc == 0 and not head.timed_out else None
+    incomplete = _incomplete_marker(git_dir, root)
     if incomplete:
-        clean_r = git("status", "--porcelain", "--untracked-files=no")
-        clean = clean_r.rc == 0 and not clean_r.timed_out and not clean_r.out.strip()
-        if not clean or _is_locked(git_dir):
+        # Auto-clear only when HEAD is readable, index.lock is gone, and no tracked OR untracked files remain.
+        full_status = git("status", "--porcelain")
+        fully_clean = full_status.rc == 0 and not full_status.timed_out and not full_status.out.strip()
+        if before is None or not fully_clean or _is_locked(git_dir):
             return Result("incomplete", before, before, incomplete, fetch_err, "")
-        _write_note(git_dir, MERGE_INCOMPLETE, "")
+        if not _write_note(git_dir, MERGE_INCOMPLETE, ""):
+            return Result("incomplete", before, before, incomplete, fetch_err, "")
+    if before is None:
+        return Result("skipped", None, None, f"{root} is not a git checkout", fetch_err)
     if git("symbolic-ref", "-q", "HEAD").rc != 0:
-        return Result("skipped", before, before, f"{root} is not on a branch (detached HEAD)")
+        return Result("skipped", before, before, f"{root} is not on a branch (detached HEAD)", fetch_err)
     if git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").rc != 0:
-        return Result("skipped", before, before, "its branch has no upstream to pull from")
+        return Result("skipped", before, before, "its branch has no upstream to pull from", fetch_err)
     dirty = git("status", "--porcelain", "--untracked-files=no")
     if dirty.rc != 0 or dirty.out.strip():
-        return Result("skipped", before, before, f"{root} has local changes")
+        return Result("skipped", before, before, f"{root} has local changes", fetch_err)
 
     def start_fetch() -> str:
         try:
@@ -194,6 +217,11 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
     def mark_incomplete(after, msg):
         _write_note(git_dir, MERGE_INCOMPLETE, msg)
         return Result("incomplete", before, after, msg, fetch_err, "")
+
+    in_flight = f"a bw update in {root} was interrupted — check git status there before running bw start again"
+    if not _write_note(git_dir, MERGE_INCOMPLETE, in_flight):
+        return Result("failed", before, before,
+                      f"could not write {MERGE_INCOMPLETE} in {git_dir}", fetch_err, "")
 
     r = run(merge_argv(root), GIT_TIMEOUT_S, env=env)
     if r.timed_out or r.rc != 0:
@@ -210,6 +238,7 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
         if (r.timed_out or after != before) and locked:
             return mark_incomplete(
                 after, f"{reason}; {root} has index.lock present — check git status there before running bw start again")
+        _write_note(git_dir, MERGE_INCOMPLETE, "")
         spawn_err = start_fetch()
         if after != before:
             return Result("updated", before, after, reason, fetch_err, spawn_err)
@@ -220,5 +249,6 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
         return mark_incomplete(
             before, f"could not read HEAD after git merge; check git status in {root} before running bw start again")
     after = after_r.out.strip()
+    _write_note(git_dir, MERGE_INCOMPLETE, "")
     spawn_err = start_fetch()
     return Result("updated" if after != before else "current", before, after, "", fetch_err, spawn_err)

@@ -177,8 +177,45 @@ class SelfUpdate(unittest.TestCase):
         self.assertEqual(spawned, [])
         # Retry while index.lock survives stays incomplete.
         self.assertEqual(selfupdate.update(str(self.install), spawn=lambda *a: None).state, "incomplete")
+        # Removing only index.lock while the untracked file remains still stays incomplete.
         lock.unlink()
+        self.assertEqual(selfupdate.update(str(self.install), spawn=lambda *a: None).state, "incomplete")
+        (self.install / "new-untracked").unlink()
         self.assertEqual(selfupdate.update(str(self.install), spawn=lambda *a: None).state, "current")
+
+    def test_ctrl_c_mid_merge_leaves_incomplete_marker_that_blocks_retry(self):
+        real_run = selfupdate.proc.run
+
+        def interrupted_by_sigint(argv, timeout, **kw):
+            if "merge" in argv:
+                (self.install / "a").write_text("half-written\n")
+                raise KeyboardInterrupt()
+            return real_run(argv, timeout, **kw)
+
+        with self.assertRaises(KeyboardInterrupt):
+            selfupdate.update(str(self.install), run=interrupted_by_sigint, spawn=lambda *a: None)
+        r = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertEqual(r.state, "incomplete")
+
+    def test_unreadable_head_with_incomplete_marker_returns_incomplete(self):
+        from lead.proc import Result
+        real_run = selfupdate.proc.run
+        (self.install / ".git" / selfupdate.MERGE_INCOMPLETE).write_text("interrupted\n")
+
+        def bad_head(argv, timeout, **kw):
+            if "HEAD" in argv:
+                return Result(128, "", "fatal: bad object HEAD", False)
+            return real_run(argv, timeout, **kw)
+
+        r = selfupdate.update(str(self.install), run=bad_head, spawn=lambda *a: None)
+        self.assertEqual(r.state, "incomplete")
+
+    def test_skipped_checkout_still_reports_recorded_fetch_error(self):
+        (self.install / ".git" / selfupdate.FETCH_ERR).write_text("fatal: auth expired\n")
+        (self.install / "a").write_text("edited\n")
+        r = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertEqual(r.state, "skipped")
+        self.assertEqual(r.fetch_error, "fatal: auth expired")
 
     def test_lock_open_error_is_recorded_in_fetch_error(self):
         from unittest import mock
