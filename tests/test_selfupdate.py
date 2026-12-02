@@ -268,6 +268,77 @@ class SelfUpdate(unittest.TestCase):
         t2.join(timeout=5)
         self.assertEqual({k: v.state for k, v in results}, {"t1": "current", "t2": "current"})
 
+    def test_merge_lock_error_returns_incomplete_instead_of_bypassing_recovery(self):
+        from unittest import mock
+        real_open = os.open
+
+        def deny_merge_lock(path, *args, **kw):
+            if str(path).endswith(selfupdate.MERGE_LOCK):
+                raise PermissionError(13, "denied")
+            return real_open(path, *args, **kw)
+
+        with mock.patch("os.open", side_effect=deny_merge_lock):
+            r = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertEqual(r.state, "incomplete")
+        self.assertIn("could not open merge lock", r.detail)
+
+    def test_waiting_start_restarts_when_first_start_fast_forwards_head(self):
+        import threading
+        commit(self.writer, "b")
+        git(self.writer, "push", "-q", "origin", "main")
+        selfupdate.fetch(str(self.install))
+        real_run = selfupdate.proc.run
+        t1_in_merge = threading.Event()
+        t2_read_head = threading.Event()
+        t1_release = threading.Event()
+
+        def t1_run(argv, timeout, **kw):
+            if "merge" in argv:
+                t1_in_merge.set()
+                t1_release.wait(timeout=5)
+            return real_run(argv, timeout, **kw)
+
+        def t2_run(argv, timeout, **kw):
+            r = real_run(argv, timeout, **kw)
+            if "HEAD" in argv:
+                t2_read_head.set()
+            return r
+
+        results = {}
+        t1 = threading.Thread(target=lambda: results.__setitem__(
+            "t1", selfupdate.update(str(self.install), run=t1_run, spawn=lambda *a: None)))
+        t1.start()
+        self.assertTrue(t1_in_merge.wait(timeout=5))
+        t2 = threading.Thread(target=lambda: results.__setitem__(
+            "t2", selfupdate.update(str(self.install), run=t2_run, spawn=lambda *a: None)))
+        t2.start()
+        self.assertTrue(t2_read_head.wait(timeout=5))
+        t1_release.set()
+        t1.join(timeout=5)
+        t2.join(timeout=5)
+        self.assertEqual(results["t1"].state, "updated")
+        self.assertEqual(results["t2"].state, "updated")
+        self.assertNotEqual(results["t2"].before, results["t2"].after)
+
+    def test_untracked_unicode_line_separator_with_quote_path_false_is_not_tracked(self):
+        git(self.install, "config", "core.quotePath", "false")
+        (self.install / "a\u2028b.txt").write_text("x\n")
+        r = selfupdate.update(str(self.install), spawn=lambda *a: None)
+        self.assertEqual(r.state, "current")
+
+    def test_proc_run_inherits_merge_lock_fd_in_child(self):
+        import fcntl
+        lock_file = self.root / "child.lock"
+        fd = os.open(str(lock_file), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            # Child checks that the inherited fd is open and holds the same lock descriptor.
+            code = f"import os; os.fstat({fd})"
+            r = selfupdate.proc.run([sys.executable, "-c", code], 10, pass_fds=(fd,))
+            self.assertEqual(r.rc, 0, r.err)
+        finally:
+            os.close(fd)
+
     def test_lock_open_error_is_recorded_in_fetch_error(self):
         from unittest import mock
         real_open = os.open

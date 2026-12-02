@@ -172,16 +172,22 @@ def _incomplete_marker(git_dir, root):
     return text or f"a previous bw update in {root} did not finish — check git status there before running bw start again"
 
 
-def _split_status(out):
-    """Split `git status --porcelain --untracked-files=all` output into `(tracked, untracked)` sets."""
+def _split_status_z(out):
+    """Split `git status --porcelain -z --untracked-files=all` into `(tracked, untracked)` sets."""
     tracked, untracked = set(), set()
-    for ln in (out or "").splitlines():
-        if not ln:
+    parts = (out or "").split("\0")
+    i = 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if not entry:
             continue
-        if ln.startswith("?? "):
-            untracked.add(ln)
+        if entry.startswith("?? "):
+            untracked.add(entry)
         else:
-            tracked.add(ln)
+            tracked.add(entry)
+            if len(entry) >= 2 and (entry[0] in ("R", "C") or entry[1] in ("R", "C")):
+                i += 1  # skip the original pathname token of a rename/copy
     return tracked, untracked
 
 
@@ -200,6 +206,10 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
                           f"could not read git directory for {root} — check git status there before running bw start again")
         return Result("skipped", None, None, f"{root} is not a git checkout")
     fetch_err = _read_note(git_dir, FETCH_ERR)
+    # Read HEAD before waiting on the lock: if a sibling `bw start` fast-forwards HEAD while we wait,
+    # this process already imported the older code and still needs to restart onto the new checkout.
+    head_before_lock = git("rev-parse", "--short", "HEAD")
+    before_lock = head_before_lock.out.strip() if head_before_lock.rc == 0 and not head_before_lock.timed_out else None
 
     def start_fetch() -> str:
         try:
@@ -218,61 +228,66 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
     try:
         lock_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as e:
-        return Result("failed", None, None, f"could not open merge lock: {e}", fetch_err, "")
+        return Result("incomplete", before_lock, before_lock, f"could not open merge lock: {e}", fetch_err, "")
     try:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
         except OSError as e:
-            return Result("failed", None, None, f"could not lock merge: {e}", fetch_err, "")
+            return Result("incomplete", before_lock, before_lock, f"could not lock merge: {e}", fetch_err, "")
 
         head = git("rev-parse", "--short", "HEAD")
-        before = head.out.strip() if head.rc == 0 and not head.timed_out else None
+        current_head = head.out.strip() if head.rc == 0 and not head.timed_out else None
+        before = before_lock if (before_lock is not None and current_head is not None) else current_head
         incomplete = _incomplete_marker(git_dir, root)
         if incomplete:
             # Auto-clear only when HEAD is readable, index.lock is gone, and no tracked OR untracked files remain.
-            full_status = git("status", "--porcelain", "--untracked-files=all")
-            fully_clean = full_status.rc == 0 and not full_status.timed_out and not full_status.out.strip()
-            if before is None or not fully_clean or _is_locked(git_dir):
-                return Result("incomplete", before, before, incomplete, fetch_err, "")
+            full_status = git("status", "--porcelain", "-z", "--untracked-files=all")
+            fully_clean = full_status.rc == 0 and not full_status.timed_out and not full_status.out
+            if current_head is None or not fully_clean or _is_locked(git_dir):
+                return Result("incomplete", before, current_head, incomplete, fetch_err, "")
             if not _write_note(git_dir, MERGE_INCOMPLETE, ""):
-                return Result("incomplete", before, before, incomplete, fetch_err, "")
-        if before is None:
+                return Result("incomplete", before, current_head, incomplete, fetch_err, "")
+        if current_head is None:
             return Result("skipped", None, None, f"{root} is not a git checkout", fetch_err)
         if git("symbolic-ref", "-q", "HEAD").rc != 0:
-            return Result("skipped", before, before, f"{root} is not on a branch (detached HEAD)", fetch_err)
+            return Result("skipped", before, current_head, f"{root} is not on a branch (detached HEAD)", fetch_err)
         if git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").rc != 0:
-            return Result("skipped", before, before, "its branch has no upstream to pull from", fetch_err)
-        status_before = git("status", "--porcelain", "--untracked-files=all")
+            return Result("skipped", before, current_head, "its branch has no upstream to pull from", fetch_err)
+        status_before = git("status", "--porcelain", "-z", "--untracked-files=all")
         if status_before.rc != 0 or status_before.timed_out:
-            return Result("skipped", before, before, f"{root} has local changes", fetch_err)
-        pre_tracked, pre_untracked = _split_status(status_before.out)
+            return Result("skipped", before, current_head, f"{root} has local changes", fetch_err)
+        pre_tracked, pre_untracked = _split_status_z(status_before.out)
         if pre_tracked:
-            return Result("skipped", before, before, f"{root} has local changes", fetch_err)
+            return Result("skipped", before, current_head, f"{root} has local changes", fetch_err)
 
         in_flight = f"a bw update in {root} was interrupted — check git status there before running bw start again"
         if not _write_note(git_dir, MERGE_INCOMPLETE, in_flight):
-            return Result("failed", before, before,
+            return Result("incomplete", before, current_head,
                           f"could not write {MERGE_INCOMPLETE} in {git_dir}", fetch_err, "")
 
-        r = run(merge_argv(root), GIT_TIMEOUT_S, env=env)
+        merge_kw = {"env": env}
+        if run is proc.run:
+            # Keep the flock held for git merge's lifetime even if the Python parent is killed.
+            merge_kw["pass_fds"] = (lock_fd,)
+        r = run(merge_argv(root), GIT_TIMEOUT_S, **merge_kw)
         if r.timed_out or r.rc != 0:
             reason = f"git merge gave no result after {GIT_TIMEOUT_S} s" if r.timed_out else _reason(r)
             after_r = git("rev-parse", "--short", "HEAD")
-            status_after = git("status", "--porcelain", "--untracked-files=all")
+            status_after = git("status", "--porcelain", "-z", "--untracked-files=all")
             if status_after.rc != 0 or status_after.timed_out:
                 clean = False
             else:
-                post_tracked, post_untracked = _split_status(status_after.out)
+                post_tracked, post_untracked = _split_status_z(status_after.out)
                 clean = not post_tracked and post_untracked <= pre_untracked
             locked = _is_locked(git_dir)
             if after_r.rc != 0 or after_r.timed_out or not clean:
-                after = after_r.out.strip() if after_r.rc == 0 and not after_r.timed_out else before
+                after = after_r.out.strip() if after_r.rc == 0 and not after_r.timed_out else current_head
                 lock_note = " (index.lock present)" if locked else ""
                 return mark_incomplete(
                     before, after,
                     f"{reason}; {root} may be partly updated{lock_note} — check git status there before running bw start again")
             after = after_r.out.strip()
-            if (r.timed_out or after != before) and locked:
+            if (r.timed_out or after != current_head) and locked:
                 return mark_incomplete(
                     before, after,
                     f"{reason}; {root} has index.lock present — check git status there before running bw start again")
@@ -285,7 +300,7 @@ def update(root, run=proc.run, environ=None, spawn=spawn_fetch) -> Result:
         after_r = git("rev-parse", "--short", "HEAD")
         if after_r.rc != 0 or after_r.timed_out:
             return mark_incomplete(
-                before, before,
+                before, current_head,
                 f"could not read HEAD after git merge; check git status in {root} before running bw start again")
         after = after_r.out.strip()
         _write_note(git_dir, MERGE_INCOMPLETE, "")
