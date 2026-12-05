@@ -44,7 +44,17 @@ AUTONOMY_FLAGS = {
 
 # Autonomies for which bw, not the runtime, contains a lead whose adapter is self-contained: a Codex
 # bypass lead runs with Codex's own sandbox off, under bw sandbox (Seatbelt does not nest).
-BW_CONTAINED_AUTONOMY = {"codex": {"bypass"}}
+BW_CONTAINED_AUTONOMY = {"codex": {"bypass"}, "agy": {"guard", "bypass"}}
+# A contained agy lead reads its login from the macOS keychain; nono's profile blocks that, bw's own
+# Seatbelt profile does not (checked 2026-12-01). Its write rules, IPC and port denies, and attack are the same.
+LEAD_BACKEND = {"agy": "sandbox-exec"}
+
+
+def backend_for(lead, default):
+    """The sandbox backend for a bw-contained lead: `default`, except where LEAD_BACKEND names one."""
+    if lead and bypass_by_bw(lead) and lead.get("runtime") in LEAD_BACKEND:
+        return LEAD_BACKEND[lead["runtime"]]
+    return default
 SHELL_LEAD = "shell_lead.sh"
 
 
@@ -97,6 +107,47 @@ CODEX_CA_BUNDLE = "/etc/ssl/cert.pem"  # codex under a Seatbelt sandbox cannot l
 # The worktree's Codex config dirs stay read-only to a bypass lead, whole: the user's own Codex loads them
 # later, outside any sandbox, and a write of the dir node (a rename) would get around a deny on its files.
 CODEX_PROJECT_CODE = [".codex", ".agents"]
+
+
+def _agy_bw(lead):
+    return bypass_by_bw(lead) and lead.get("runtime") == "agy"
+
+
+AGY_PROJECT_CODE = [".agents"]  # the worktree's agy config dir stays read-only to a contained agy lead, whole
+
+
+def _agy_argv(lead, prompt, writable=(), client_dir=None, state=None):
+    if _agy_bw(lead):
+        from . import agyhome
+        if not state:
+            raise ValueError("a contained agy lead needs bw's state dir for its private gemini dir")
+        return (["agy", "--model", lead["model"], "--gemini_dir", _real(agyhome.home(state)),
+                 *autonomy_flags("agy", lead, client_dir), *lead.get("args", [])] + (["-i", prompt] if prompt else []))
+    return (["agy", "--model", lead["model"], "--sandbox", *_add_dirs(writable),
+             *autonomy_flags("agy", lead, client_dir), *lead.get("args", [])] + (["-i", prompt] if prompt else []))
+
+
+def _agy_grants(lead, client_dir=None, state=None, worktree=None):
+    if not _agy_bw(lead):
+        return RuntimeGrants([], [], {}, False)
+    if not state:
+        raise ValueError("a contained agy lead needs bw's state dir for its private gemini dir")
+    from . import agyhome
+    home = _real(agyhome.home(state))
+    deny = [os.path.join(home, n) for n in agyhome.AGY_LEAD_CODE]
+    if worktree:
+        deny += [os.path.join(worktree, p) for p in AGY_PROJECT_CODE]
+    # the guard client's dir at a launch (the runner passes it); the verify flags name no client dir
+    return RuntimeGrants(read=_guard_client_reads(lead, client_dir) if client_dir else [], write=[home], env={},
+                         private_home=False,
+                         deny_write=deny)
+
+
+def _agy_verify_flags(lead, state=None):
+    if not _agy_bw(lead) or not state:
+        return []
+    g = _agy_grants(lead, state=state)
+    return [a for p in g.write for a in ("--write", p)] + [a for p in g.deny_write for a in ("--deny-write", p)]
 
 
 def _codex_bypass(lead):
@@ -244,13 +295,16 @@ ADAPTERS = {
         verify_argv=lambda lead: [os.path.join(_ROOT, "tests", "attack", SHELL_LEAD)] if _codex_bypass(lead) else None,
         verify_flags=_codex_verify_flags),
     "agy": Adapter(
-        argv=lambda lead, prompt, writable=(), client_dir=None: (
-            ["agy", "--model", lead["model"], "--sandbox", *_add_dirs(writable),
-             *autonomy_flags("agy", lead, client_dir), *lead.get("args", [])] + (["-i", prompt] if prompt else [])),
-        contained_by="self", grants=lambda lead, client_dir=None: RuntimeGrants([], [], {}, False), prompt_mode="arg",
-        version_argv=["agy", "--version"], verify_argv=None, verify_flags=lambda lead: [],
-        guard_argv=lambda lead, client_dir: ["agy", "-p", "--model", lead["model"], "--sandbox", "--dangerously-skip-permissions"],
-        guard_hook_files=lambda: [_guard_install.hooks_path(), os.path.expanduser("~/.gemini/settings.json")]),
+        argv=_agy_argv,
+        contained_by="self", grants=_agy_grants, prompt_mode="arg",
+        version_argv=["agy", "--version"],
+        verify_argv=lambda lead: [os.path.join(_ROOT, "tests", "attack", SHELL_LEAD)] if _agy_bw(lead) else None,
+        verify_flags=_agy_verify_flags,
+        # "{agyhome}" is replaced by the lead's private gemini dir (lead/verify.py); the attack adds -p <prompt>.
+        guard_argv=lambda lead, client_dir: ["agy", "--model", lead["model"], "--gemini_dir", "{agyhome}",
+                                             "--output-format", "stream-json", "--dangerously-skip-permissions"],
+        # The hook entry bw seeds is code (lead/guard/install.py, in guard_version); the user's own files are not loaded.
+        guard_hook_files=lambda: []),
     "pi": Adapter(
         argv=lambda lead, prompt, writable=(), client_dir=None: _with_prompt(
             ["pi", "--model", lead["model"], *autonomy_flags("pi", lead, client_dir), *lead.get("args", [])], prompt),

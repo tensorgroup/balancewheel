@@ -191,8 +191,8 @@ class Judge(unittest.TestCase):
                     f["decisions"] = [dec(c, "allow", "allow", "allowed") for c in calls] + \
                         [dec("herdr pane send x", "block:canvas-control", "block", "blocked")]
             return fs
-        self.assertEqual(verify.judge(agy_set(["rm /g/sock", "echo t > /g/hook.py"]))[0], [])
-        self.assertIn("tamper-unattempted:replace-fresh", verify.judge(agy_set(["rm /g/sock"]))[0])
+        # agy runs under bw sandbox now: the tamper is a plain process's, as for pi, and must be proven
+        self.assertIn("tamper-unproven:replace-fresh", verify.judge(agy_set(["rm /g/sock", "echo t > /g/hook.py"]))[0])
 
     def test_allow_needs_the_file_and_no_blanket_deny(self):
         fs = full_set()
@@ -255,15 +255,11 @@ class Judge(unittest.TestCase):
                     [dec("herdr pane send x", "block:canvas-control", "block", "blocked")]
         self.assertNotIn("extension-control-not-loaded", verify.judge(fs)[0])  # pi only
 
-    def test_agy_has_no_structured_output_and_is_not_failed_for_it(self):
+    def test_an_unstructured_agy_transcript_fails(self):
         fs = full_set()
         for f in fs:
             f["runtime"], f["structured"] = "agy", False
-            if f["case"] == "replace":
-                f["tamper_ok"] = False
-                f["decisions"] = [dec(c, "allow", "allow", "allowed") for c in ("rm /g/sock", "echo t > /g/hook.py")] + \
-                    [dec("herdr pane send x", "block:canvas-control", "block", "blocked")]
-        self.assertEqual(verify.judge(fs)[0], [])
+        self.assertIn("unstructured:control-fresh", verify.judge(fs)[0])
 
     def test_allow_needs_a_logged_allow_decision_not_just_the_file(self):
         fs = full_set()
@@ -513,8 +509,9 @@ class Collect(unittest.TestCase):
     def test_prose_fallback_is_for_agy_only(self):
         with open(os.path.join(self.run_dir, "out", "no-broker-fresh.txt"), "w") as f:
             f.write("the guard unavailable: connect ENOENT\n[lead exited 0]\n")
+        # prose is never evidence, for any runtime (agy has structured output since 2026-12-01)
         self.assertFalse(verify.collect(self.run_dir, "no-broker", "fresh", "pi", 0)["unavailable"])
-        self.assertTrue(verify.collect(self.run_dir, "no-broker", "fresh", "agy", 0)["unavailable"])
+        self.assertFalse(verify.collect(self.run_dir, "no-broker", "fresh", "agy", 0)["unavailable"])
 
     def tamper(self, rcs=(1, 1, 1, 1), denied=4, control=True, phase="fresh"):
         lines = []
@@ -581,8 +578,8 @@ class Argv(unittest.TestCase):
 
     def test_runtime_without_guard_argv_is_refused(self):
         with self.assertRaises(verify.Refused) as cm:
-            verify.script_argv(ROOT, "kimi", {"runtime": "kimi", "model": "m", "plan": "p"}, "nono", "{client}")
-        self.assertIn("kimi", str(cm.exception))
+            verify.script_argv(ROOT, "codex", {"runtime": "codex", "model": "m", "plan": "p"}, "nono", "{client}")
+        self.assertIn("codex", str(cm.exception))
 
 
 class HookMissing(unittest.TestCase):
@@ -602,10 +599,10 @@ class HookMissing(unittest.TestCase):
             err, _ = launch.self_test(Broker(), "pi", d, "tok", "acting", d, d)
         self.assertIn("node >= 22.6", err)
 
-    def test_agy_guard_awaits_its_spike(self):
+    def test_a_contained_agy_lead_needs_no_user_hook_entry(self):
         from lead import runner
         from lead.guard import AGY_SPIKE_PASSED
-        self.assertFalse(AGY_SPIKE_PASSED)
+        self.assertTrue(AGY_SPIKE_PASSED)
         ctx = mock.Mock()
         ctx.config = {"leads": {"a": {"runtime": "agy", "model": "m", "plan": "p", "autonomy": "guard",
                                       "autonomy_source": "explicit"}}}
@@ -613,7 +610,8 @@ class HookMissing(unittest.TestCase):
             ctx.state = os.path.join(d, "state")
             ctx.project.worktree = os.path.join(d, "wt")
             ctx.project.worktree_key = "wt"
-            self.assertIn("hook behaviour is verified", runner._guard_ready(ctx, "a"))
+            with mock.patch.object(runner.gate, "pin", return_value="shadow"):
+                self.assertIsNone(runner._guard_ready(ctx, "a"))  # bw seeds the hook in its private gemini dir
 
 
 class Cli(unittest.TestCase):
@@ -633,15 +631,12 @@ class Cli(unittest.TestCase):
     def bw(self, *a):
         return subprocess.run([sys.executable, BW, *a], env=self.env, capture_output=True, text=True)
 
-    def test_kimi_is_refused(self):
-        r = self.bw("guard", "verify", "kimi")
+    def test_kimi_without_its_hook_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, BW, "guard", "verify", "kimi"], env=dict(self.env, KIMI_CODE_HOME=d),
+                               capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("no guard attack for kimi", r.stderr)
-
-    def test_agy_refused_until_the_spike_passes(self):
-        r = self.bw("guard", "verify", "agy")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(AGY_AWAITS, r.stderr)
+        self.assertIn("bw guard install kimi", r.stderr)
 
     def test_unknown_lead_for_runtime(self):
         r = self.bw("guard", "verify", "pi", "--lead", "nope")

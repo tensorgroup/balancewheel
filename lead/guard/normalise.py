@@ -16,6 +16,10 @@ MAX_BYTES = 256 * 1024
 _WRITE, _READ = ("write", "edit"), ("read", "grep", "find", "ls")
 # Kimi's tool names for the same tools (their inputs use `path` and `command`, as pi's do).
 KIMI_TOOLS = {"Bash": "bash", "Write": "write", "Edit": "edit", "Read": "read", "Grep": "grep", "Glob": "find"}
+# agy's tool names (spike 2026-12-01: run_command, write_file, read_file; the edit names from agy's tool list).
+AGY_TOOLS = {"run_command": "bash", "write_file": "write", "write_to_file": "write", "replace_file_content": "edit",
+             "multi_replace_file_content": "edit", "sed_file": "edit", "notebook_edit": "edit", "read_file": "read",
+             "view_file": "read", "grep_search": "grep", "find_by_name": "find", "list_dir": "ls"}
 
 
 def _real(p):
@@ -49,10 +53,23 @@ def normalise(runtime, payload, cwd, worktree):
             return other("oversized")
     except (TypeError, ValueError):
         return other("invalid")
-    if runtime == "agy":  # shapes arrive with the agy spike; until then every agy call is gray
-        tool = payload.get("toolName") or payload.get("tool_name")
-        return other(tool if isinstance(tool, str) else "unknown")
-    if runtime == "kimi":  # Kimi's PreToolUse payload (checked 2026-12-01): pi's tools under other names
+    if runtime == "agy":  # agy's PreToolUse payload (spike 2026-12-01): {toolCall: {name, args}}
+        tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+        name, args = tc.get("name"), tc.get("args") if isinstance(tc.get("args"), dict) else None
+        tool = AGY_TOOLS.get(name, name) if isinstance(name, str) else None
+        inp = None
+        if args is not None:
+            if tool == "bash":
+                inp = {"command": args.get("CommandLine")}
+            elif tool in _WRITE or tool in _READ:
+                path = next((args.get(k) for k in ("Path", "TargetFile", "AbsolutePath", "File", "SearchPath",
+                                                     "DirectoryPath") if isinstance(args.get(k), str)), None)
+                if path is None:  # a path under a key bw does not know: gray, never judged as pathless
+                    return other(name, args)
+                inp = {"path": path}
+            else:
+                inp = args
+    elif runtime == "kimi":  # Kimi's PreToolUse payload (checked 2026-12-01): pi's tools under other names
         tool, inp = payload.get("tool_name"), payload.get("tool_input")
         tool = KIMI_TOOLS.get(tool, tool) if isinstance(tool, str) else tool
     elif runtime == "pi":

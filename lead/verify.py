@@ -117,13 +117,16 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     if not lead:
         return False, (f"bw: lead {lead_name} is not contained by bw" if lead_name
                        else f"bw: no {runtime} lead is contained by bw")
-    which = sandbox.backend()
+    which = runtimes.backend_for(lead, sandbox.backend())
     ports = sandbox.denied_ports(config)
     script = os.path.join(ROOT, "tests", "attack", "lead_containment.sh")
     deny = [a for p in ports for a in ("--deny-port", str(p))]
     if lead.get("runtime") == "codex" and runtimes.bypass_by_bw(lead):  # its home must exist, as at a start
         from . import codexhome
         codexhome.seed(state, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
+    if lead.get("runtime") == "agy" and runtimes.bypass_by_bw(lead):
+        from . import agyhome
+        agyhome.seed(state)
     flags = runtimes.verify_flags_for(ad, lead, state)
     argv = [script, "--backend", which, *deny, *flags, "--", *ad.verify_argv(lead)]
     def real_key():
@@ -186,8 +189,12 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
     lead = _lead(config, runtime, lead_name)
     if not lead:
         return False, f"bw: no lead in the config uses runtime {runtime}"
-    which = sandbox.backend()
+    which = runtimes.backend_for(lead, sandbox.backend())
     argv = guard_judge.script_argv(ROOT, runtime, lead, which, "{client}")
+    if runtime == "agy" and runtimes.bypass_by_bw(lead):  # its private gemini dir, seeded with the hook entry
+        from . import agyhome
+        agyhome.seed(state)
+        argv = [a.replace("{agyhome}", os.path.realpath(agyhome.home(state))) for a in argv]
     ports = sandbox.denied_ports(config)
     return _attack(state, run, argv, lambda: containment.guard_key(runtime, ad.version_argv, which, ad.guard_hook_files(),
                                                                   run=run, ports=ports),
@@ -300,7 +307,7 @@ def _reverify(config, state, runtime, now, run, allow_run, version_ok, on_attack
     ad = ADAPTERS.get(runtime)
     plan = []  # (kind, lead_name, finished Item or None, attack, why)
     for kind, lead_name in items_for_runtime(config, runtime):
-        which = sandbox.backend()
+        which = runtimes.backend_for(config["leads"][lead_name], sandbox.backend())
         if kind == "containment":
             key, store, attack = containment.verification_key(runtime, ad.version_argv, which, run=run,
                                                               ports=sandbox.denied_ports(config),

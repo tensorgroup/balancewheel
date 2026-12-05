@@ -231,6 +231,10 @@ class Session:
         # own sandbox stops at the worktree (Codex, agy) get it as an extra writable dir. The panel
         # request dir is inside it, so it needs no grant of its own.
         extra = {"system_prompt": system_prompt} if system else {}
+        if self.lead["runtime"] == "agy" and runtimes.bypass_by_bw(self.lead):  # its private gemini dir, freshly seeded
+            from . import agyhome
+            agyhome.seed(ctx.state)
+            extra["state"] = ctx.state
         if _codex_bypass(ctx, self.lead):  # again, right before the fork: the worktree may have changed since
             extra["mcp_off"] = codexcheck.check(ctx.config, ctx.state, ctx.project, self.lead, ctx.backend, run=ctx.run)
         contained = runtimes.containment(self.lead, self.adapter)
@@ -259,7 +263,7 @@ class Session:
                 rg = rg._replace(write=list(rg.write) + [home])
             scratch = os.path.realpath(tempfile.mkdtemp(prefix="bw-lead-"))
             grants = sandbox.lead_grants(ctx.project, rg, ctx.state)
-            argv, drop_profile = sandbox.wrap(argv, grants, ctx.backend, home, scratch, rg.env,
+            argv, drop_profile = sandbox.wrap(argv, grants, runtimes.backend_for(self.lead, ctx.backend), home, scratch, rg.env,
                                               sandbox.denied_ports(ctx.config))
 
             def cleanup():  # idempotent: the nono profile, then the session's scratch dir
@@ -307,7 +311,7 @@ class Session:
         profile = ctx.project.profile
         # before the broker: the gate's mode is the broker's (G-n). A pinned-shadow profile never acts,
         # so it does not pay for the guard key (the runtime's version call)
-        key = _guard_key(ctx, rt) if gate.pin(ctx.config, profile) != "shadow" else None
+        key = _guard_key(ctx, rt, self.lead) if gate.pin(ctx.config, profile) != "shadow" else None
         mode, gate_said = self._guard_mode(ctx, profile, rt, key)
         version = containment._first_line(self.adapter.version_argv)
         session = {"session_id": self.id, "project": ctx.project.worktree_key, "profile": profile,
@@ -766,7 +770,7 @@ def _guard_ready(ctx, lead_name):
         sandbox.refuse_overlap(ctx.state, [ctx.project.worktree])
     except ValueError as e:
         return f"the guard state dir must be outside the worktree: {e}"
-    if lead["runtime"] == "agy":
+    if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # a contained agy lead gets bw's seeded hook
         if not guardpkg.AGY_SPIKE_PASSED:
             return guardpkg.AGY_AWAITS
         if not guard_install.agy_installed(guard_install.hooks_path()):
@@ -781,12 +785,12 @@ def _guard_ready(ctx, lead_name):
     # Only a pinned-acting profile can be refused, so only it computes the guard key.
     if gate.pin(ctx.config, ctx.project.profile) != "acting":
         return None
-    return gate.refuses(ctx.config, ctx.state, ctx.project.profile, lead["runtime"], _guard_key(ctx, lead["runtime"]))
+    return gate.refuses(ctx.config, ctx.state, ctx.project.profile, lead["runtime"], _guard_key(ctx, lead["runtime"], lead))
 
 
-def _guard_key(ctx, runtime):
+def _guard_key(ctx, runtime, lead=None):
     ad = ctx.adapters[runtime]
-    return containment.guard_key(runtime, ad.version_argv, ctx.backend, ad.guard_hook_files(),
+    return containment.guard_key(runtime, ad.version_argv, runtimes.backend_for(lead, ctx.backend), ad.guard_hook_files(),
                                  ports=sandbox.denied_ports(ctx.config))
 
 
@@ -817,7 +821,7 @@ def _verified(ctx, lead_name):
     ad = ctx.adapters[lead["runtime"]]
     if runtimes.containment(lead, ad) != "bw":
         return True
-    key = containment.verification_key(lead["runtime"], ad.version_argv, ctx.backend,
+    key = containment.verification_key(lead["runtime"], ad.version_argv, runtimes.backend_for(lead, ctx.backend),
                                        ports=sandbox.denied_ports(ctx.config),
                                        grants=runtimes.verify_flags_for(ad, lead, ctx.state))
     return containment.is_verified(ctx.state, lead["runtime"], key)

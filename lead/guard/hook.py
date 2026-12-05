@@ -19,7 +19,7 @@ import stat
 import sys
 import time
 
-# agy's real no-opinion answer is confirmed by the agy spike; "{}" is provisional until then.
+# agy (spike 2026-12-01): "{}" is no opinion; {"decision": "deny", "reason": …} stops the call.
 INERT_ANSWER = "{}"
 DEADLINE = 2.0
 MAX_REQUEST = 1024 * 1024  # a request line over this is replaced by a stub
@@ -118,7 +118,10 @@ def answer(decision, reason):
         why = reason if decision == "block" else "bw guard would ask, and this lead runs unattended: " + reason
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                   "permissionDecisionReason": why}})
-    return json.dumps({"decision": TO_AGY[decision], "reason": reason})
+    if decision == "allow":  # no opinion: a contained agy lead runs with --dangerously-skip-permissions
+        return INERT_ANSWER
+    why = reason if decision == "block" else "bw guard would ask, and this lead runs unattended: " + reason
+    return json.dumps({"decision": "deny", "reason": why})
 
 
 def run():

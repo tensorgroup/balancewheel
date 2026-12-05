@@ -7,7 +7,7 @@ and the normaliser can read them; until then every agy call is gray.
 import hashlib
 import os
 
-AGY_SPIKE_PASSED = False
+AGY_SPIKE_PASSED = True  # 2026-12-01: PreToolUse payload {toolCall: {name, args}}; {"decision": "deny"} blocks
 AGY_AWAITS = "agy guard is unavailable until agy's hook behaviour is verified; set autonomy manual or bypass"
 DECIDING = ("lexer.py", "rules.py", "normalise.py", "redact.py")
 HERE = os.path.dirname(os.path.realpath(__file__))

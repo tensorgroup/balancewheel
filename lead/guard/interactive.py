@@ -68,7 +68,7 @@ def is_checked(state, runtime, key):
 
 # Runtimes whose guarded lead runs unattended: a guard ask is a deny with the reason, never a prompt, so
 # there is no approval prompt to check by hand (the gate counts the condition as held for them).
-UNATTENDED = {"kimi"}
+UNATTENDED = {"kimi", "agy"}  # a contained agy lead runs with --dangerously-skip-permissions
 
 
 def supported(runtime):

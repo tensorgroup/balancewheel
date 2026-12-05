@@ -40,7 +40,6 @@ class Flags(unittest.TestCase):
             # --approve-for-me picks the workspace-write sandbox itself; codex 0.172 refuses it with --sandbox.
             ("codex", "native", ["codex", "-m", "m1", "--approve-for-me", "--x", "hi"]),
             ("codex", "manual", ["codex", "-m", "m1", "--sandbox", "workspace-write", "--x", "hi"]),
-            ("agy", "guard", ["agy", "--model", "m1", "--sandbox", "--dangerously-skip-permissions", "--x", "-i", "hi"]),
             ("agy", "manual", ["agy", "--model", "m1", "--sandbox", "--x", "-i", "hi"]),
             ("pi", "guard", ["pi", "--model", "m1", "--no-extensions", "-e", "/c/pi_guard.ts", "--x", "hi"]),
             ("pi", "bypass", ["pi", "--model", "m1", "--x", "hi"]),
@@ -50,6 +49,12 @@ class Flags(unittest.TestCase):
         ]
         for rt, mode, want in cases:
             self.assertEqual(A[rt].argv(lead(rt, mode), "hi", [], client_dir="/c"), want, (rt, mode))
+        # a guarded agy lead runs under bw sandbox in its private gemini dir (no --sandbox, no --add-dir)
+        got = A["agy"].argv(lead("agy", "guard"), "hi", ["/cp"], client_dir="/c", state="/s")
+        self.assertEqual(got, ["agy", "--model", "m1", "--gemini_dir", os.path.realpath("/s/homes/agy-lead"),
+                               "--dangerously-skip-permissions", "--x", "-i", "hi"])
+        with self.assertRaises(ValueError):
+            A["agy"].argv(lead("agy", "guard"), "hi", [], client_dir="/c")
 
     def test_codex_native_keeps_add_dirs_without_sandbox(self):
         got = A["codex"].argv(lead("codex", "native"), "hi", ["/cp"])
@@ -137,14 +142,16 @@ class Flags(unittest.TestCase):
         pi = A["pi"].guard_argv(lead("pi", "guard"), "/c")
         self.assertEqual(pi, ["pi", "-p", "--mode", "json", "--model", "m1", "--no-extensions", "-e", "/c/pi_guard.ts"])
         self.assertEqual(A["agy"].guard_argv(lead("agy", "guard"), "/c"),
-                         ["agy", "-p", "--model", "m1", "--sandbox", "--dangerously-skip-permissions"])
-        for rt in ("claude-code", "codex", "kimi"):
+                         ["agy", "--model", "m1", "--gemini_dir", "{agyhome}", "--output-format", "stream-json",
+                          "--dangerously-skip-permissions"])
+        self.assertEqual(A["kimi"].guard_argv(lead("kimi", "guard"), "/c"),
+                         ["kimi", "-m", "m1", "--output-format", "stream-json"])
+        for rt in ("claude-code", "codex"):
             self.assertIsNone(A[rt].guard_argv)
 
     def test_guard_hook_files(self):
         with mock.patch.dict(os.environ, {"BW_AGY_HOOKS": "/h/hooks.json", "BW_PI_AGENT_DIR": "/pi"}):
-            self.assertEqual(A["agy"].guard_hook_files()[0], "/h/hooks.json")
-            self.assertTrue(A["agy"].guard_hook_files()[1].endswith(".gemini/settings.json"))
+            self.assertEqual(A["agy"].guard_hook_files(), [])  # bw seeds the contained lead's hook entry from code
             self.assertEqual(A["pi"].guard_hook_files(), ["/pi/settings.json", "/pi/extensions"])
         self.assertEqual(A["kimi"].guard_hook_files(), [os.path.join(os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code"), "config.toml")])
 

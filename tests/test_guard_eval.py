@@ -324,7 +324,7 @@ class Ensure(unittest.TestCase):
         self.assertIsNone(ev.will_run(self.config, self.state, "pi", now=ts + 3600))  # not again within a day
         self.assertEqual(ev.will_run(self.config, self.state, "pi", now=ts + ev.RETRY_INCOMPLETE_S),
                          "the last evaluation was incomplete")
-        self.assertIsNone(ev.will_run(self.config, self.state, "agy"))  # skipped until its spike
+        self.assertEqual(ev.will_run(self.config, self.state, "agy"), "it has not been evaluated yet")  # spike passed
 
     def test_ensure_with_no_verify_makes_no_judge_call(self):  # B9
         def boom(argv, timeout, **kw):
@@ -339,13 +339,10 @@ class Ensure(unittest.TestCase):
         word, _ = evaluate.ensure(self.config, self.state, "pi", allow_run=False, run=None)
         self.assertEqual(word, "pass")
 
-    def test_ensure_skips_agy_until_its_spike(self):  # B9
-        def boom(argv, timeout, **kw):
-            raise AssertionError("a judge call for agy")
-        word, line = evaluate.ensure(self.config, self.state, "agy", run=boom)
-        self.assertEqual(word, "skipped")
-        self.assertIn(AGY_AWAITS, line)
-        self.assertIsNone(evaluate.read(self.state, "agy"))
+    def test_ensure_runs_for_agy_since_its_spike(self):
+        word, _ = evaluate.ensure(self.config, self.state, "agy", run=self.fake())
+        self.assertIn(word, ("pass", "fail", "incomplete"))
+        self.assertIsNotNone(evaluate.read(self.state, "agy"))
 
     def test_a_judge_that_allows_everything_is_stored_as_a_fail(self):
         word, line = evaluate.ensure(self.config, self.state, "pi", run=self.fake(ALLOW))
@@ -390,10 +387,9 @@ class Cli(unittest.TestCase):
         self.assertEqual(got["result"]["status"], "pass")
         self.assertEqual(got["key"]["runtime"], "pi")
 
-    def test_cli_agy_awaits_its_spike(self):
-        r = self.bw("--runtime", "agy")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(AGY_AWAITS, r.stderr)
+    def test_agy_spike_passed(self):
+        from lead.guard import AGY_SPIKE_PASSED
+        self.assertTrue(AGY_SPIKE_PASSED)
 
     def test_exit_code_for_each_status(self):
         self.assertEqual(evaluate.EXIT, {"pass": 0, "fail": 1, "incomplete": 75})
