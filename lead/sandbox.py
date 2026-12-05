@@ -34,8 +34,10 @@ Grants = namedtuple("Grants", "rules read deny_read reread tool_read extra")    
 # tool_read: a seat's toolchain reads (seats.grants). Unlike `read`, they never lift a secret deny;
 # extra: raw Seatbelt deny rules that go last in both backends' profiles (seats.grants: agent sockets, keychain).
 Grants.__new__.__defaults__ = ((), (), (), ())
-RuntimeGrants = namedtuple("RuntimeGrants", "read write env private_home deny_write")
-RuntimeGrants.__new__.__defaults__ = ((),)  # deny_write: paths inside `write` that stay read-only
+RuntimeGrants = namedtuple("RuntimeGrants", "read write env private_home deny_write rewrite")
+# deny_write: paths inside `write` that stay read-only; rewrite: paths inside a deny_write that the runtime
+# writes again (its own state, not code), always inside `write`, so they cannot widen the grants.
+RuntimeGrants.__new__.__defaults__ = ((), ())
 BW_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # bw's checkout (lead.paths.ROOT)
 
 IPC_DENIES = ["(deny lsopen)", "(deny appleevent-send)", "(deny user-preference-write)",
@@ -211,6 +213,11 @@ def lead_grants(project, runtime, state_dir):
     rules = [("allow", "subpath", wt), ("allow", "subpath", common), ("allow", "subpath", handoffs)]
     rules += [("allow", "subpath", _real(p)) for p in runtime.write]
     rules += [("deny", "subpath", _real(p)) for p in runtime.deny_write]
+    for p in runtime.rewrite:  # after the denies: Seatbelt takes the last rule that matches
+        rp = _real(p)
+        if not _inside(rp, [_real(w) for w in runtime.write]):
+            raise ValueError(f"a rewrite path must be inside the runtime's write grants: {rp}")
+        rules.append(("allow", "subpath", rp))
     # Anything git reads as configuration or runs as code stays read-only: hooks, config,
     # attributes (info/), submodule git dirs (modules/), other worktrees' admin dirs, and the
     # pointers that say where the git dir is — rewriting those aims git at a planted config.
@@ -360,6 +367,7 @@ def _cli(args):
     run.add_argument("--read", action="append", default=[])
     run.add_argument("--write", action="append", default=[])
     run.add_argument("--deny-write", action="append", default=[])
+    run.add_argument("--rewrite", action="append", default=[])
     run.add_argument("--env", action="append", default=[])
     run.add_argument("--private-home", action="store_true")
     run.add_argument("--deny-port", action="append", type=int, default=[])
@@ -379,7 +387,8 @@ def _cli(args):
         os.makedirs(home, exist_ok=True)
         _link_git_identity(home)
         writes.append(home)
-    grants = lead_grants(project, RuntimeGrants(a.read, writes, env, a.private_home, a.deny_write), a.state_dir)
+    grants = lead_grants(project, RuntimeGrants(a.read, writes, env, a.private_home, a.deny_write, a.rewrite),
+                         a.state_dir)
     full, _ = wrap(argv, grants, a.backend or backend(), home, scratch, env, a.deny_port or denied_ports())
     os.chdir(project.worktree)
     os.execvp(full[0], full)

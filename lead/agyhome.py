@@ -19,6 +19,9 @@ AGY_LEAD_CODE = ["settings.json", "GEMINI.md", "skills", "policies", "config", "
                  "antigravity-cli/settings.json", "antigravity-cli/GEMINI.md", "antigravity-cli/extensions",
                  "antigravity-cli/updater", "antigravity-cli/knowledge", "antigravity-cli/implicit",
                  "antigravity-cli/annotations"]
+# agy's own state inside a code name: `config/projects` (its project records; agy cannot start without it,
+# checked 2026-12-05). Writable again, and gone at the next start with the rest of `config`.
+AGY_LEAD_STATE = ["config/projects"]
 MAX_TEXT = 256 * 1024
 
 

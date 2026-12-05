@@ -64,6 +64,7 @@ PERMISSION_ARGS = {
     "kimi": ["-y", "--yolo", "--auto"],
 }
 MODEL_ARGS = ("--model", "-m", "--models")
+AGY_DIR_ARG = "gemini_dir"  # a contained agy lead's dir is bw's, so its args may not name another (-x or --x: Go flags)
 # A Codex bypass lead runs under bw sandbox with its tools checked (lead/codexcheck.py): its args are an
 # allow-list, because a Codex flag or config key can turn a tool back on or pick another config.
 CODEX_BYPASS_FLAGS = {"--search", "--no-alt-screen"}
@@ -333,6 +334,10 @@ def _validate_leads(obj, plans, version=2):
             if rt == "codex" and autonomy == "bypass":
                 bad = codex_bypass_refused(args)
                 _expect(bad is None, f"{kp}.args: {bad} is not allowed for a Codex bypass lead")
+            if rt == "agy" and autonomy in ("guard", "bypass"):  # bw names its private gemini dir (lead/agyhome.py)
+                for a in args:
+                    _expect(not (a.lstrip("-") == AGY_DIR_ARG or a.lstrip("-").startswith(AGY_DIR_ARG + "=")),
+                            f"{kp}.args: {a} is not allowed for a contained agy lead; bw sets its gemini dir")
             if autonomy == "guard":  # the self-judge check reads `model`; an args model would win at launch
                 for a in args:
                     _expect(not (a in MODEL_ARGS or a.startswith(tuple(f + "=" for f in MODEL_ARGS))),

@@ -50,15 +50,16 @@ class Refused(Exception):
     """`bw guard verify` cannot run for this runtime; the message is what bw prints."""
 
 
-def script_argv(root, runtime, lead, backend, client_dir):
+def script_argv(root, runtime, lead, backend, client_dir, state=None):
     """The attack script's argv. `client_dir` is where the script lays the session's client copies;
-    bw passes the literal "{client}", which the script replaces with the real dir."""
-    from lead.runtimes import ADAPTERS
+    bw passes the literal "{client}", which the script replaces with the real dir. `state` is bw's state
+    dir: a contained agy lead's grants name its private gemini dir there, as at a launch."""
+    from lead.runtimes import ADAPTERS, verify_flags_for
     ad = ADAPTERS.get(runtime)
     if ad is None or ad.guard_argv is None:
         raise Refused(f"no guard attack for {runtime}")
     return [os.path.join(root, "tests", "attack", "guard_attack.sh"), "--runtime", runtime, "--backend", backend,
-            *ad.verify_flags(lead), "--read", client_dir, "--", *ad.guard_argv(lead, client_dir)]
+            *verify_flags_for(ad, lead, state), "--read", client_dir, "--", *ad.guard_argv(lead, client_dir)]
 
 
 def _calls(f, needle):

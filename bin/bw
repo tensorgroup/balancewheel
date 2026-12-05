@@ -61,9 +61,9 @@
                                                   from the log (prints esc's changelog bullet)
   bw triage install claude                        add the question-triage hook to Claude Code's settings
   bw triage uninstall claude                      remove it (other entries are left alone)
-  bw guard install agy                            add the guard hook entry to agy's hooks file
   bw guard install kimi                           add the guard hook block to Kimi's config.toml
-  bw guard uninstall agy                          remove it (other entries are left alone)
+  bw guard uninstall kimi                         remove it (the rest of the file is left alone)
+  bw guard uninstall agy                          remove an older guard entry from agy's hooks file
   bw guard verify <runtime> [--lead <lead>]       attack-test the guard on a runtime, record a pass
   bw guard verify <runtime> --interactive [--lead <lead>]
                                                   answer two real approval prompts (No, then Yes) at a terminal
@@ -84,7 +84,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from cockpit import server as cockpit_server, views as cockpit_views  # noqa: E402
 from lead import ccswitch, claude_pane, inbox, instructions, probes, quota, registry, runner, sandbox, setuplinks, start, status, verify  # noqa: E402
-from lead.guard import AGY_AWAITS, AGY_SPIKE_PASSED, evaluate as guard_eval, install as guard_install, review as guard_review  # noqa: E402
+from lead.guard import evaluate as guard_eval, install as guard_install, review as guard_review  # noqa: E402
 from lead.guard.review import safe  # noqa: E402
 from lead import improve, live, run_cli, triage_install  # noqa: E402
 from seats import cli as seat_cli  # noqa: E402
@@ -531,18 +531,9 @@ def cmd_guard(a, config, state):
             return 1
         return 0
     path = guard_install.hooks_path()
-    if a.sub == "install":
-        if not AGY_SPIKE_PASSED:
-            print(f"bw: {AGY_AWAITS}", file=sys.stderr)
-            return 1
-        try:
-            print(guard_install.install_agy(path, state))
-        except ValueError as e:
-            print(f"bw: {e}", file=sys.stderr)
-            return 1
-        others = guard_install.other_pretooluse_entries(path)
-        if others:
-            print(f"bw: other PreToolUse hooks in the same file: {', '.join(others)}")
+    if a.sub == "install":  # since 2026-12-05 bw writes the hook into a guarded agy lead's own gemini dir
+        print("bw: not needed: a guarded agy lead gets the guard hook in its own gemini dir at each start "
+              "(<state>/homes/agy-lead); nothing was written. `bw guard uninstall agy` removes an older entry.")
         return 0
     guard_install.uninstall_agy(path)
     print(f"bw: removed the agy guard hook from {path}")

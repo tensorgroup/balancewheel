@@ -140,14 +140,15 @@ def _agy_grants(lead, client_dir=None, state=None, worktree=None):
     # the guard client's dir at a launch (the runner passes it); the verify flags name no client dir
     return RuntimeGrants(read=_guard_client_reads(lead, client_dir) if client_dir else [], write=[home], env={},
                          private_home=False,
-                         deny_write=deny)
+                         deny_write=deny, rewrite=[os.path.join(home, p) for p in agyhome.AGY_LEAD_STATE])
 
 
 def _agy_verify_flags(lead, state=None):
     if not _agy_bw(lead) or not state:
         return []
     g = _agy_grants(lead, state=state)
-    return [a for p in g.write for a in ("--write", p)] + [a for p in g.deny_write for a in ("--deny-write", p)]
+    return ([a for p in g.write for a in ("--write", p)] + [a for p in g.deny_write for a in ("--deny-write", p)]
+            + [a for p in g.rewrite for a in ("--rewrite", p)])
 
 
 def _codex_bypass(lead):

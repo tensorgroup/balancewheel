@@ -1,4 +1,4 @@
-import os, sys, unittest
+import os, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -137,6 +137,17 @@ class Flags(unittest.TestCase):
     def test_other_grants_accept_client_dir(self):
         for rt in ("claude-code", "codex", "agy", "kimi"):
             A[rt].grants(lead(rt), client_dir="/c")
+
+    def test_contained_agy_rewrites_only_its_projects_dir(self):
+        with tempfile.TemporaryDirectory() as st:
+            st = os.path.realpath(st)
+            home = os.path.join(st, "homes", "agy-lead")
+            g = A["agy"].grants(lead("agy", "guard"), state=st)
+            self.assertIn(os.path.join(home, "config"), g.deny_write)
+            self.assertEqual(g.rewrite, [os.path.join(home, "config", "projects")])
+            flags = runtimes.verify_flags_for(A["agy"], lead("agy", "guard"), st)
+            self.assertEqual(flags[flags.index("--rewrite") + 1], os.path.join(home, "config", "projects"))
+        self.assertEqual(A["agy"].grants(lead("agy", "manual")).rewrite, ())
 
     def test_guard_argv(self):
         pi = A["pi"].guard_argv(lead("pi", "guard"), "/c")

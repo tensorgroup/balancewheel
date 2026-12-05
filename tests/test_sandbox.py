@@ -446,9 +446,9 @@ class EscapesUnderSeatbelt(unittest.TestCase):
 
     backend = "sandbox-exec"
 
-    def sh(self, where, script):
+    def sh(self, where, script, rewrite=()):
         rt = sandbox.RuntimeGrants(read=[], write=[str(self.rtdir)], env={}, private_home=False,
-                                   deny_write=[str(self.rtdir / "bin")])
+                                   deny_write=[str(self.rtdir / "bin")], rewrite=list(rewrite))
         g = sandbox.lead_grants(resolve_project(str(where), {"projects": {}, "default_profile": "d"}), rt, str(self.state))
         argv, cleanup = sandbox.wrap(["/bin/sh", "-c", script], g, self.backend, os.path.expanduser("~"),
                                      str(self.scratch), {})
@@ -462,6 +462,22 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         self.sh(where, script)
         after = path.read_bytes() if path.is_file() else None
         self.assertEqual(before, after, f"{script!r} changed {path}")
+
+    def test_rewrite_reopens_one_path_inside_a_denied_dir(self):
+        state_dir = self.rtdir / "bin" / "projects"
+        r = self.sh(self.wt, f"mkdir {state_dir} && echo s > {state_dir}/p.json; echo c > {self.rtdir}/bin/code",
+                    rewrite=[str(state_dir)])
+        self.assertEqual((state_dir / "p.json").read_text(), "s\n", r.stderr)
+        self.assertFalse((self.rtdir / "bin" / "code").exists())
+        self.sh(self.wt, f"mv {self.rtdir}/bin {self.rtdir}/moved", rewrite=[str(state_dir)])
+        self.assertTrue((self.rtdir / "bin").is_dir())  # the denied dir node cannot be renamed away
+
+    def test_rewrite_outside_the_write_grants_is_refused(self):
+        rt = sandbox.RuntimeGrants(read=[], write=[str(self.rtdir)], env={}, private_home=False,
+                                   deny_write=[str(self.rtdir / "bin")], rewrite=[str(self.root / "elsewhere")])
+        with self.assertRaisesRegex(ValueError, "rewrite path must be inside"):
+            sandbox.lead_grants(resolve_project(str(self.wt), {"projects": {}, "default_profile": "d"}), rt,
+                                str(self.state))
 
     def test_seat_logins_unreadable_to_a_lead(self):  # S6
         logins = self.state / "seats" / "logins" / "kimi"; logins.mkdir(parents=True)

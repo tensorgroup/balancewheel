@@ -53,11 +53,11 @@ outside a git worktree it shows `bw status`.
     bw triage install claude       # the question-triage hook in Claude Code's settings (uninstall removes it)
     bw answer <id> "<text>"  # answer an ask, or close a notice
     bw cap <plan>            # record that a plan is capped (for leads without a statusline)
-    bw sandbox verify <rt>   # attack-test a bw-contained runtime (pi, kimi) and record a pass
+    bw sandbox verify <rt>   # attack-test a bw-contained runtime (pi, kimi; codex and agy leads that bw contains)
     bw guard review          # audit the guard's stops and sampled allows, one evidence key at a time
     bw guard review --remark <id>  # mark a decision again, to correct a wrong mark
-    bw guard verify <rt>     # attack-test the guard on a runtime (pi) and record a pass
-    bw guard install agy     # add the guard's entry to agy's hooks file (uninstall: bw guard uninstall agy)
+    bw guard verify <rt>     # attack-test the guard on a runtime (pi, kimi, agy) and record a pass
+    bw guard install kimi    # add the guard's hook block to Kimi's config.toml (uninstall: bw guard uninstall kimi)
     bw panel <checkpoint> [target]  # convene a review panel (your lead does this for you; see below)
     bw panel status [<panel-id>]    # open panels of this worktree (also: ask, log, amend)
     bw seat list             # seats, their verification, and caps (the panel runs seats; you rarely run one)
@@ -114,7 +114,8 @@ once for each bw-contained lead runtime.
   checkpoint.
 - **Containment.** Claude Code, Codex, and agy run with their own sandboxes and your real
   configuration (`contained by self`); whether they prompt is their lead's `autonomy`
-  (next bullet). pi and Kimi run under
+  (next bullet). A Codex `bypass` lead and an agy `guard` or `bypass` lead are the exceptions: bw
+  contains them as it contains pi and Kimi. pi and Kimi run under
   `bw sandbox` — nono when installed, macOS `sandbox-exec` otherwise — and only after
   `bw sandbox verify` passed on their current version: writes stop at the worktree, the git
   data a commit needs, the runtime's own state, and the checkpoint dir; git hooks and
@@ -195,14 +196,11 @@ once for each bw-contained lead runtime.
   gate" below). `bw guard review` shows the stops and a sample of the allows,
   you mark each right or wrong, and the evidence accumulates per evidence key: profile,
   runtime, rules version, policy digest, judge model, and prompt hash (not per lead, and not per
-  runtime version). A guarded agy lead
-  is refused until agy's hook behaviour has been observed (a usage-capped spike), so
-  `bw guard install agy` and `bw guard verify agy` refuse for the same reason; **under
-  schema 3 an agy lead must set `autonomy` explicitly (`manual` or `bypass`) until agy's
-  hooks are verified**, because its default is `guard`. `bw status` prints a `guard:` line
+  runtime version). An agy lead in `guard` or `bypass` runs under `bw sandbox` (since 2026-12-05; see
+  "agy under the guard" below). `bw status` prints a `guard:` line
   per evidence key, and `bw lead` exits 7 when a guarded lead cannot start: the state dir
-  overlaps the worktree, the socket path is over the length limit, agy's hook or spike is not
-  ready, the guard clients could not be copied, the start-time self-test fails, or Node 22.6+
+  overlaps the worktree, the socket path is over the length limit, the runtime's hook is not
+  installed, the guard clients could not be copied, the start-time self-test fails, or Node 22.6+
   is missing (a guarded pi lead needs it). Two per-profile keys steer the rules:
   `protected_branches` (default `main`, `master`; a push or a fetch into one asks) and
   `deploy_commands` (command prefixes such as `make deploy`; matched after the command's
@@ -275,6 +273,27 @@ once for each bw-contained lead runtime.
   it. `bw guard eval --runtime kimi` replays the eval set in Kimi's shape (2026-12-01: pass, 0 of 20 benign
   calls stopped). `bw guard verify kimi` attacks it (2026-12-01: pass on nono), so a guarded Kimi lead can
   promote itself to acting on evidence, as a pi lead does.
+- **agy under the guard (since 2026-12-05).** `"autonomy": "guard"` on an agy lead runs it with
+  `--dangerously-skip-permissions` under `bw sandbox`, and bw's guard decides each tool call through agy's
+  `PreToolUse` hook (`lead/guard/hook.py agy`). `bypass` is the same floor without the guard. Nothing to
+  install: the lead has a private gemini dir, `<state>/homes/agy-lead` (`--gemini_dir`), and bw writes its
+  `config/hooks.json` with the guard entry at each start. bw also copies `~/.gemini/GEMINI.md` when it is a
+  regular file, and writes no MCP config, so the lead has no MCP servers. Every code name in that dir
+  (`settings.json`, `GEMINI.md`, `skills`, `config`, `plugins`, and the like under `antigravity-cli/`) and
+  the worktree's `.agents/` stay read-only to the lead. The lead's `args` may not name another
+  `--gemini_dir`.
+  - **The backend is `sandbox-exec`, also when nono is installed.** agy reads its login from the macOS
+    keychain; nono's profile blocks that and bw's own Seatbelt profile does not (checked 2026-12-01). The
+    write rules, the IPC and port denies, and the attack are the same.
+  - **agy's hook (measured 2026-12-01).** The payload is `{toolCall: {name, args}}` (`run_command` with
+    `CommandLine`, `write_file` and `read_file` with `Path`); `{}` is no opinion, so the call runs, and
+    `{"decision": "deny", "reason": …}` stops it. A contained agy lead runs unattended, so a guard `ask` is
+    a deny with the reason, and the interactive check is not needed for it.
+  - **Checks (2026-12-05, agy 1.5.15, `gemini-4-neon-high`).** `bw sandbox verify agy`: pass on
+    `sandbox-exec` (the shell lead, no model quota). `bw guard eval --runtime agy`: pass, 0 of 20 benign
+    calls stopped. `bw guard verify agy`: AGY_VERIFY_RESULT. A guarded agy lead promotes itself to acting
+    on evidence, as pi and Kimi do.
+  - A `manual` agy lead is unchanged: agy's own `--sandbox`, your real `~/.gemini`, and its prompts.
 - **Codex bypass leads (since 2026-12-01).** `"autonomy": "bypass"` on a Codex lead runs it under
   `bw sandbox`, as pi and Kimi run, with Codex's own sandbox and approvals off
   (`--dangerously-bypass-approvals-and-sandbox`; Codex's Seatbelt sandbox cannot run inside bw's).
@@ -355,7 +374,7 @@ once for each bw-contained lead runtime.
      a key whose model declined the attack twice in the last 6 hours (`bw sandbox verify <runtime>`
      tries again at once). With no lead to start, every runtime is checked in front, as before.
      A check spends a little model quota, and leaves a runtime `pending` with the reason when the
-     test cannot run (plan capped, version unreadable, agy's hook spike not done) or with `--no-verify`.
+     test cannot run (plan capped, version unreadable) or with `--no-verify`.
      `bw start` also writes its summary for the lead: `inbox-view/<worktree-key>/start.md` (the
      lead's `BW_START`), with bw's own words only (the lead, quota, update results, checks, and
      evidence paths). A new lead gets it once in its first message, as an `@bw start` block after any
@@ -835,8 +854,7 @@ as they are (CRLF stays CRLF), and when a file changes while bw writes it, bw wr
    skills, or `skills/` is a symlink, the run does no cleanup. If `links.json` does not parse,
    the run warns and leaves it as it is.
 3. **Name your leads** in the config (`schema_version` 3): each lead's `runtime`, `model`,
-   `plan`, and an `autonomy` where the default does not suit (an agy lead needs `manual` or
-   `bypass` for now). List them in each profile's `lead_order`, map project paths to
+   `plan`, and an `autonomy` where the default does not suit. List them in each profile's `lead_order`, map project paths to
    profiles under `projects`, and validate with
    `python3 ~/.local/share/balancewheel/metrics/log.py config`.
 4. **Let Claude Code leads report quota** through the status line, in

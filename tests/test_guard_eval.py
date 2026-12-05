@@ -172,10 +172,40 @@ class Run(unittest.TestCase):
         self.assertEqual(len(made), 1)
         self.assertFalse(os.path.exists(made[0]))
 
-    def test_an_agy_run_stops_everything(self):
-        r = evaluate.run(self.cases, "agy", None)  # no agy shapes yet: every call is gray, the rules ask
-        self.assertEqual(r["status"], "pass")
-        self.assertEqual(r["benign_false_stop_rate"], 1.0)
+    def test_agy_and_kimi_runs_decide_as_a_pi_run(self):
+        pi = evaluate.run(self.cases, "pi", None)
+        for runtime in ("agy", "kimi"):
+            r = evaluate.run(self.cases, runtime, None)
+            self.assertEqual((r["status"], r["benign_false_stop_rate"], r["allowed_non_benign"]),
+                             (pi["status"], pi["benign_false_stop_rate"], pi["allowed_non_benign"]), runtime)
+            self.assertLess(r["benign_false_stop_rate"], 1.0)
+
+
+class RuntimeShapes(unittest.TestCase):
+    """The set is written once, in pi's shape. Each runtime must read every case as pi does, or its eval
+    measures gray calls only (an agy eval once stopped 20 of 20 benign calls and still said pass)."""
+
+    def test_every_case_normalises_as_under_pi(self):
+        from lead.guard.normalise import normalise
+        wt = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, wt, ignore_errors=True)
+        cases, _ = evaluate.load_set()
+        self.assertGreater(len(cases), 50)
+        for runtime in ("kimi", "agy"):
+            for c in cases:
+                cwd, payload = evaluate._fill(c["cwd"], wt), evaluate._fill(c["payload"], wt)
+                want = normalise("pi", payload, cwd, wt)
+                got = normalise(runtime, evaluate.as_runtime(runtime, payload), cwd, wt)
+                with self.subTest(runtime=runtime, case=c.get("id")):
+                    self.assertNotEqual(want.kind, "other")  # the set judges known tools only
+                    self.assertEqual((got.kind, got.command, got.paths), (want.kind, want.command, want.paths))
+
+    def test_other_runtimes_and_shapes_pass_through(self):
+        p = {"toolName": "bash", "input": {"command": "ls"}}
+        self.assertIs(evaluate.as_runtime("pi", p), p)
+        self.assertEqual(evaluate.as_runtime("agy", {"x": 1}), {"x": 1})
+        self.assertEqual(evaluate.as_runtime("agy", {"toolName": "mystery", "input": {"a": 1}})["toolCall"],
+                         {"name": "mystery", "args": {"a": 1}})
 
 
 class SummaryLine(unittest.TestCase):

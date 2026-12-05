@@ -190,7 +190,7 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
     if not lead:
         return False, f"bw: no lead in the config uses runtime {runtime}"
     which = runtimes.backend_for(lead, sandbox.backend())
-    argv = guard_judge.script_argv(ROOT, runtime, lead, which, "{client}")
+    argv = guard_judge.script_argv(ROOT, runtime, lead, which, "{client}", state=state)
     if runtime == "agy" and runtimes.bypass_by_bw(lead):  # its private gemini dir, seeded with the hook entry
         from . import agyhome
         agyhome.seed(state)

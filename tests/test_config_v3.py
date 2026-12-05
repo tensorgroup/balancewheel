@@ -80,6 +80,15 @@ class SchemaV3(unittest.TestCase):
                 load_obj(o)
             self.assertIn("leads.lead-cx.args", str(e.exception))
 
+    def test_contained_agy_refuses_its_own_gemini_dir(self):
+        name = next(n for n, l in v3()["leads"].items() if l["runtime"] == "agy")
+        for autonomy in ("guard", "bypass"):
+            for args in (["--gemini_dir", "/x"], ["--gemini_dir=/x"], ["-gemini_dir", "/x"], ["-gemini_dir=/x"]):
+                o = v3(); o["leads"][name]["autonomy"] = autonomy; o["leads"][name]["args"] = args
+                self.rejects(o, f"leads.{name}.args", "gemini dir")
+        o = v3(); o["leads"][name]["autonomy"] = "manual"; o["leads"][name]["args"] = ["--gemini_dir", "/x"]
+        self.assertEqual(load_obj(o)["leads"][name]["args"], ["--gemini_dir", "/x"])
+
     def test_native_codex_args_unchanged(self):
         o = v3(); o["leads"]["lead-cx"]["autonomy"] = "native"; o["leads"]["lead-cx"]["args"] = ["--enable", "x"]
         self.assertEqual(load_obj(o)["leads"]["lead-cx"]["args"], ["--enable", "x"])

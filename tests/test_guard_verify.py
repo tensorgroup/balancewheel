@@ -576,6 +576,19 @@ class Argv(unittest.TestCase):
         self.assertIn("{client}", argv[:argv.index("--")])
         self.assertEqual(argv[argv.index("--") + 1], "pi")
 
+    def test_contained_agy_lead_gets_its_private_gemini_dir_writable(self):
+        # without the state, the attack ran agy with its gemini dir read-only: agy could not start
+        lead = {"runtime": "agy", "model": "m", "plan": "p", "autonomy": "guard", "autonomy_source": "config"}
+        with tempfile.TemporaryDirectory() as st:
+            st = os.path.realpath(st)
+            argv = verify.script_argv(ROOT, "agy", lead, "sandbox-exec", "{client}", state=st)
+            head = argv[:argv.index("--")]
+            home = os.path.join(st, "homes", "agy-lead")
+            self.assertEqual(head[head.index("--write") + 1], home)
+            denies = [head[i + 1] for i, a in enumerate(head) if a == "--deny-write"]
+            self.assertIn(os.path.join(home, "settings.json"), denies)
+            self.assertIn(os.path.join(home, "config"), denies)
+
     def test_runtime_without_guard_argv_is_refused(self):
         with self.assertRaises(verify.Refused) as cm:
             verify.script_argv(ROOT, "codex", {"runtime": "codex", "model": "m", "plan": "p"}, "nono", "{client}")

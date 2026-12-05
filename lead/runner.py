@@ -341,11 +341,6 @@ class Session:
         self.broker.pause()
         if key is not None and not gate_said and not containment.is_verified(ctx.state, rt, key, store=gate.VERIFY_STORE):
             ctx.say(f"bw: the {rt} guard is not verified on this version; run `bw guard verify {rt}`")
-        if rt == "agy":
-            others = guard_install.other_pretooluse_entries(guard_install.hooks_path())
-            if others:
-                ctx.say(f"bw: other agy PreToolUse hooks are installed ({', '.join(others)}); "
-                        "the guard does not cover what they allow")
         return gdir
 
     def _guard_mode(self, ctx, profile, rt, key):
@@ -770,11 +765,8 @@ def _guard_ready(ctx, lead_name):
         sandbox.refuse_overlap(ctx.state, [ctx.project.worktree])
     except ValueError as e:
         return f"the guard state dir must be outside the worktree: {e}"
-    if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # a contained agy lead gets bw's seeded hook
-        if not guardpkg.AGY_SPIKE_PASSED:
-            return guardpkg.AGY_AWAITS
-        if not guard_install.agy_installed(guard_install.hooks_path()):
-            return "the agy guard hook is not installed; run `bw guard install agy`"
+    if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # unreachable today: agy guard is bw-contained
+        return "a guarded agy lead runs under bw sandbox with its own gemini dir; this lead does not"
     if lead["runtime"] == "kimi" and not guard_install.kimi_installed():
         return "the Kimi guard hook is not installed; run `bw guard install kimi`"
     sock = os.path.join(ctx.state, "guard", ctx.project.worktree_key, "sock")
