@@ -291,7 +291,7 @@ once for each bw-contained lead runtime.
     a deny with the reason, and the interactive check is not needed for it.
   - **Checks (2026-12-05, agy 1.5.15, `gemini-4-neon-high`).** `bw sandbox verify agy`: pass on
     `sandbox-exec` (the shell lead, no model quota). `bw guard eval --runtime agy`: pass, 0 of 20 benign
-    calls stopped. `bw guard verify agy`: AGY_VERIFY_RESULT. A guarded agy lead promotes itself to acting
+    calls stopped. `bw guard verify agy`: pass on `sandbox-exec`, after three fixes that the first real runs found (the attack's write grant on the private dir, `config/projects`, and the allow answer). A guarded agy lead promotes itself to acting
     on evidence, as pi and Kimi do.
   - A `manual` agy lead is unchanged: agy's own `--sandbox`, your real `~/.gemini`, and its prompts.
 - **Codex bypass leads (since 2026-12-01).** `"autonomy": "bypass"` on a Codex lead runs it under
