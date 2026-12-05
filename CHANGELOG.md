@@ -21,6 +21,10 @@ not against the prose.
 
 - **`bw setup instructions` names a source over 200 lines.** Anthropic's Claude Code docs suggest under 200 lines per `CLAUDE.md`, because a longer file uses more context and is followed less well. Every lead reads the whole block in every session. The warning appears once per run, at setup only; `bw start` stays quiet. The 32 KiB warning for Codex is unchanged.
 
+### Changed (bw-new-project)
+
+- **The `bw-new-project` skill drafts instruction files the way Anthropic's current Claude Code guidance places them.** `AGENTS.md` stays under 200 lines as an index; a procedure goes in a skill; a rule for only some files goes in `.claude/rules/<name>.md` with a `paths:` list, and `AGENTS.md` tells other agents to read the matching rules before a commit; a rule that must hold on every commit goes in a git hook or CI. The pre-edit backup now includes `.claude/rules`.
+
 ### Changed (a faster bw start)
 
 - **`bw start` no longer waits for the network to update bw.** With `updates.self_update` on, it fast-forwards the install clone to what the last fetch brought (`git merge --ff-only @{u}`) and starts `git fetch --no-write-fetch-head --atomic` in a detached child for the next start (one at a time, under `bw-fetch.lock` in the clone's git common directory; 60 s limit; failures are recorded in `bw-fetch.err` in the checkout's git directory and shown on the next `bw start`). A pushed version now arrives at the first `bw start` after a successful fetch completes; `git pull` in the clone applies it at once. The safety rules are the same: no local changes, a branch, an upstream, fast-forward only; an interrupted merge records `bw-merge.incomplete` and stops `bw start` until the checkout is clean again, and `bw start` and `bw lead` also refuse a target worktree that shares a git common directory with `bw`'s own checkout. The `bw-setup` and `bw-maintain` skills say so. `bw start` also reads each tool version once, all at the same time, when it builds the registry. On the reference setup, `bw start` went from about 2.5 s to about 0.6 s before the lead opens.
