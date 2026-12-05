@@ -302,7 +302,7 @@ class ClaudeCode(unittest.TestCase):
     def test_home_is_private_without_config_dir(self):  # ruling S-claude: HOME = seat home, no CLAUDE_CONFIG_DIR
         g = self.ad.grants(self.SEAT, HOME)
         self.assertTrue(g.private_home)
-        self.assertEqual(self.ad.home_env(HOME), {})
+        self.assertEqual(self.ad.home_env(HOME), {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"})  # auto memory off
         self.assertEqual(g.env, {})
 
     def test_grants_inside_home(self):
@@ -316,7 +316,7 @@ class ClaudeCode(unittest.TestCase):
         self.assertNotIn(f"{HOME}/.claude/projects", g.deny_write)
         self.assertEqual(sorted(self.ad.hook_files(HOME)), sorted(g.deny_write))
         # Instructions that load at the next session start: a planted file there would persist.
-        for name in ("CLAUDE.md", "rules", "output-styles", "skills", "agents"):
+        for name in ("CLAUDE.md", "rules", "output-styles", "workflows", "agent-memory", "skills", "agents"):
             self.assertIn(f"{HOME}/.claude/{name}", g.deny_write, name)
 
     def test_permission_flag_present(self):  # R19

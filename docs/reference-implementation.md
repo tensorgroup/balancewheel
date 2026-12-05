@@ -37,7 +37,8 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 2026-11-27 when the metered pi seat moved from GLM 5.3 Flash (seat "ox") to DeepSeek V4.1 Flash
 (seat "flash"; see the pi section); updated 2026-11-27 again when the astra seat moved to
 `gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers); updated 2026-11-27 a third time: the step map names the kimi config, seed, and login modules, and the kimi login file's shape is recorded (key and claim names only); updated
-2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME).*
+2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME). Updated 2026-12-05: the Claude seat's `--safe-mode` list, from the vendor docs, and why the seat
+still denies `rules/` and turns auto memory off.*
 
 ## The cast
 
@@ -531,8 +532,10 @@ and `auth status`:
 
 The recommendation is the token. `--bare` also skips
 hooks, but it reads only `ANTHROPIC_API_KEY`, so a plan login does not work with it. `--safe-mode`
-turns off hooks, CLAUDE.md, MCP servers, plugins, skills, and agents, and keeps auth and the
-built-in tools. Unset `CLAUDECODE` before the run. A resume returns the
+turns off hooks, CLAUDE.md, MCP servers, plugins, skills, agents, commands, custom output styles,
+auto memory, and workflows, and keeps auth and the built-in tools (Claude Code's "Test against a
+clean configuration" docs, read 2026-12-05). The docs do not name `rules/`, so the seat write-denies
+it, and the seat also sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. Unset `CLAUDECODE` before the run. A resume returns the
 same `session_id`. The `-p` mode skips the workspace trust dialog.
 
 **pi.** pi echoes the prompt on stdout as a `user` message, so the error matcher must skip
