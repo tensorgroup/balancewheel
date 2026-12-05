@@ -30,7 +30,8 @@ Updated 2026-11-24: `packs/` is shipped, not planned. Updated 2026-11-27: seat B
 "flash" (DeepSeek V4.1 Flash), which replaced the GLM seat "ox".
 Updated 2026-11-28: `packs/` edits the bw-owned entries of `pack.json`.
 Updated 2026-11-29: two lessons on the moderator's own setup (its instruction file, and how many
-subagents it runs).*
+subagents it runs). Updated 2026-12-05: a lesson on where each instruction loads, and how the
+panel fits the vendor's newer single-loop guidance.*
 
 ## The problem
 
@@ -374,3 +375,18 @@ knowledge. Rules that keep that sane:
   subagent for parallel independent work, a wide search, or a fresh unanchored review, and do
   small or sequential work in the main session. Keep one same-vendor reviewer and let the
   panel's other vendors supply the independent reads.
+- **Put each instruction where it loads only when it is needed.** An always-loaded file (a
+  `CLAUDE.md`, an `AGENTS.md`) costs context in every session and is followed less well as it
+  grows; Anthropic's Claude Code docs suggest under 200 lines. Keep facts the agent always needs
+  there, as an index to the docs. A procedure goes in a skill, which loads when it runs. A rule
+  for some files goes in `.claude/rules/` with a `paths:` list, which loads when a matching file
+  is read or edited; agents on other vendors do not load that folder, so the always-loaded file
+  tells them to read it. A rule that must hold every time goes in a hook or CI, because an
+  instruction is only a reminder. This repo follows that split: its same-commit rules are in
+  `.claude/rules/`, and a pre-commit hook runs the privacy check.
+- **One agent loop is the default; the panel is the exception it allows.** Anthropic's
+  October 2026 guidance for agents on its platform found that one agent with skills usually beat
+  a set of specialist subagents on quality, cost, and latency, because each handoff loses
+  detail. It keeps subagents for verification, parallel work with fresh context, and isolation.
+  A panel seat is all three: an independent read, in parallel, that must not see the lead's
+  context. So the lead stays one loop, and seats are not specialists split off from it.
