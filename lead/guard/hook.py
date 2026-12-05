@@ -19,9 +19,11 @@ import stat
 import sys
 import time
 
-# agy 1.5.15 (measured 2026-12-05): no output is no opinion, so the call runs; {"decision": "deny", "reason": …}
-# stops it, and so does "{}" (a reply with no decision is a deny, not "no opinion").
+# agy 1.5.15 (measured 2026-12-05): {"decision": "allow"} and no output both let the call run;
+# {"decision": "deny", "reason": …} stops it, and so does "{}". A guarded agy answer is never empty, so
+# hook.sh can read empty output as a failure. INERT_ANSWER is the answer with no BW_GUARD_MODE.
 INERT_ANSWER = ""
+AGY_ALLOW = '{"decision": "allow"}'
 DEADLINE = 2.0
 MAX_REQUEST = 1024 * 1024  # a request line over this is replaced by a stub
 RUNTIME = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("agy", "kimi") else "agy"
@@ -120,8 +122,8 @@ def answer(decision, reason):
         why = reason if decision == "block" else "bw guard would ask, and this lead runs unattended: " + reason
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                   "permissionDecisionReason": why}})
-    if decision == "allow":  # no opinion: a contained agy lead runs with --dangerously-skip-permissions
-        return INERT_ANSWER
+    if decision == "allow":  # explicit, so that empty output can only mean the client failed (hook.sh)
+        return AGY_ALLOW
     why = reason if decision == "block" else "bw guard would ask, and this lead runs unattended: " + reason
     return json.dumps({"decision": "deny", "reason": why})
 

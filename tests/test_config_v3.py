@@ -80,12 +80,14 @@ class SchemaV3(unittest.TestCase):
                 load_obj(o)
             self.assertIn("leads.lead-cx.args", str(e.exception))
 
-    def test_contained_agy_refuses_its_own_gemini_dir(self):
+    def test_contained_agy_takes_no_args(self):
         name = next(n for n, l in v3()["leads"].items() if l["runtime"] == "agy")
         for autonomy in ("guard", "bypass"):
-            for args in (["--gemini_dir", "/x"], ["--gemini_dir=/x"], ["-gemini_dir", "/x"], ["-gemini_dir=/x"]):
+            for args in (["--gemini_dir", "/x"], ["-gemini_dir=/x"], ["--app_data_dir", "x"], ["--effort", "high"]):
                 o = v3(); o["leads"][name]["autonomy"] = autonomy; o["leads"][name]["args"] = args
-                self.rejects(o, f"leads.{name}.args", "gemini dir")
+                self.rejects(o, f"leads.{name}.args", "takes no args")
+            o = v3(); o["leads"][name]["autonomy"] = autonomy; o["leads"][name]["args"] = []
+            self.assertEqual(load_obj(o)["leads"][name]["autonomy"], autonomy)
         o = v3(); o["leads"][name]["autonomy"] = "manual"; o["leads"][name]["args"] = ["--gemini_dir", "/x"]
         self.assertEqual(load_obj(o)["leads"][name]["args"], ["--gemini_dir", "/x"])
 

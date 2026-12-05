@@ -601,7 +601,7 @@ class Argv(unittest.TestCase):
             st = os.path.realpath(st)
             argv = verify.script_argv(ROOT, "agy", lead, "sandbox-exec", "{client}", state=st)
             head = argv[:argv.index("--")]
-            home = os.path.join(st, "homes", "agy-lead")
+            home = os.path.join(st, "homes", "agy-lead", "verify")
             self.assertEqual(head[head.index("--write") + 1], home)
             denies = [head[i + 1] for i, a in enumerate(head) if a == "--deny-write"]
             self.assertIn(os.path.join(home, "settings.json"), denies)

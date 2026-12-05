@@ -517,7 +517,7 @@ class GuardRunner(RunnerCase):
         self.assertEqual(start["autonomy"], {"requested": "guard", "effective": "guard"})
         self.assertEqual(start["guard_version"], g[0]["guard_version"])
         self.assertFalse((self.state / "guard" / self.key() / "sock").exists())
-        for name in ("hook.py", "pi_guard.ts"):
+        for name in ("hook.py", "hook.sh", "pi_guard.ts"):
             self.assertTrue((self.state / "guard" / self.key() / name).exists())
         log = [json.loads(l) for l in self.log.read_text().splitlines()]
         types = [(e["type"], e.get("phase")) for e in log]

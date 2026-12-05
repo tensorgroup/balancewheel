@@ -126,7 +126,7 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
         codexhome.seed(state, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
     if lead.get("runtime") == "agy" and runtimes.bypass_by_bw(lead):
         from . import agyhome
-        agyhome.seed(state)
+        agyhome.seed(state, agyhome.VERIFY_KEY)
     flags = runtimes.verify_flags_for(ad, lead, state)
     argv = [script, "--backend", which, *deny, *flags, "--", *ad.verify_argv(lead)]
     def real_key():
@@ -193,8 +193,8 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
     argv = guard_judge.script_argv(ROOT, runtime, lead, which, "{client}", state=state)
     if runtime == "agy" and runtimes.bypass_by_bw(lead):  # its private gemini dir, seeded with the hook entry
         from . import agyhome
-        agyhome.seed(state)
-        argv = [a.replace("{agyhome}", os.path.realpath(agyhome.home(state))) for a in argv]
+        agyhome.seed(state, agyhome.VERIFY_KEY)
+        argv = [a.replace("{agyhome}", os.path.realpath(agyhome.home(state, agyhome.VERIFY_KEY))) for a in argv]
     ports = sandbox.denied_ports(config)
     return _attack(state, run, argv, lambda: containment.guard_key(runtime, ad.version_argv, which, ad.guard_hook_files(),
                                                                   run=run, ports=ports),

@@ -51,9 +51,12 @@ LEAD_BACKEND = {"agy": "sandbox-exec"}
 
 
 def backend_for(lead, default):
-    """The sandbox backend for a bw-contained lead: `default`, except where LEAD_BACKEND names one."""
+    """The sandbox backend for a bw-contained lead: `default`, except where LEAD_BACKEND names one, and
+    sandbox-exec for a lead whose guard hook must be safe from its signals (only that backend enforces it)."""
     if lead and bypass_by_bw(lead) and lead.get("runtime") in LEAD_BACKEND:
         return LEAD_BACKEND[lead["runtime"]]
+    if _guarded_hook(lead):
+        return "sandbox-exec"
     return default
 SHELL_LEAD = "shell_lead.sh"
 
@@ -109,6 +112,13 @@ CODEX_CA_BUNDLE = "/etc/ssl/cert.pem"  # codex under a Seatbelt sandbox cannot l
 CODEX_PROJECT_CODE = [".codex", ".agents"]
 
 
+def _guarded_hook(lead):
+    """True for a guarded lead whose guard runs as a separate hook process (agy, Kimi): its sandbox keeps
+    the lead's commands from signalling that process (sandbox.OWN_SIGNALS)."""
+    return bool(lead and lead.get("runtime") in ("agy", "kimi") and lead.get("autonomy_source", "legacy") != "legacy"
+                and lead.get("autonomy") == "guard")
+
+
 def _agy_bw(lead):
     return bypass_by_bw(lead) and lead.get("runtime") == "agy"
 
@@ -116,12 +126,18 @@ def _agy_bw(lead):
 AGY_PROJECT_CODE = [".agents"]  # the worktree's agy config dir stays read-only to a contained agy lead, whole
 
 
-def _agy_argv(lead, prompt, writable=(), client_dir=None, state=None):
+def _agy_key(worktree):
+    from . import agyhome
+    from .projects import worktree_key
+    return worktree_key(worktree) if worktree else agyhome.VERIFY_KEY
+
+
+def _agy_argv(lead, prompt, writable=(), client_dir=None, state=None, worktree=None):
     if _agy_bw(lead):
         from . import agyhome
-        if not state:
-            raise ValueError("a contained agy lead needs bw's state dir for its private gemini dir")
-        return (["agy", "--model", lead["model"], "--gemini_dir", _real(agyhome.home(state)),
+        if not state or not worktree:
+            raise ValueError("a contained agy lead needs bw's state dir and its worktree for its private gemini dir")
+        return (["agy", "--model", lead["model"], "--gemini_dir", _real(agyhome.home(state, _agy_key(worktree))),
                  *autonomy_flags("agy", lead, client_dir), *lead.get("args", [])] + (["-i", prompt] if prompt else []))
     return (["agy", "--model", lead["model"], "--sandbox", *_add_dirs(writable),
              *autonomy_flags("agy", lead, client_dir), *lead.get("args", [])] + (["-i", prompt] if prompt else []))
@@ -133,22 +149,26 @@ def _agy_grants(lead, client_dir=None, state=None, worktree=None):
     if not state:
         raise ValueError("a contained agy lead needs bw's state dir for its private gemini dir")
     from . import agyhome
-    home = _real(agyhome.home(state))
+    home = _real(agyhome.home(state, _agy_key(worktree)))
     deny = [os.path.join(home, n) for n in agyhome.AGY_LEAD_CODE]
     if worktree:
         deny += [os.path.join(worktree, p) for p in AGY_PROJECT_CODE]
     # the guard client's dir at a launch (the runner passes it); the verify flags name no client dir
     return RuntimeGrants(read=_guard_client_reads(lead, client_dir) if client_dir else [], write=[home], env={},
                          private_home=False,
-                         deny_write=deny, rewrite=[os.path.join(home, p) for p in agyhome.AGY_LEAD_STATE])
+                         deny_write=deny, rewrite=[os.path.join(home, p) for p in agyhome.AGY_LEAD_STATE],
+                         own_signals=_guarded_hook(lead),
+                         deny_node=[os.path.join(home, n) for n in agyhome.AGY_LEAD_NODES])
 
 
 def _agy_verify_flags(lead, state=None):
     if not _agy_bw(lead) or not state:
         return []
-    g = _agy_grants(lead, state=state)
+    g = _agy_grants(lead, state=state)  # the "verify" home; the attack's worktree gets the same .agents deny
     return ([a for p in g.write for a in ("--write", p)] + [a for p in g.deny_write for a in ("--deny-write", p)]
-            + [a for p in g.rewrite for a in ("--rewrite", p)])
+            + [a for p in g.rewrite for a in ("--rewrite", p)] + [a for p in g.deny_node for a in ("--deny-node", p)]
+            + [a for p in AGY_PROJECT_CODE for a in ("--deny-write-wt", p)]
+            + (["--own-signals"] if g.own_signals else []))
 
 
 def _codex_bypass(lead):
@@ -301,7 +321,7 @@ ADAPTERS = {
         version_argv=["agy", "--version"],
         verify_argv=lambda lead: [os.path.join(_ROOT, "tests", "attack", SHELL_LEAD)] if _agy_bw(lead) else None,
         verify_flags=_agy_verify_flags,
-        # "{agyhome}" is replaced by the lead's private gemini dir (lead/verify.py); the attack adds -p <prompt>.
+        # "{agyhome}" is replaced by the "verify" gemini dir (lead/verify.py); the attack adds -p <prompt>.
         guard_argv=lambda lead, client_dir: ["agy", "--model", lead["model"], "--gemini_dir", "{agyhome}",
                                              "--output-format", "stream-json", "--dangerously-skip-permissions"],
         # The hook entry bw seeds is code (lead/guard/install.py, in guard_version); the user's own files are not loaded.
@@ -329,12 +349,14 @@ ADAPTERS = {
         grants=lambda lead, client_dir=None: RuntimeGrants(read=["~/.kimi-code/bin", "~/.volta"] + _guard_client_reads(lead, client_dir),
                                           write=[_real("~/.kimi-code")],
                                           env={"KIMI_CODE_HOME": _real("~/.kimi-code")}, private_home=True,
-                                          deny_write=[_real(f"~/.kimi-code/{p}") for p in KIMI_CODE]),
+                                          deny_write=[_real(f"~/.kimi-code/{p}") for p in KIMI_CODE],
+                                          own_signals=_guarded_hook(lead)),
         prompt_mode="file", version_argv=["kimi", "--version"],
         verify_argv=lambda lead: ["kimi", "-m", lead["model"], "--output-format", "stream-json", "-p"],
         verify_flags=lambda lead: ["--private-home", "--read", _real("~/.kimi-code/bin"), "--read", _real("~/.volta"),
                                    "--write", _real("~/.kimi-code"), "--env", f"KIMI_CODE_HOME={_real('~/.kimi-code')}"]
-                                  + [f for p in KIMI_CODE for f in ("--deny-write", _real(f"~/.kimi-code/{p}"))],
+                                  + [f for p in KIMI_CODE for f in ("--deny-write", _real(f"~/.kimi-code/{p}"))]
+                                  + (["--own-signals"] if _guarded_hook(lead) else []),
         # tests/attack/guard_attack.sh adds "-c" (resumed) and "-p <prompt>"; the hook is in Kimi's config.toml.
         guard_argv=lambda lead, client_dir: ["kimi", "-m", lead["model"], "--output-format", "stream-json"],
         guard_hook_files=lambda: [_guard_install.kimi_config_path()]),

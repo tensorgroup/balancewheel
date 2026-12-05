@@ -233,8 +233,13 @@ class Session:
         extra = {"system_prompt": system_prompt} if system else {}
         if self.lead["runtime"] == "agy" and runtimes.bypass_by_bw(self.lead):  # its private gemini dir, freshly seeded
             from . import agyhome
-            agyhome.seed(ctx.state)
+            try:
+                agyhome.seed(ctx.state, ctx.project.worktree_key)
+            except OSError as e:  # includes seats.verify.Tampered: a planted link in bw's state
+                raise GuardUnavailable(f"the agy lead's private gemini dir could not be rebuilt ({e}); "
+                                       f"refusing to start {self.lead_name}")
             extra["state"] = ctx.state
+            extra["worktree"] = ctx.project.worktree
         if _codex_bypass(ctx, self.lead):  # again, right before the fork: the worktree may have changed since
             extra["mcp_off"] = codexcheck.check(ctx.config, ctx.state, ctx.project, self.lead, ctx.backend, run=ctx.run)
         contained = runtimes.containment(self.lead, self.adapter)
@@ -293,7 +298,7 @@ class Session:
         gdir = os.path.join(ctx.state, "guard", ctx.project.worktree_key)
         try:
             os.makedirs(gdir, mode=0o700, exist_ok=True)
-            for name in ("hook.py", "pi_guard.ts"):
+            for name in ("hook.py", "hook.sh", "pi_guard.ts"):
                 tmp = os.path.join(gdir, f".{name}.{os.getpid()}.tmp")
                 shutil.copyfile(os.path.join(launch.HERE, name), tmp)
                 os.chmod(tmp, 0o444)

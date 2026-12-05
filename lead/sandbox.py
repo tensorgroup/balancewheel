@@ -34,10 +34,16 @@ Grants = namedtuple("Grants", "rules read deny_read reread tool_read extra")    
 # tool_read: a seat's toolchain reads (seats.grants). Unlike `read`, they never lift a secret deny;
 # extra: raw Seatbelt deny rules that go last in both backends' profiles (seats.grants: agent sockets, keychain).
 Grants.__new__.__defaults__ = ((), (), (), ())
-RuntimeGrants = namedtuple("RuntimeGrants", "read write env private_home deny_write rewrite")
+RuntimeGrants = namedtuple("RuntimeGrants", "read write env private_home deny_write rewrite own_signals deny_node")
 # deny_write: paths inside `write` that stay read-only; rewrite: paths inside a deny_write that the runtime
 # writes again (its own state, not code), always inside `write`, so they cannot widen the grants.
-RuntimeGrants.__new__.__defaults__ = ((), ())
+# own_signals: a process may signal only itself and its direct children (OWN_SIGNALS), so a lead's command
+# cannot kill or stop the guard's hook process, which agy and Kimi read as "allow" (measured 2026-12-05).
+# deny_node: dirs inside `write` whose node is write-denied (no rename or removal), so the denies on the
+# names inside them cannot be got around by renaming the dir.
+RuntimeGrants.__new__.__defaults__ = ((), (), False, ())
+# Checked under sandbox-exec 2026-12-05: a sibling or an outside process gets EPERM; self and a child do not.
+OWN_SIGNALS = ["(deny signal)", "(allow signal (target self))", "(allow signal (target children))"]
 BW_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))  # bw's checkout (lead.paths.ROOT)
 
 IPC_DENIES = ["(deny lsopen)", "(deny appleevent-send)", "(deny user-preference-write)",
@@ -213,10 +219,16 @@ def lead_grants(project, runtime, state_dir):
     rules = [("allow", "subpath", wt), ("allow", "subpath", common), ("allow", "subpath", handoffs)]
     rules += [("allow", "subpath", _real(p)) for p in runtime.write]
     rules += [("deny", "subpath", _real(p)) for p in runtime.deny_write]
+    rules += [("deny", "literal", _real(p)) for p in runtime.deny_node]
+    denies = [_real(p) for p in runtime.deny_write]
     for p in runtime.rewrite:  # after the denies: Seatbelt takes the last rule that matches
-        rp = _real(p)
+        rp = os.path.normpath(os.path.abspath(os.path.expanduser(p)))
+        if _real(rp) != rp:  # a link anywhere in it could point the allow at a denied name
+            raise ValueError(f"a rewrite path must not pass through a symlink: {rp}")
         if not _inside(rp, [_real(w) for w in runtime.write]):
             raise ValueError(f"a rewrite path must be inside the runtime's write grants: {rp}")
+        if not any(rp != d and _inside(rp, [d]) for d in denies):
+            raise ValueError(f"a rewrite path must be strictly inside a deny_write path: {rp}")
         rules.append(("allow", "subpath", rp))
     # Anything git reads as configuration or runs as code stays read-only: hooks, config,
     # attributes (info/), submodule git dirs (modules/), other worktrees' admin dirs, and the
@@ -264,7 +276,13 @@ def lead_grants(project, runtime, state_dir):
     codex_lead = os.path.join(state, "homes", "codex-lead")
     if not any(_real(p) == codex_lead for p in runtime.write):
         denied.append(codex_lead)
-    return Grants(rules, reads, [check_path(p) for p in denied], [check_path(own_view)])
+    # Every agy lead's private gemini dir (conversations, and a refreshed token when the keychain save
+    # fails): unreadable to every other lead; an agy lead reads its own again.
+    agy_root = os.path.join(state, "homes", "agy-lead")
+    denied.append(agy_root)
+    reread = [own_view] + [_real(p) for p in runtime.write if _inside(_real(p), [agy_root]) and _real(p) != agy_root]
+    return Grants(rules, reads, [check_path(p) for p in denied], [check_path(p) for p in reread],
+                  extra=OWN_SIGNALS if runtime.own_signals else ())
 
 
 def _inside(p, roots):
@@ -321,6 +339,10 @@ def nono_profile(grants, scratch, ports=None):
             first_allows.append(r[2])
         else:
             ordered.append(_rule(*r))
+    if any(r in grants.extra for r in OWN_SIGNALS):
+        # nono 0.80 writes its own signal allows after bw's rules (checked 2026-12-05: a sibling was killed
+        # with OWN_SIGNALS in the profile), so it cannot keep this promise; such a lead runs on sandbox-exec.
+        raise ValueError("own_signals needs the sandbox-exec backend; nono cannot enforce it")
     return {
         "extends": "default",
         "meta": {"name": "bw-lead"},
@@ -368,6 +390,9 @@ def _cli(args):
     run.add_argument("--write", action="append", default=[])
     run.add_argument("--deny-write", action="append", default=[])
     run.add_argument("--rewrite", action="append", default=[])
+    run.add_argument("--own-signals", action="store_true")
+    run.add_argument("--deny-node", action="append", default=[])
+    run.add_argument("--deny-write-wt", action="append", default=[], help="a deny_write path relative to --worktree")
     run.add_argument("--env", action="append", default=[])
     run.add_argument("--private-home", action="store_true")
     run.add_argument("--deny-port", action="append", type=int, default=[])
@@ -387,7 +412,9 @@ def _cli(args):
         os.makedirs(home, exist_ok=True)
         _link_git_identity(home)
         writes.append(home)
-    grants = lead_grants(project, RuntimeGrants(a.read, writes, env, a.private_home, a.deny_write, a.rewrite),
+    deny_write = list(a.deny_write) + [os.path.join(project.worktree, p) for p in a.deny_write_wt]
+    grants = lead_grants(project, RuntimeGrants(a.read, writes, env, a.private_home, deny_write, a.rewrite,
+                                                 a.own_signals, a.deny_node),
                          a.state_dir)
     full, _ = wrap(argv, grants, a.backend or backend(), home, scratch, env, a.deny_port or denied_ports())
     os.chdir(project.worktree)

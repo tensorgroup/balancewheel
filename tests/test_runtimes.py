@@ -50,11 +50,14 @@ class Flags(unittest.TestCase):
         for rt, mode, want in cases:
             self.assertEqual(A[rt].argv(lead(rt, mode), "hi", [], client_dir="/c"), want, (rt, mode))
         # a guarded agy lead runs under bw sandbox in its private gemini dir (no --sandbox, no --add-dir)
-        got = A["agy"].argv(lead("agy", "guard"), "hi", ["/cp"], client_dir="/c", state="/s")
-        self.assertEqual(got, ["agy", "--model", "m1", "--gemini_dir", os.path.realpath("/s/homes/agy-lead"),
-                               "--dangerously-skip-permissions", "--x", "-i", "hi"])
-        with self.assertRaises(ValueError):
-            A["agy"].argv(lead("agy", "guard"), "hi", [], client_dir="/c")
+        from lead.projects import worktree_key
+        got = A["agy"].argv(lead("agy", "guard"), "hi", ["/cp"], client_dir="/c", state="/s", worktree="/w")
+        self.assertEqual(got, ["agy", "--model", "m1", "--gemini_dir",
+                               os.path.realpath("/s/homes/agy-lead/" + worktree_key("/w")),
+                               "--dangerously-skip-permissions", "--x", "-i", "hi"])  # one home per worktree
+        for kw in ({}, {"state": "/s"}, {"worktree": "/w"}):
+            with self.assertRaises(ValueError):
+                A["agy"].argv(lead("agy", "guard"), "hi", [], client_dir="/c", **kw)
 
     def test_codex_native_keeps_add_dirs_without_sandbox(self):
         got = A["codex"].argv(lead("codex", "native"), "hi", ["/cp"])
@@ -141,12 +144,22 @@ class Flags(unittest.TestCase):
     def test_contained_agy_rewrites_only_its_projects_dir(self):
         with tempfile.TemporaryDirectory() as st:
             st = os.path.realpath(st)
-            home = os.path.join(st, "homes", "agy-lead")
+            home = os.path.join(st, "homes", "agy-lead", "verify")  # no worktree: the attacks' home
             g = A["agy"].grants(lead("agy", "guard"), state=st)
             self.assertIn(os.path.join(home, "config"), g.deny_write)
             self.assertEqual(g.rewrite, [os.path.join(home, "config", "projects")])
+            self.assertEqual(g.deny_node, [os.path.join(home, "antigravity-cli")])
+            self.assertTrue(g.own_signals)
             flags = runtimes.verify_flags_for(A["agy"], lead("agy", "guard"), st)
             self.assertEqual(flags[flags.index("--rewrite") + 1], os.path.join(home, "config", "projects"))
+            self.assertEqual(flags[flags.index("--deny-node") + 1], os.path.join(home, "antigravity-cli"))
+            self.assertEqual(flags[flags.index("--deny-write-wt") + 1], ".agents")
+            self.assertIn("--own-signals", flags)
+            self.assertNotIn("--own-signals", runtimes.verify_flags_for(A["agy"], lead("agy", "bypass"), st))
+            from lead.projects import worktree_key
+            g = A["agy"].grants(lead("agy", "guard"), state=st, worktree="/w")
+            self.assertEqual(g.write, [os.path.join(st, "homes", "agy-lead", worktree_key("/w"))])
+            self.assertIn("/w/.agents", g.deny_write)
         self.assertEqual(A["agy"].grants(lead("agy", "manual")).rewrite, ())
 
     def test_guard_argv(self):

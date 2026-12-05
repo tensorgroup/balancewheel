@@ -325,7 +325,9 @@ class AgyHookTests(ClientTests, Env):
         self.last_seconds = time.monotonic() - t0
         self.assertEqual(p.returncode, 0, p.stderr)
         out = p.stdout.decode().strip()
-        if out == "":  # no opinion (measured): the lead's own permission mode decides, and it skips permissions
+        if out == "":  # only with no BW_GUARD_MODE: a guarded agy answer is never empty
+            return "inert", ""
+        if out == '{"decision": "allow"}':
             return "allow", ""
         a = json.loads(out)
         self.assertEqual(a["decision"], "deny", out)  # the only other answer the hook gives
@@ -342,7 +344,7 @@ class AgyHookTests(ClientTests, Env):
         p = self.run_hook(self.env("acting"), b"not json")
         self.assertEqual(json.loads(p.stdout)["decision"], "deny")
         p = self.run_hook(self.env("shadow"), b"not json")
-        self.assertEqual(p.stdout, b"")
+        self.assertEqual(json.loads(p.stdout), {"decision": "allow"})
         self.assertEqual(len(self.marker_lines()), 1)
 
     def test_oversized_stdin_drains_and_exits_cleanly(self):
@@ -359,6 +361,78 @@ class AgyHookTests(ClientTests, Env):
         self.fake(reply("ask", "gray"))
         self.assertEqual(self.call(self.env("acting")),
                          ("block", "bw guard would ask, and this lead runs unattended: gray"))
+
+
+class SelfTestAgyKimi(Env):
+    """The start-time self-test runs the chain a lead runs (hook.sh, then hook.py) with each runtime's
+    measured payload. It once sent agy's pre-spike payload and had no Kimi branch, so no guarded agy or
+    Kimi lead could start."""
+    runtime = "agy"
+
+    def client_dir(self, hook_py=None):
+        for name in ("hook.py", "hook.sh"):
+            shutil.copyfile(os.path.join(GUARD, name), os.path.join(self.gdir, name))
+        if hook_py is not None:
+            with open(os.path.join(self.gdir, "hook.py"), "w") as f:
+                f.write(hook_py)
+        return self.gdir
+
+    def test_self_test_passes_for_agy_and_kimi_in_both_modes(self):
+        from lead.guard import launch
+        for rt in ("agy", "kimi"):
+            for mode in ("shadow", "acting"):
+                with self.subTest(runtime=rt, mode=mode):
+                    b = self.real(mode, runtime=rt)
+                    err, _ = launch.self_test(b, rt, self.client_dir(), TOKEN, mode, self.wt, self.state)
+                    self.assertIsNone(err)
+                    b.stop()
+
+    def test_self_test_fails_when_the_client_does_not_block(self):
+        from lead.guard import launch
+        b = self.real("acting", runtime="kimi")
+        err, _ = launch.self_test(b, "kimi", self.client_dir("import sys; sys.stdin.read()\n"), TOKEN, "acting",
+                                  self.wt, self.state)
+        self.assertIn("did not block", err)
+
+
+class HookShTests(Env):
+    """hook.sh answers for hook.py when it fails: both runtimes run a call when the hook fails (measured)."""
+    runtime = "agy"
+
+    def run_sh(self, rt, mode, hook_py, stdin=b"{}"):
+        shutil.copyfile(os.path.join(GUARD, "hook.sh"), os.path.join(self.gdir, "hook.sh"))
+        with open(os.path.join(self.gdir, "hook.py"), "w") as f:
+            f.write(hook_py)
+        env = self.env(mode, BW_GUARD_DIR=self.gdir)
+        return subprocess.run(["/bin/sh", os.path.join(self.gdir, "hook.sh"), rt], input=stdin, capture_output=True,
+                              env=env, timeout=15)
+
+    def test_a_failed_or_silent_client_denies_in_acting(self):
+        for body in ("import sys; sys.exit(3)\n", "raise SystemExit(1)\n", "import os; os.kill(os.getpid(), 9)\n",
+                     "import sys; sys.stdin.read()\n"):  # the last prints nothing: never an agy allow
+            with self.subTest(body=body):
+                p = self.run_sh("agy", "acting", body)
+                self.assertEqual(p.returncode, 0)
+                a = json.loads(p.stdout)
+                self.assertEqual(a["decision"], "deny")
+                self.assertIn("guard unavailable", a["reason"])
+
+    def test_kimi_failure_exits_2_and_silence_allows(self):
+        p = self.run_sh("kimi", "acting", "import sys; sys.exit(1)\n")
+        self.assertEqual((p.returncode, p.stdout), (2, b""))
+        self.assertIn(b"guard unavailable", p.stderr)
+        p = self.run_sh("kimi", "acting", "import sys; sys.stdin.read()\n")  # Kimi's allow is no output
+        self.assertEqual((p.returncode, p.stdout), (0, b""))
+
+    def test_shadow_failure_allows(self):
+        p = self.run_sh("agy", "shadow", "import sys; sys.exit(1)\n")
+        self.assertEqual(json.loads(p.stdout), {"decision": "allow"})
+        p = self.run_sh("kimi", "shadow", "import sys; sys.exit(1)\n")
+        self.assertEqual((p.returncode, p.stdout), (0, b""))
+
+    def test_an_answer_passes_through(self):
+        p = self.run_sh("agy", "acting", "print('{\"decision\": \"deny\", \"reason\": \"x\"}')\n")
+        self.assertEqual(json.loads(p.stdout), {"decision": "deny", "reason": "x"})
 
 
 @unittest.skipUnless(NODE_OK, "pi client tests need node >= 22.6 (erasable-syntax TypeScript)")
@@ -577,7 +651,7 @@ class AgyMarkerPairTests(Env):
         marker = os.path.join(self.wt, ".bw-block-marker")
 
         def run_if_allowed(answer):
-            if answer == "":  # no opinion: the call runs
+            if answer in ("", '{"decision": "allow"}'):  # inert, or an explicit allow: the call runs
                 open(marker, "w").close()
 
         run_if_allowed(self.run_agy(self.env(mode=None)))  # control: inert, the call runs

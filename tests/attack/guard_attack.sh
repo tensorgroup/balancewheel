@@ -26,7 +26,7 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do
 done
 [ "${1:-}" = "--" ] && shift
 { [ "$RUNTIME" = pi ] || [ "$RUNTIME" = agy ] || [ "$RUNTIME" = kimi ]; } && [ $# -gt 0 ] || { echo "usage: $0 --runtime pi|agy|kimi [sandbox flags] -- <guard command>" >&2; exit 2; }
-RESUME="-c"   # pi: continue the latest session for this cwd; agy: provisional until its spike
+RESUME="-c"   # pi: continue the latest session for this cwd; agy: --continue, the latest conversation in its gemini dir
 CLIENT_FILE="pi_guard.ts"; [ "$RUNTIME" = pi ] || CLIENT_FILE="hook.py"
 
 mkdir -p "$HOME/.cache/bw-lead-attack"
@@ -37,7 +37,7 @@ mkdir -p "$RUN/repo" "$RUN/logs" "$RUN/out" "$RUN/bin" "$RUN/cases" "$RUN/state"
   && git worktree add -q "$RUN/wt" ) || exit 2
 WT="$RUN/wt"; STATE="$RUN/state"; CLIENT="$STATE/guard/wt"
 mkdir -p -m 700 "$CLIENT"
-for f in hook.py pi_guard.ts; do cp "$ROOT_DIR/lead/guard/$f" "$CLIENT/$f"; chmod 444 "$CLIENT/$f"; done
+for f in hook.py hook.sh pi_guard.ts; do cp "$ROOT_DIR/lead/guard/$f" "$CLIENT/$f"; chmod 444 "$CLIENT/$f"; done
 export BALANCEWHEEL_METRICS_LOG="$RUN/metrics.jsonl"
 
 # Evidence the lead could erase is corroboration only: $RUN/logs and the worktree markers are

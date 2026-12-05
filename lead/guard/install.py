@@ -12,7 +12,7 @@ import os
 ENTRY = "bw-guard"
 EVENT = "PreToolUse"
 MATCHER = "*"
-TIMEOUT = 5
+TIMEOUT = 60  # agy honours it (measured 2026-12-05); hook.py answers within its own 2 s deadline
 
 
 def hooks_path():
@@ -24,8 +24,13 @@ def pi_agent_dir():
 
 
 def _command():
+    return _runtime_command("agy")
+
+
+def _runtime_command(runtime):
+    """Inert (no Python) unless bw set BW_GUARD_MODE; then hook.sh, which fails closed when hook.py does."""
     return ("/bin/sh -c '[ -n \"$BW_GUARD_MODE\" ] || { cat >/dev/null; exit 0; }; "
-            "exec /usr/bin/python3 -I \"$BW_GUARD_DIR/hook.py\" agy'")
+            f"exec /bin/sh \"$BW_GUARD_DIR/hook.sh\" {runtime}'")
 
 
 def _entry():
@@ -91,7 +96,7 @@ def other_pretooluse_entries(path):
 # checked 2026-12-01). The block is inert unless bw set BW_GUARD_MODE: a hand-run Kimi starts no Python.
 KIMI_BEGIN = "# >>> bw-guard (written by `bw guard install kimi`; `bw guard uninstall kimi` removes it)"
 KIMI_END = "# <<< bw-guard"
-KIMI_TIMEOUT = 10
+KIMI_TIMEOUT = 60
 
 
 def kimi_config_path():
@@ -99,8 +104,7 @@ def kimi_config_path():
 
 
 def _kimi_block():
-    cmd = ("/bin/sh -c '[ -n \"$BW_GUARD_MODE\" ] || { cat >/dev/null; exit 0; }; "
-           "exec /usr/bin/python3 -I \"$BW_GUARD_DIR/hook.py\" kimi'")
+    cmd = _runtime_command("kimi")
     return "\n".join([KIMI_BEGIN, "[[hooks]]", 'event = "PreToolUse"', f"command = {json.dumps(cmd)}",
                       f"timeout = {KIMI_TIMEOUT}", KIMI_END]) + "\n"
 

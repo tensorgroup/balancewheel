@@ -114,7 +114,7 @@ class AgyHookAnswers(unittest.TestCase):
             h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
         finally:
             sys.argv = saved
-        self.assertEqual(h.answer("allow", "x"), "")  # agy denies on "{}" (measured 2026-12-05)
+        self.assertEqual(json.loads(h.answer("allow", "x")), {"decision": "allow"})  # explicit (agy denies on "{}")
         self.assertEqual(json.loads(h.answer("block", "no")), {"decision": "deny", "reason": "no"})
         self.assertIn("unattended", json.loads(h.answer("ask", "gray"))["reason"])
 
