@@ -140,28 +140,48 @@ def _kimi_without(text):
     return "".join(out)
 
 
+STAGING = ".bw-staging"  # in KIMI_CODE: a Kimi lead may not write it, so it cannot swap a staged file
+
+
 def _kimi_write(path, text):
-    """Through a new file only bw made (O_EXCL, O_NOFOLLOW, a random name): a Kimi lead can write in Kimi's
-    dir, so a predictable temp name could be a planted link that this unsandboxed write would follow."""
+    """Stage in `<dir>/.bw-staging` (a new file only bw made: O_EXCL, O_NOFOLLOW, a random name), then
+    rename it into place by dir fds. A Kimi lead can write in Kimi's dir but not in the staging dir, so it
+    cannot plant a link at the temp name or swap the staged file before the rename."""
     import secrets
+    import stat
     d = os.path.dirname(path) or "."
     os.makedirs(d, exist_ok=True)
     mode = os.lstat(path).st_mode & 0o777 if os.path.lexists(path) else 0o600
-    tmp = os.path.join(d, f".{os.path.basename(path)}.bw-{secrets.token_hex(8)}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with os.fdopen(fd, "w", newline="") as f:
-            f.write(text)
-            os.fchmod(f.fileno(), mode)
-        if os.path.islink(path):
-            raise ValueError(f"{path} became a symlink; bw wrote nothing")
-        os.replace(tmp, path)
-    except BaseException:
         try:
-            os.unlink(tmp)
-        except OSError:
+            os.mkdir(STAGING, 0o700, dir_fd=dfd)
+        except FileExistsError:
             pass
-        raise
+        st = os.lstat(STAGING, dir_fd=dfd)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            raise ValueError(f"{os.path.join(d, STAGING)} is not bw's own dir; bw wrote nothing")
+        sfd = os.open(STAGING, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)
+        try:
+            tmp = f"{os.path.basename(path)}.{secrets.token_hex(8)}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=sfd)
+            try:
+                with os.fdopen(fd, "w", newline="") as f:
+                    f.write(text)
+                    os.fchmod(f.fileno(), mode)
+                if os.path.islink(path):
+                    raise ValueError(f"{path} became a symlink; bw wrote nothing")
+                os.replace(tmp, os.path.basename(path), src_dir_fd=sfd, dst_dir_fd=dfd)
+            except BaseException:
+                try:
+                    os.unlink(tmp, dir_fd=sfd)
+                except OSError:
+                    pass
+                raise
+        finally:
+            os.close(sfd)
+    finally:
+        os.close(dfd)
 
 
 def install_kimi(path=None):
@@ -181,7 +201,7 @@ def uninstall_kimi(path=None):
 
 def kimi_installed(path=None):
     try:
-        text = _kimi_read(path or kimi_config_path())
+        text = _kimi_read(path or kimi_config_path()).replace("\r\n", "\n")  # an editor may save CRLF
         return _kimi_block() in text and _kimi_without(text).count(KIMI_BEGIN) == 0
     except ValueError:
         return False

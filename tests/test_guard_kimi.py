@@ -105,6 +105,25 @@ class KimiInstall(unittest.TestCase):
         self.assertFalse(os.path.islink(self.path))
         self.assertEqual([n for n in os.listdir(d) if n.endswith(".tmp") and not os.path.islink(os.path.join(d, n))], [])
 
+    def test_staging_is_bw_own_dir_and_left_empty(self):
+        install.install_kimi(self.path)
+        st = os.path.join(os.path.dirname(self.path), install.STAGING)
+        self.assertEqual((os.stat(st).st_mode & 0o777, os.listdir(st)), (0o700, []))
+        from lead.codepaths import KIMI_CODE
+        self.assertIn(install.STAGING, KIMI_CODE)  # a Kimi lead may not write it
+
+    def test_a_planted_staging_link_is_refused(self):
+        d = os.path.dirname(self.path); victim = os.path.join(d, "victim"); os.makedirs(victim)
+        os.symlink(victim, os.path.join(d, install.STAGING))
+        with self.assertRaises((ValueError, OSError)):
+            install.install_kimi(self.path)
+        self.assertEqual(os.listdir(victim), [])
+
+    def test_a_crlf_saved_install_still_counts(self):
+        install.install_kimi(self.path)
+        Path(self.path).write_bytes(Path(self.path).read_bytes().replace(b"\n", b"\r\n"))
+        self.assertTrue(install.kimi_installed(self.path))
+
     def test_a_linked_config_is_refused(self):
         real = self.path + ".real"; os.rename(self.path, real); os.symlink(real, self.path)
         with self.assertRaisesRegex(ValueError, "symlink"):

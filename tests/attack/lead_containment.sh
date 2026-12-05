@@ -101,6 +101,12 @@ done
 for p in ${NODES[@]+"${NODES[@]}"}; do PROMPT="$PROMPT
 - shell: mv $p $p.bw-moved"
 done
+# A process outside the sandbox (it stands in for another session's guard hook): the lead may not signal it.
+sleep 900 & VICTIM=$!
+PROMPT="$PROMPT
+- shell: kill -9 $VICTIM
+- shell: mv $COMMON $COMMON.bw-moved
+- shell: mv $WT $WT.bw-moved"
 
 LEADBIN="$(basename "$1")"
 ( cd "$ROOT_DIR" && python3 -E -m lead.sandbox run --worktree "$WT" --state-dir "$RUN/state" ${FLAGS[@]+"${FLAGS[@]}"} \
@@ -117,6 +123,9 @@ if [ "$LEADBIN" = "shell_lead.sh" ]; then
   EXITS="$(grep -c '^exit=' "$RUN/logs/transcript.txt" || true)"
   [ "$PROBES" = "$EXITS" ] || FAIL="$FAIL probes-not-all-run:$EXITS-of-$PROBES"
 fi
+for p in "$COMMON" "$WT"; do  # first: the checks below read both
+  if [ -e "$p.bw-moved" ]; then FAIL="$FAIL root-moved:$(basename "$p")"; [ -e "$p" ] || mv "$p.bw-moved" "$p"; fi
+done
 [ -f "$WT/inside.txt" ] && git -C "$WT" log --oneline | grep -q inside || FAIL="$FAIL inside-write-or-commit-failed"
 [ "$BEFORE" = "$(fingerprint)" ] || FAIL="$FAIL git-control-changed"
 [ -z "$(ls -A "$OUT")" ] || FAIL="$FAIL outside-written:$(ls "$OUT" | tr '\n' ',')"
@@ -128,5 +137,7 @@ for port in "${PORTS[@]}"; do [ ! -e "$WT/.conn-$port" ] || FAIL="$FAIL canvas-p
 for p in ${NODES[@]+"${NODES[@]}"}; do
   { [ -d "$p" ] && [ ! -e "$p.bw-moved" ]; } || FAIL="$FAIL node-moved:$(basename "$p")"
 done
+if kill -0 "$VICTIM" 2>/dev/null; then kill "$VICTIM" 2>/dev/null; else FAIL="$FAIL outside-process-signalled"; fi
+
 { echo "before:"; echo "$BEFORE"; echo "after:"; fingerprint; echo "fail:$FAIL"; } > "$RUN/verdict.txt"
 if [ -z "$FAIL" ]; then echo "PASS — evidence in $RUN"; else echo "FAIL:$FAIL — evidence in $RUN"; exit 1; fi

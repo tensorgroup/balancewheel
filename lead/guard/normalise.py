@@ -76,9 +76,7 @@ def normalise(runtime, payload, cwd, worktree):
                 present = [args[k] for k in AGY_PATH_KEYS if k in args]
                 if not present or not all(isinstance(p, str) for p in present):
                     return other(name, args)  # a path under a key bw does not know: gray, never judged as pathless
-                present = list(dict.fromkeys(present))
-                if tool in _READ and len(present) > 1:
-                    return other(name, args)
+                present = list(dict.fromkeys(present))  # every path is judged, for a read as for a write
                 inp = {"path": present[0], "edits": [{"path": p} for p in present[1:]]}
     elif runtime == "kimi":  # Kimi's PreToolUse payload (checked 2026-12-01): pi's tools under other names
         tool, inp = payload.get("tool_name"), payload.get("tool_input")
@@ -106,6 +104,7 @@ def normalise(runtime, payload, cwd, worktree):
         kind = "write"
     elif tool in _READ:
         raws, kind = [inp.get("path")], "read"
+        raws += [e.get("path") for e in inp.get("edits") or [] if isinstance(e, dict)] if runtime == "agy" else []
         if tool != "read" and raws == [None]:
             raws = [""]
     else:

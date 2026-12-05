@@ -137,7 +137,7 @@ def _kimi_grants(lead, client_dir=None, state=None, worktree=None):
                          env={"KIMI_CODE_HOME": _real("~/.kimi-code")}, private_home=True,
                          deny_write=[_real(f"~/.kimi-code/{p}") for p in KIMI_CODE]
                          + ([os.path.join(worktree, p) for p in KIMI_PROJECT_CODE] if worktree else []),
-                         own_signals=_guarded_hook(lead))
+                         own_signals=_guarded_hook(lead), deny_keychain=True)  # its login is a file (the seat runs so)
 
 
 def _agy_key(worktree):
@@ -367,7 +367,7 @@ ADAPTERS = {
         verify_flags=lambda lead: ["--private-home", "--read", _real("~/.kimi-code/bin"), "--read", _real("~/.volta"),
                                    "--write", _real("~/.kimi-code"), "--env", f"KIMI_CODE_HOME={_real('~/.kimi-code')}"]
                                   + [f for p in KIMI_CODE for f in ("--deny-write", _real(f"~/.kimi-code/{p}"))]
-                                  + [f for p in KIMI_PROJECT_CODE for f in ("--deny-write-wt", p)]
+                                  + [f for p in KIMI_PROJECT_CODE for f in ("--deny-write-wt", p)] + ["--deny-keychain"]
                                   + (["--own-signals"] if _guarded_hook(lead) else []),
         # tests/attack/guard_attack.sh adds "-c" (resumed) and "-p <prompt>"; the hook is in Kimi's config.toml.
         guard_argv=lambda lead, client_dir: ["kimi", "-m", lead["model"], "--output-format", "stream-json"],

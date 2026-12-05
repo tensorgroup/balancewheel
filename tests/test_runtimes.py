@@ -148,6 +148,8 @@ class Flags(unittest.TestCase):
         flags = runtimes.verify_flags_for(A["kimi"], lead("kimi", "guard"), "/s")
         wt = [flags[i + 1] for i, a in enumerate(flags) if a == "--deny-write-wt"]
         self.assertEqual(wt, [".kimi-code", ".agents"])
+        self.assertTrue(g.deny_keychain)
+        self.assertIn("--deny-keychain", flags)
 
     def test_contained_agy_rewrites_only_its_projects_dir(self):
         with tempfile.TemporaryDirectory() as st:

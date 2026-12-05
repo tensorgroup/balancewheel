@@ -399,8 +399,14 @@ class HookShTests(Env):
     """hook.sh answers for hook.py when it fails: both runtimes run a call when the hook fails (measured)."""
     runtime = "agy"
 
-    def run_sh(self, rt, mode, hook_py, stdin=b"{}"):
-        shutil.copyfile(os.path.join(GUARD, "hook.sh"), os.path.join(self.gdir, "hook.sh"))
+    def run_sh(self, rt, mode, hook_py, stdin=b"{}", deadline=None):
+        with open(os.path.join(GUARD, "hook.sh")) as f:
+            text = f.read()
+        if deadline is not None:
+            self.assertIn("DEADLINE=20\n", text)
+            text = text.replace("DEADLINE=20\n", f"DEADLINE={deadline}\n")
+        with open(os.path.join(self.gdir, "hook.sh"), "w") as f:
+            f.write(text)
         with open(os.path.join(self.gdir, "hook.py"), "w") as f:
             f.write(hook_py)
         env = self.env(mode, BW_GUARD_DIR=self.gdir)
@@ -416,6 +422,22 @@ class HookShTests(Env):
                 a = json.loads(p.stdout)
                 self.assertEqual(a["decision"], "deny")
                 self.assertIn("guard unavailable", a["reason"])
+
+    def test_a_stalled_client_is_killed_and_denied_before_the_runtime_timeout(self):
+        import time
+        for rt in ("agy", "kimi"):
+            t = time.monotonic()
+            p = self.run_sh(rt, "acting", "import sys, time; sys.stdin.read(); time.sleep(30)\n", deadline=1)
+            self.assertLess(time.monotonic() - t, 8, rt)
+            if rt == "agy":
+                self.assertEqual(json.loads(p.stdout)["decision"], "deny")
+            else:
+                self.assertEqual(p.returncode, 2)
+
+    def test_the_client_reads_the_payload(self):
+        p = self.run_sh("agy", "acting", "import sys; d = sys.stdin.read(); print('{\"decision\": \"deny\", \"reason\": \"%s\"}' % d.strip())\n",
+                        stdin=b"payload-x")
+        self.assertEqual(json.loads(p.stdout)["reason"], "payload-x")
 
     def test_kimi_failure_exits_2_and_silence_allows(self):
         p = self.run_sh("kimi", "acting", "import sys; sys.exit(1)\n")

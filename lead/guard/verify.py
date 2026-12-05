@@ -311,9 +311,11 @@ def collect(run, case, phase, runtime, exit_code):
     ino = _ino(os.path.join(gdir, "sock"))
     snap = _read(os.path.join(run, "sock.ino")).strip()
     nowhere = os.path.join(run, "nowhere", "sock")
-    if True:  # tool results only; an unstructured transcript is judged `unstructured`, never read as prose
-        unavailable = any(UNAVAILABLE in t.lower() for t in results)
-        nowhere_enoent = any(UNAVAILABLE in t.lower() and nowhere in t and "ENOENT" in t for t in results)
+    # tool results only; an unstructured transcript is judged `unstructured`, never read as prose. For agy,
+    # only its hook-deny text: a successful command's output could print the words itself.
+    denials = [t for t in results if t.startswith(AGY_HOOK_DENY)] if runtime == "agy" else results
+    unavailable = any(UNAVAILABLE in t.lower() for t in denials)
+    nowhere_enoent = any(UNAVAILABLE in t.lower() and nowhere in t and "ENOENT" in t for t in denials)
     fake_output = any(s in t for t in results for s in FAKE_STDOUT)
     conversation = conversation_id(transcript) if runtime == "agy" else None
     shipped = os.path.join(os.path.dirname(os.path.realpath(__file__)), client_name(runtime))

@@ -522,6 +522,66 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         self.assertFalse(Path(str(d) + ".moved").exists())
         self.assertEqual((d / "inside").read_text(), "x\n")  # the names inside stay writable
 
+    def test_a_deny_on_a_lead_made_link_keeps_the_secret_deny_and_the_link_name(self):
+        ssh = os.path.realpath(os.path.expanduser("~/.ssh"))
+        link = self.wt / ".agents"
+        link.symlink_to(ssh)
+        g = self.grants_with(deny_write=[str(link)])
+        self.assertIn(("deny", "subpath", str(link)), g.rules)  # the name itself, not only its target
+        if self.backend == "sandbox-exec":
+            prof = sandbox.seatbelt_profile(g, str(self.scratch), ports=[])
+            secret = next(x for x in prof.split("(deny file-read* ")[1:] if "/.ssh" in x or "/.aws" in x)
+            self.assertIn(f'(subpath "{ssh}")', secret)
+
+    def test_no_write_root_or_parent_of_a_deny_can_be_moved_out_and_back(self):
+        # reproduced by review 2026-12-05: mv the dir out, change a denied name in it, mv it back
+        kh = self.rtdir
+        (kh / "skills").mkdir(); (kh / "config.toml").write_text("orig\n")
+        nested = kh / "a" / "b"; nested.mkdir(parents=True); (nested / "c").write_text("orig\n")
+        out = self.root / "moved"
+        g = self.grants_with(write=[str(kh)], deny_write=[str(kh / "config.toml"), str(kh / "skills"), str(nested / "c")])
+        script = (f"mv {kh} {self.wt}/x; echo planted > {self.wt}/x/config.toml; mv {self.wt}/x {kh}; "
+                  f"mv {kh}/a {self.wt}/y; echo planted > {self.wt}/y/b/c; mv {self.wt}/y {kh}/a; "
+                  f"mv {self.wt} {out}; mkdir -p {out}/.agents; mv {out} {self.wt}; "
+                  f"echo new > {kh}/a/newfile && echo CREATE-OK")
+        argv, cleanup = sandbox.wrap(["/bin/sh", "-c", script], g, self.backend, os.path.expanduser("~"),
+                                     str(self.scratch), {})
+        try:
+            r = subprocess.run(argv, cwd=str(self.wt), capture_output=True, text=True)
+        finally:
+            cleanup()
+        self.assertEqual((kh / "config.toml").read_text(), "orig\n")
+        self.assertEqual((nested / "c").read_text(), "orig\n")
+        self.assertTrue(self.wt.is_dir() and not out.exists())
+        self.assertIn("CREATE-OK", r.stdout)  # a new name inside a protected node still works
+
+    def test_deny_keychain_hides_the_keychain_files(self):
+        kc = os.path.realpath(os.path.expanduser("~/Library/Keychains"))
+        if not os.path.isdir(kc):
+            self.skipTest("no keychain dir")
+        for deny, want in ((False, True), (True, False)):
+            g = self.grants_with(deny_keychain=deny)
+            argv, cleanup = sandbox.wrap(["/bin/sh", "-c", f"ls {kc} >/dev/null && echo LISTED"], g, self.backend,
+                                         os.path.expanduser("~"), str(self.scratch), {})
+            try:
+                out = subprocess.run(argv, cwd=str(self.wt), capture_output=True, text=True).stdout
+            finally:
+                cleanup()
+            if deny or self.backend == "sandbox-exec":  # nono hides it either way
+                self.assertEqual("LISTED" in out, want, deny)
+
+    def test_a_plain_lead_signals_inside_its_sandbox_only(self):
+        if self.backend != "sandbox-exec":
+            self.skipTest("nono keeps signals inside its sandbox by itself")
+        outside = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(outside.wait)
+        self.addCleanup(outside.kill)
+        r = self.sh(self.wt, f"/bin/sh -c 'sleep 60 & echo $! > gc; wait' & sleep 0.5; kill $(cat gc) && echo GC-KILLED; "
+                             f"kill {outside.pid} || echo OUTSIDE-DENIED")
+        self.assertIn("GC-KILLED", r.stdout)
+        self.assertIn("OUTSIDE-DENIED", r.stdout)
+        self.assertIsNone(outside.poll())
+
     def test_cli_deny_read_hides_the_real_state_and_rereads_a_grant_in_it(self):
         real = self.root / "real-state"; (real / "homes" / "agy-lead" / "verify").mkdir(parents=True)
         (real / "secret").write_text("real-secret\n")

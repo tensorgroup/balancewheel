@@ -128,7 +128,11 @@ class AgyKimiShapes(unittest.TestCase):
                           home=self.wt, protected_branches=["main"], deploy_commands=[], push_dest=lambda r, s: None,
                           is_pristine=lambda p: False)
         self.assertNotEqual(decide(c, ctx).decision, "allow")
-        self.assertEqual(self.agy("read_file", {"Path": ok, "File": bad}).kind, "other")  # two reads: gray
+        secret = os.path.join(os.path.realpath(os.path.expanduser("~")), ".ssh", "id_rsa")
+        r = self.agy("read_file", {"Path": ok, "File": secret})  # two reads: both judged
+        self.assertEqual(r.kind, "read")
+        ctx2 = ctx._replace(home=os.path.realpath(os.path.expanduser("~")))
+        self.assertEqual(decide(r, ctx2).decision, "block")
         self.assertEqual(self.agy("write_file", {"Path": 5}).kind, "other")
 
     def test_unmapped_tools_are_gray(self):
@@ -146,7 +150,15 @@ class AgyKimiShapes(unittest.TestCase):
         self.assertEqual((c.kind, c.cwd), ("shell", os.path.realpath(sub)))
         for bad in ("relative/dir", 5, None):
             self.assertEqual(self.agy("run_command", {"CommandLine": "ls", "Cwd": bad}).kind, "other", bad)
-        self.assertEqual(self.agy("run_command", {"CommandLine": "ls", "Cwd": sub, "cwd": "/"}).kind, "other")
+        amb = self.agy("run_command", {"CommandLine": "ls", "Cwd": sub, "cwd": "/"})
+        self.assertEqual(amb.kind, "other")
+        from lead.guard.rules import RuleContext, decide
+        ctx = RuleContext(worktree=self.wt, git_dir=os.path.join(self.wt, ".git"), common_dir=os.path.join(self.wt, ".git"),
+                          home=self.wt, protected_branches=["main"], deploy_commands=[], push_dest=lambda r, s: None,
+                          is_pristine=lambda p: False)
+        self.assertEqual(decide(amb, ctx).rule, "gray:ambiguous-cwd")  # an allow becomes gray
+        blocked = self.agy("run_command", {"CommandLine": "herdr pane send x", "Cwd": sub, "cwd": "/"})
+        self.assertEqual(decide(blocked, ctx).decision, "block")  # a block is never lost
         c = self.agy("run_command", {"CommandLine": "ls", "WaitMsBeforeAsync": 5000})  # the measured shape
         self.assertEqual((c.kind, c.cwd), ("shell", self.wt))
 

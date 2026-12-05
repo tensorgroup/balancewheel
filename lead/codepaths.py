@@ -6,7 +6,9 @@ agent must not plant a hook there. Sessions, caches, logs, and the vendor's own 
 refresh stay writable.
 """
 
-KIMI_CODE = ["bin", "config.toml", "tui.toml", "mcp.json", "AGENTS.md", "skills", "plugins", "hooks", "agents"]
+# .bw-staging: where `bw guard install kimi` stages config.toml, out of a running Kimi lead's reach.
+KIMI_CODE = ["bin", "config.toml", "tui.toml", "mcp.json", "AGENTS.md", "skills", "plugins", "hooks", "agents",
+             ".bw-staging"]
 PI_CODE = ["extensions", "settings.json", "models.json", "skills", "prompts", "themes", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md"]
 # A Codex bypass lead's private home (lead/codexhome.py): names that load as code or config. They stay
 # read-only to the lead; bw rewrites config.toml and AGENTS.md at each start. `.env` and

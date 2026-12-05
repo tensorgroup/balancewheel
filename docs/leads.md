@@ -297,10 +297,22 @@ once for each bw-contained lead runtime.
 - **When the hook itself fails (measured 2026-12-05).** agy runs the call when its hook exits 1 or 2, is
   killed, or runs past its timeout; Kimi does the same, except that exit 2 blocks. So bw runs `hook.py`
   through `lead/guard/hook.sh`, which answers for it when it fails: a deny in acting mode, an allow in
-  shadow. The hook timeout is 60 s, longer than the broker's answer takes. A guarded agy or Kimi lead runs on
-  `sandbox-exec` with a signal rule: the lead's commands cannot signal the hook or any other process outside
-  their own process tree. nono cannot enforce that rule, so bw does not use nono for these leads. At each
-  start, bw runs the hook once with a test call and refuses the start when it does not stop the call.
+  shadow. `hook.sh` kills a client that has not answered in 20 s, well inside the runtimes' 60 s hook
+  timeout. A guarded agy or Kimi lead runs on `sandbox-exec` with a strict signal rule: a process may
+  signal only itself and its direct children, so the lead's commands cannot signal the hook. nono cannot
+  enforce that rule, so bw does not use nono for these leads. The cost: such a lead cannot stop a process
+  that is not its direct child, for example a background server whose shell has exited; that process ends
+  with the session. Every other lead on `sandbox-exec` may signal only processes in its own sandbox (nono
+  does the same by itself), so no lead can signal another session's hook. At each start, bw runs the hook
+  once with a test call and refuses the start when it does not stop the call.
+- **Renames (since 2026-12-05, every lead).** A lead cannot rename or remove its worktree, the git common
+  dir, a runtime home such as `~/.kimi-code`, or any dir between one of these and a denied name. Seatbelt
+  checks a rename against the renamed path only, so without this a lead could move a dir out, change a
+  denied name inside it, and move it back. New names inside these dirs stay writable.
+- **What `sandbox-exec` changes for a Kimi lead.** On a Mac with nono, a guarded Kimi lead now runs on
+  `sandbox-exec`, which reads as bw's Seatbelt profile allows (secret paths, bw's state, and the other
+  denied paths are unreadable; the rest of your home is readable), where nono allowed fewer reads. The
+  keychain is denied to a Kimi lead on both backends: its login is a file.
 - **What the guard checks for agy and Kimi do not prove.** `bw guard eval --runtime agy|kimi` replays the
   eval set in the runtime's payload shape, which bw's own mapping makes, so it tests the rules, not agy's or
   Kimi's real payloads. `bw guard verify agy|kimi` runs the real runtime against a real broker, and is the

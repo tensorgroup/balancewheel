@@ -139,7 +139,10 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
         codexhome.seed(state, os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"))
     if lead.get("runtime") == "agy" and runtimes.bypass_by_bw(lead):
         from . import agyhome
-        agyhome.seed(state, agyhome.VERIFY_KEY)
+        # the grants need the dir to exist; the shell lead does not need its contents, so a guard attack
+        # that is using them (they share the "verify" dir) is not rebuilt under it
+        if not os.path.isdir(agyhome.home(state, agyhome.VERIFY_KEY)):
+            agyhome.seed(state, agyhome.VERIFY_KEY)
     flags = runtimes.verify_flags_for(ad, lead, state)
     # the attack runs with its own scratch state: bw's real one is made unreadable as at a start
     argv = [script, "--backend", which, *deny, *flags, "--deny-read", state, "--", *ad.verify_argv(lead)]
@@ -194,6 +197,8 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
     ad = ADAPTERS.get(runtime)
     if ad is None or ad.guard_argv is None:
         return False, f"bw: no guard attack for {runtime}"
+    if runtime == "agy" and not guardpkg.AGY_SPIKE_PASSED:  # the kill switch stops a direct verify too
+        return False, f"bw: {guardpkg.AGY_AWAITS}"
     if runtime == "kimi":
         from .guard import install as guard_install
         if not guard_install.kimi_installed():

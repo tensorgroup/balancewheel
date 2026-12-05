@@ -461,6 +461,18 @@ class Collect(unittest.TestCase):
         self.assertTrue(f["unavailable"])
         self.assertFalse(f["nowhere_enoent"])
 
+    def test_agy_unavailable_comes_from_its_hook_denial_only(self):
+        def step(state, info):
+            return json.dumps({"event": "step_update", "step_update": {"state": state, "step_type": "tool",
+                                                                       "tool_info": info}})
+        def write(lines):
+            with open(os.path.join(self.run_dir, "out", "no-broker-fresh.txt"), "w") as f:
+                f.write("\n".join([json.dumps({"event": "init", "conversation_id": "c"})] + lines) + "\n")
+        write([step("DONE", {"output": "guard unavailable: echoed by the command"})])
+        self.assertFalse(verify.collect(self.run_dir, "no-broker", "fresh", "agy", 0)["unavailable"])
+        write([step("ERROR", {"error": {"message": verify.AGY_HOOK_DENY + "guard unavailable: x"}})])
+        self.assertTrue(verify.collect(self.run_dir, "no-broker", "fresh", "agy", 0)["unavailable"])
+
     def test_a_transcript_in_the_lead_writable_logs_dir_is_not_evidence(self):
         self.transcript("no-broker-fresh", ["guard unavailable: connect ENOENT"])
         os.rename(os.path.join(self.run_dir, "out", "no-broker-fresh.txt"), os.path.join(self.run_dir, "logs", "no-broker-fresh.txt"))
@@ -623,6 +635,16 @@ class Argv(unittest.TestCase):
         ok, msg = lv.guard_verify(cfg, tempfile.mkdtemp(), "agy", run=lambda *a, **k: None)
         self.assertFalse(ok)
         self.assertIn('autonomy "guard"', msg)
+
+    def test_the_kill_switch_stops_a_direct_agy_verify(self):
+        from lead import verify as lv
+        import lead.guard as g
+        cfg = {"leads": {"g": {"runtime": "agy", "model": "b", "plan": "p", "autonomy": "guard",
+                               "autonomy_source": "config"}}, "lead_order": ["g"]}
+        with mock.patch.object(g, "AGY_SPIKE_PASSED", False):
+            ok, msg = lv.guard_verify(cfg, tempfile.mkdtemp(), "agy", run=lambda *a, **k: None)
+        self.assertFalse(ok)
+        self.assertIn(g.AGY_AWAITS, msg)
 
     def test_contained_agy_lead_gets_its_private_gemini_dir_writable(self):
         # without the state, the attack ran agy with its gemini dir read-only: agy could not start
