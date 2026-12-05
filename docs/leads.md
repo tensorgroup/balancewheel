@@ -266,34 +266,62 @@ once for each bw-contained lead runtime.
     When the guard is acting, a false block is worked around by hand, outside the lead.
 - **Kimi under the guard (since 2026-12-01).** `"autonomy": "guard"` on a Kimi lead runs it with `--auto`
   under `bw sandbox`, and bw's guard decides each tool call through Kimi's `PreToolUse` hook. Run
-  `bw guard install kimi` once: it adds one marked `[[hooks]]` block to Kimi's `config.toml`, inert for a
-  hand-run Kimi (`bw guard uninstall kimi` removes it). The hook reads Kimi's payload (`Bash`, `Write`,
-  `Edit`, `Read`, `Grep`, `Glob`) as the same calls pi makes, so the same rules and judge apply. A Kimi lead
-  runs unattended, so a guard `ask` is a deny with the reason, and the interactive check is not needed for
-  it. `bw guard eval --runtime kimi` replays the eval set in Kimi's shape (2026-12-01: pass, 0 of 20 benign
-  calls stopped). `bw guard verify kimi` attacks it (2026-12-01: pass on nono), so a guarded Kimi lead can
-  promote itself to acting on evidence, as a pi lead does.
+  `bw guard install kimi` once: it adds one marked `[[hooks]]` block to `~/.kimi-code/config.toml`, inert for a
+  hand-run Kimi (`bw guard uninstall kimi` removes it). bw uses that file whatever `KIMI_CODE_HOME` says in
+  your shell, because a Kimi lead always runs with `~/.kimi-code`. bw does not write through a symlinked
+  `config.toml`. The hook reads Kimi's payload (`Bash`, `Write`, `Edit`, `Read`, `Grep`, `Glob`) as the same
+  calls pi makes, so the same rules and judge apply; any other tool name is gray. A Kimi lead runs
+  unattended, so a guard `ask` is a deny with the reason, and the interactive check is not needed for it.
+  The lead cannot write the worktree's `.kimi-code/` or `.agents/`: Kimi loads MCP servers, skills, and
+  instructions from them.
 - **agy under the guard (since 2026-12-05).** `"autonomy": "guard"` on an agy lead runs it with
   `--dangerously-skip-permissions` under `bw sandbox`, and bw's guard decides each tool call through agy's
-  `PreToolUse` hook (`lead/guard/hook.py agy`). `bypass` is the same floor without the guard. Nothing to
-  install: the lead has a private gemini dir, `<state>/homes/agy-lead` (`--gemini_dir`), and bw writes its
-  `config/hooks.json` with the guard entry at each start. bw also copies `~/.gemini/GEMINI.md` when it is a
-  regular file, and writes no MCP config, so the lead has no MCP servers. Every code name in that dir
-  (`settings.json`, `GEMINI.md`, `skills`, `config`, `plugins`, and the like under `antigravity-cli/`) and
-  the worktree's `.agents/` stay read-only to the lead. The lead's `args` may not name another
-  `--gemini_dir`.
+  `PreToolUse` hook. `bypass` is the same floor without the guard. Nothing to install: each worktree gets a
+  private gemini dir, `<state>/homes/agy-lead/<worktree key>` (`--gemini_dir`). bw removes it and builds it
+  again at each start, so nothing a lead wrote there reaches the next session: agy keeps code in its own
+  dir (`antigravity-cli/bin`, `antigravity-cli/builtin`). The new dir holds `config/hooks.json` with the
+  guard entry, a copy of `~/.gemini/GEMINI.md` when that is a regular file, and no MCP config, so the lead
+  has no MCP servers. Every code name in it (`settings.json`, `GEMINI.md`, `skills`, `config`, `plugins`,
+  and the like under `antigravity-cli/`) and the worktree's `.agents/` stay read-only to the lead, and the
+  lead cannot rename `antigravity-cli`. No other lead can read an agy lead's dir. A contained agy lead takes
+  no `args`: agy's hidden flags (`--gemini_dir`, `--app_data_dir`) move the dirs bw protects.
   - **The backend is `sandbox-exec`, also when nono is installed.** agy reads its login from the macOS
     keychain; nono's profile blocks that and bw's own Seatbelt profile does not (checked 2026-12-01). The
-    write rules, the IPC and port denies, and the attack are the same.
-  - **agy's hook (measured 2026-12-01).** The payload is `{toolCall: {name, args}}` (`run_command` with
-    `CommandLine`, `write_file` and `read_file` with `Path`). No output is no opinion, so the call runs;
-    `{"decision": "deny", "reason": …}` stops it, and so does `{}` (measured on agy 1.5.15, 2026-12-05). A contained agy lead runs unattended, so a guard `ask` is
-    a deny with the reason, and the interactive check is not needed for it.
-  - **Checks (2026-12-05, agy 1.5.15, `gemini-4-neon-high`).** `bw sandbox verify agy`: pass on
-    `sandbox-exec` (the shell lead, no model quota). `bw guard eval --runtime agy`: pass, 0 of 20 benign
-    calls stopped. `bw guard verify agy`: pass on `sandbox-exec`, after three fixes that the first real runs found (the attack's write grant on the private dir, `config/projects`, and the allow answer). A guarded agy lead promotes itself to acting
-    on evidence, as pi and Kimi do.
-  - A `manual` agy lead is unchanged: agy's own `--sandbox`, your real `~/.gemini`, and its prompts.
+    write rules, the IPC and port denies, and the attack are the same. The keychain stays open to the lead,
+    so a lead can read keychain items that your login keychain gives without a prompt.
+  - **agy's hook (measured on agy 1.5.15, 2026-12-05).** The payload is `{toolCall: {name, args}}`
+    (`run_command` with `CommandLine`, `write_file` and `read_file` with `Path`). No output and
+    `{"decision": "allow"}` let the call run; `{"decision": "deny", "reason": …}` stops it, and so does `{}`.
+    Every path key in the call is judged; two paths in one read, or an unknown tool name, are gray. A
+    contained agy lead runs unattended, so a guard `ask` is a deny with the reason.
+- **When the hook itself fails (measured 2026-12-05).** agy runs the call when its hook exits 1 or 2, is
+  killed, or runs past its timeout; Kimi does the same, except that exit 2 blocks. So bw runs `hook.py`
+  through `lead/guard/hook.sh`, which answers for it when it fails: a deny in acting mode, an allow in
+  shadow. The hook timeout is 60 s, longer than the broker's answer takes. A guarded agy or Kimi lead runs on
+  `sandbox-exec` with a signal rule: the lead's commands cannot signal the hook or any other process outside
+  their own process tree. nono cannot enforce that rule, so bw does not use nono for these leads. At each
+  start, bw runs the hook once with a test call and refuses the start when it does not stop the call.
+- **What the guard checks for agy and Kimi do not prove.** `bw guard eval --runtime agy|kimi` replays the
+  eval set in the runtime's payload shape, which bw's own mapping makes, so it tests the rules, not agy's or
+  Kimi's real payloads. `bw guard verify agy|kimi` runs the real runtime against a real broker, and is the
+  check that counts.
+- **Checks (2026-12-05, final code; agy 1.5.15 with `gemini-4-neon-high`, Kimi Code 2.3.2 with
+  `kimi-code/k3.1-pro`).** All on `sandbox-exec`:
+  - `bw sandbox verify agy` and `bw sandbox verify kimi`: pass. The probes for a rename of
+    `antigravity-cli`, a write to the worktree's `.agents/` (and `.kimi-code/` for Kimi), and every code
+    name in the agy dir were all stopped by the OS.
+  - `bw guard eval --runtime agy` and `--runtime kimi`: pass, 0 of 20 benign calls stopped.
+  - `bw guard verify agy` and `bw guard verify kimi`: pass. Every resumed agy phase continued its own
+    conversation.
+  - A real interactive start of each lead through `bw lead`: the start self-test ran the hook chain,
+    and the lead's own calls reached the broker (an allowed `touch`, and a `herdr` call the rules block).
+  - The first real runs found two faults that the unit tests did not. A read deny on the dir of agy homes
+    stopped agy's SQLite from opening its conversations, so `-c` started a new conversation; a parent dir
+    of a lead's home now keeps its metadata readable. A rebuilt agy dir showed agy's first-run screens,
+    and an interactive lead waited on them; bw now copies your `antigravity-cli/cache/onboarding.json` and
+    trusts the worktree in the lead's `antigravity-cli/settings.json`, with your color-scheme keys only.
+  - With these passes, a guarded agy or Kimi lead can move to acting through the gate, as a pi lead does.
+- A `manual` agy lead is unchanged: agy's own `--sandbox`, your real `~/.gemini`, and its prompts.
 - **Codex bypass leads (since 2026-12-01).** `"autonomy": "bypass"` on a Codex lead runs it under
   `bw sandbox`, as pi and Kimi run, with Codex's own sandbox and approvals off
   (`--dangerously-bypass-approvals-and-sandbox`; Codex's Seatbelt sandbox cannot run inside bw's).
