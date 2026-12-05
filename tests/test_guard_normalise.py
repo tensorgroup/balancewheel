@@ -92,10 +92,17 @@ class NormaliseTest(unittest.TestCase):
         ev = {"toolName": "write", "input": {"path": "a", "content": "x" * (200 * 1024)}}
         self.assertEqual(N.normalise("pi", ev, CWD, WT).kind, "write")
 
-    def test_agy_and_unknown_runtimes_are_always_other(self):
+    def test_agy_takes_only_its_spike_shape_and_unknown_runtimes_are_other(self):
+        c = N.normalise("agy", {"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}, CWD, WT)
+        self.assertEqual((c.kind, c.tool, c.command), ("shell", "bash", "ls"))
+        # pi's shape under agy is not agy's: no toolCall, so the call is gray, never judged as a shell call
         c = N.normalise("agy", {"toolName": "run_command", "input": {"command": "ls"}}, CWD, WT)
-        self.assertEqual((c.kind, c.tool, c.command), ("other", "run_command", None))
+        self.assertEqual((c.kind, c.tool, c.command), ("other", "unknown", None))
         self.assertEqual(N.normalise("agy", {"x": 1}, CWD, WT).tool, "unknown")
+        c = N.normalise("agy", {"toolCall": {"name": "run_command", "args": {"CommandLine": 5}}}, CWD, WT)
+        self.assertEqual(c.kind, "other")
+        c = N.normalise("agy", {"toolCall": {"name": "run_command", "args": "ls"}}, CWD, WT)
+        self.assertEqual(c.kind, "other")
         self.assertEqual(N.normalise("zzz", {"toolName": "bash", "input": {"command": "ls"}}, CWD, WT).kind, "other")
 
 
@@ -147,7 +154,7 @@ class VersionTest(unittest.TestCase):
     def test_shapes(self):
         self.assertRegex(guard.rules_version(), r"^[0-9a-f]{12}$")
         self.assertRegex(guard.guard_version(), r"^[0-9a-f]{12}$")
-        self.assertIs(guard.AGY_SPIKE_PASSED, False)
+        self.assertIs(guard.AGY_SPIKE_PASSED, True)  # 2026-12-01
 
     def test_rules_version_ignores_a_non_deciding_file(self):
         before = (guard.rules_version(self.dir), guard.guard_version(self.dir))

@@ -1,8 +1,8 @@
 """lead.guard — judging a sandboxed lead's tool calls: lexer, normaliser, rules, redaction.
 
 rules_version() names what decides (so a log row can say which rules judged it); guard_version()
-names everything that runs. AGY_SPIKE_PASSED stays False until agy's hook payloads are captured
-and the normaliser can read them; until then every agy call is gray.
+names everything that runs. AGY_SPIKE_PASSED records that agy's hook payloads were captured
+(2026-12-01) and the normaliser reads them; while it was False every agy call was gray.
 """
 import hashlib
 import os

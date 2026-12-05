@@ -24,7 +24,7 @@ INERT_ANSWER = "{}"
 DEADLINE = 2.0
 MAX_REQUEST = 1024 * 1024  # a request line over this is replaced by a stub
 RUNTIME = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("agy", "kimi") else "agy"
-TO_AGY = {"allow": "allow", "ask": "ask", "block": "deny"}  # the answer shape is provisional the same way
+DECISIONS = ("allow", "ask", "block")  # the broker's answers; answer() puts each in the runtime's shape
 
 
 def drain():
@@ -62,7 +62,8 @@ def write_marker(path, mode, why):
 
 def tool_name(payload):
     if isinstance(payload, dict):
-        t = payload.get("toolName") or payload.get("tool_name")
+        tc = payload.get("toolCall")  # agy: {toolCall: {name, args}}
+        t = (tc.get("name") if isinstance(tc, dict) else None) or payload.get("toolName") or payload.get("tool_name")
         if isinstance(t, str):
             return t
     return "unknown"
@@ -105,7 +106,7 @@ def ask_broker(sock_path, token, payload, cwd):
     if "error" in rep:
         raise ValueError("broker error: %s" % str(rep["error"])[:100])
     decision = rep.get("decision")
-    if decision not in TO_AGY:
+    if decision not in DECISIONS:
         raise ValueError("unknown decision")
     reason = rep.get("reason")
     return decision, reason if isinstance(reason, str) else ""

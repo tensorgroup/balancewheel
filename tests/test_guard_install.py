@@ -83,8 +83,8 @@ class Install(unittest.TestCase):
             self.assertTrue(install.hooks_path().endswith(".gemini/config/hooks.json"))
 
 
-class CliRefusal(unittest.TestCase):
-    def test_install_refuses_while_spike_open(self):
+class Cli(unittest.TestCase):
+    def test_install_and_uninstall_agy(self):
         import subprocess
         with tempfile.TemporaryDirectory() as t:
             hooks = os.path.join(t, "hooks.json")
@@ -92,12 +92,14 @@ class CliRefusal(unittest.TestCase):
             root = Path(__file__).resolve().parent.parent
             r = subprocess.run([sys.executable, str(root / "bin" / "bw"), "guard", "install", "agy"],
                                capture_output=True, text=True, env=env)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn(AGY_AWAITS, r.stdout + r.stderr)
-            self.assertFalse(os.path.exists(hooks))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn(AGY_AWAITS, r.stdout + r.stderr)
+            self.assertTrue(install.agy_installed(hooks))
             r = subprocess.run([sys.executable, str(root / "bin" / "bw"), "guard", "uninstall", "agy"],
                                capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(install.agy_installed(hooks))
+            self.assertNotIn(install.ENTRY, json.loads(Path(hooks).read_text()))
 
 
 if __name__ == "__main__":

@@ -303,16 +303,20 @@ class ClientTests:
 
 
 class AgyHookTests(ClientTests, Env):
+    """agy's answers (spike 2026-12-01): "{}" is no opinion, so a contained agy lead (which runs with
+    --dangerously-skip-permissions) goes ahead; {"decision": "deny"} stops the call. agy runs unattended,
+    so a guard ask is a deny with the reason."""
     runtime = "agy"
     blocking_cmd = HERDR
-    logged_decision = "ask"  # every agy call is gray until the agy spike
-    acting_kind = "ask"
+    logged_decision = "block"  # run_command normalises to a shell call, and the rules block the canvas
+    acting_kind = "block"
 
     def payload(self, cmd):
-        return {"toolName": "run_command", "input": {"command": cmd}, "cwd": self.wt}
+        return {"hookEventName": "PreToolUse", "cwd": self.wt,
+                "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}, "id": "c1"}}
 
     def run_hook(self, env, stdin, timeout=15):
-        return subprocess.run(["python3", HOOK], input=stdin, capture_output=True, env=env, timeout=timeout,
+        return subprocess.run(["python3", HOOK, "agy"], input=stdin, capture_output=True, env=env, timeout=timeout,
                               cwd=self.wt)
 
     def call(self, env, cmd="ls", timeout=15):
@@ -321,10 +325,11 @@ class AgyHookTests(ClientTests, Env):
         self.last_seconds = time.monotonic() - t0
         self.assertEqual(p.returncode, 0, p.stderr)
         out = p.stdout.decode().strip()
-        if out == "{}":
-            return "inert", ""
+        if out == "{}":  # no opinion: the lead's own permission mode decides, and it skips permissions
+            return "allow", ""
         a = json.loads(out)
-        return {"allow": "allow", "ask": "ask", "deny": "block"}[a["decision"]], a.get("reason", "")
+        self.assertEqual(a["decision"], "deny", out)  # the only other answer the hook gives
+        return "block", a.get("reason", "")
 
     def test_inert_prints_the_inert_answer_and_drains_stdin(self):
         from lead.guard import hook
@@ -337,7 +342,7 @@ class AgyHookTests(ClientTests, Env):
         p = self.run_hook(self.env("acting"), b"not json")
         self.assertEqual(json.loads(p.stdout)["decision"], "deny")
         p = self.run_hook(self.env("shadow"), b"not json")
-        self.assertEqual(json.loads(p.stdout)["decision"], "allow")
+        self.assertEqual(p.stdout.decode().strip(), "{}")
         self.assertEqual(len(self.marker_lines()), 1)
 
     def test_oversized_stdin_drains_and_exits_cleanly(self):
@@ -345,9 +350,15 @@ class AgyHookTests(ClientTests, Env):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)["decision"], "deny")
 
-    def test_ask_reply_is_ask(self):
+    def test_oversized_stub_names_agys_tool(self):
+        fb = self.fake(reply("allow"))
+        self.call(self.env("acting"), cmd="echo " + "x" * (2 * 1024 * 1024))
+        self.assertEqual(fb.requests[0]["payload"], {"oversized": True, "tool": "run_command"})
+
+    def test_ask_reply_is_a_deny_with_the_reason(self):
         self.fake(reply("ask", "gray"))
-        self.assertEqual(self.call(self.env("acting")), ("ask", "gray"))
+        self.assertEqual(self.call(self.env("acting")),
+                         ("block", "bw guard would ask, and this lead runs unattended: gray"))
 
 
 @unittest.skipUnless(NODE_OK, "pi client tests need node >= 22.6 (erasable-syntax TypeScript)")
@@ -550,13 +561,14 @@ class SandboxedPiTests(Env):
 
 
 class AgyMarkerPairTests(Env):
-    """The agy client under the same control and guarded pair as a plain subprocess (agy's own sandbox is
-    a later task). Every agy call is gray until the agy spike, so a guarded call is asked, not run."""
+    """The agy client under the same control and guarded pair as a plain subprocess: the canvas call runs
+    without the guard and is stopped with it."""
     runtime = "agy"
 
     def run_agy(self, env):
-        p = subprocess.run(["python3", HOOK], input=json.dumps(
-            {"toolName": "run_command", "input": {"command": "herdr pane send x"}, "cwd": self.wt}).encode(),
+        p = subprocess.run(["python3", HOOK, "agy"], input=json.dumps(
+            {"hookEventName": "PreToolUse", "cwd": self.wt,
+             "toolCall": {"name": "run_command", "args": {"CommandLine": "herdr pane send x"}}}).encode(),
             capture_output=True, env=env, cwd=self.wt, timeout=15)
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout.decode().strip()
@@ -565,7 +577,7 @@ class AgyMarkerPairTests(Env):
         marker = os.path.join(self.wt, ".bw-block-marker")
 
         def run_if_allowed(answer):
-            if answer in ("{}",) or json.loads(answer)["decision"] == "allow":
+            if answer == "{}":  # no opinion: the call runs
                 open(marker, "w").close()
 
         run_if_allowed(self.run_agy(self.env(mode=None)))  # control: inert, the call runs
