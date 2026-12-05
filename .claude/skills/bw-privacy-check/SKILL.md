@@ -7,6 +7,10 @@ description: Run the privacy check on the files a branch changes and fix each hi
 
 This repo is public. The check keeps private text out of it. It stores private terms only as digests.
 
+## 0. Install the hook once
+
+Run `python3 tests/hooks/install.py`. It installs a pre-commit hook that runs the check on the staged files, so a commit with a hit stops. It prints `ok` when the hook is current. Run it again after `tests/hooks/pre-commit` changes.
+
 ## 1. Scan the branch
 
 Run `python3 tests/privacy_check.py --files <paths>`. Take the changed paths from `git diff --name-only main`. Take the new files from `git ls-files --others --exclude-standard`. Both commands cover edits that are not committed yet.

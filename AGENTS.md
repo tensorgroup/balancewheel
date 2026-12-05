@@ -57,6 +57,8 @@ amendments and repairs truncated appends, so its edge cases are the ones that bi
 - `python3 tests/privacy_check.py` fails on home paths, temp paths, real emails, log-shaped lines,
   and private terms. It stores terms only as SHA-256 digests (`tests/privacy_terms.sha256`); add one
   with `--hash TERM`. An allow entry in `tests/privacy_allow.txt` is bound to path, rule, and line hash.
+- `python3 tests/hooks/install.py` installs a git pre-commit hook that runs that check on the staged
+  files. Run it once per clone. The hook goes into the git dir, which a contained lead cannot write.
 
 ## Commit & Pull Request Guidelines
 

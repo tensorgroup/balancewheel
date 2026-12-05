@@ -1,0 +1,37 @@
+#!/bin/sh
+# pre-commit: run the privacy check on what this commit holds (the index), not on the working tree.
+#
+# Install once per clone (linked worktrees share it):
+#   python3 tests/hooks/install.py
+# The installed copy lives in the git dir, which a contained lead cannot write (lead/sandbox.py).
+# It runs the staged tests/privacy_check.py, the same code CI runs on the pushed commit.
+set -eu
+gitdir=$(git rev-parse --absolute-git-dir)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bw-pre-commit.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+# GIT_INDEX_FILE (set by `git commit -a` and `git commit <paths>`) passes through, so this is the
+# index git is about to commit.
+git checkout-index --all --prefix="$tmp/tree/"
+# git may give a relative GIT_INDEX_FILE; make it absolute before the cd below, or the check's own
+# `git ls-files` would read no index and pass on an empty list.
+if [ -n "${GIT_INDEX_FILE:-}" ]; then
+    case "$GIT_INDEX_FILE" in
+        /*) ;;
+        *) GIT_INDEX_FILE="$(pwd)/$GIT_INDEX_FILE" ;;
+    esac
+    export GIT_INDEX_FILE
+fi
+if [ ! -f "$tmp/tree/tests/privacy_check.py" ]; then
+    exit 0
+fi
+cd "$tmp/tree"
+# Fail closed: a check that sees no files proves nothing.
+if [ -z "$(GIT_DIR="$gitdir" GIT_WORK_TREE="$tmp/tree" git ls-files | head -n 1)" ]; then
+    echo "pre-commit: the privacy check found no staged files to read; refusing the commit" >&2
+    exit 1
+fi
+if GIT_DIR="$gitdir" GIT_WORK_TREE="$tmp/tree" python3 -I tests/privacy_check.py; then
+    exit 0
+fi
+echo "pre-commit: the privacy check failed on the staged files. Fix each hit (the bw-privacy-check skill), then commit again." >&2
+exit 1
