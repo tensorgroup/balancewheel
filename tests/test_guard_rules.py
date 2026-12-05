@@ -456,7 +456,8 @@ class GuardRulesTest(unittest.TestCase):
 
     def test_other_and_mcp(self):
         self.assertEqual(self.other("other", tool="frobnicate").rule, "gray:other")
-        self.assertEqual(self.other("other", tool="oversized").rule, "gray:oversized")
+        d = self.other("other", tool="oversized")  # a rule ask: no judge may lift a call whose content is gone
+        self.assertEqual((d.rule, d.source, d.decision), ("ask:oversized", "rule", "ask"))
         for name in ("send_email", "slack_post", "add_comment", "Message_user", "PUBLISH_page"):
             d = self.other("mcp", tool=name, server="s")
             self.assertEqual((d.decision, d.source, d.rule), ("ask", "rule", "ask:mcp-send"), name)

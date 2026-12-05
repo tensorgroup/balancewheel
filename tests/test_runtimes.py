@@ -141,6 +141,14 @@ class Flags(unittest.TestCase):
         for rt in ("claude-code", "codex", "agy", "kimi"):
             A[rt].grants(lead(rt), client_dir="/c")
 
+    def test_kimi_cannot_write_the_project_files_it_loads(self):
+        g = runtimes.grants_for(A["kimi"], lead("kimi", "guard"), "/s", client_dir="/c", worktree="/w")
+        for p in ("/w/.kimi-code", "/w/.agents"):
+            self.assertIn(p, g.deny_write)
+        flags = runtimes.verify_flags_for(A["kimi"], lead("kimi", "guard"), "/s")
+        wt = [flags[i + 1] for i, a in enumerate(flags) if a == "--deny-write-wt"]
+        self.assertEqual(wt, [".kimi-code", ".agents"])
+
     def test_contained_agy_rewrites_only_its_projects_dir(self):
         with tempfile.TemporaryDirectory() as st:
             st = os.path.realpath(st)
@@ -175,9 +183,12 @@ class Flags(unittest.TestCase):
 
     def test_guard_hook_files(self):
         with mock.patch.dict(os.environ, {"BW_AGY_HOOKS": "/h/hooks.json", "BW_PI_AGENT_DIR": "/pi"}):
-            self.assertEqual(A["agy"].guard_hook_files(), [])  # bw seeds the contained lead's hook entry from code
+            # bw seeds the contained lead's hook entry from code; the module that builds its dir keys the pass
+            self.assertEqual([os.path.basename(p) for p in A["agy"].guard_hook_files()], ["agyhome.py"])
             self.assertEqual(A["pi"].guard_hook_files(), ["/pi/settings.json", "/pi/extensions"])
-        self.assertEqual(A["kimi"].guard_hook_files(), [os.path.join(os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code"), "config.toml")])
+        with mock.patch.dict(os.environ, {"KIMI_CODE_HOME": "/elsewhere"}):  # the lead's file, not the caller's
+            self.assertEqual(A["kimi"].guard_hook_files(),
+                             [os.path.join(os.path.realpath(os.path.expanduser("~/.kimi-code")), "config.toml")])
 
     def test_adapter_defaults_keep_old_constructions_working(self):
         ad = runtimes.Adapter(argv=None, contained_by="self", grants=None, prompt_mode="arg",

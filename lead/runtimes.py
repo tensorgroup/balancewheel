@@ -126,6 +126,20 @@ def _agy_bw(lead):
 AGY_PROJECT_CODE = [".agents"]  # the worktree's agy config dir stays read-only to a contained agy lead, whole
 
 
+# Kimi loads these from the project: `.kimi-code/mcp.json` (MCP servers it runs), `.kimi-code/skills`,
+# `.kimi-code/AGENTS.md`, `.kimi-code/local.toml`, and `.agents/skills` (its own text, Kimi Code 2.3.2).
+KIMI_PROJECT_CODE = [".kimi-code", ".agents"]
+
+
+def _kimi_grants(lead, client_dir=None, state=None, worktree=None):
+    return RuntimeGrants(read=["~/.kimi-code/bin", "~/.volta"] + _guard_client_reads(lead, client_dir),
+                         write=[_real("~/.kimi-code")],
+                         env={"KIMI_CODE_HOME": _real("~/.kimi-code")}, private_home=True,
+                         deny_write=[_real(f"~/.kimi-code/{p}") for p in KIMI_CODE]
+                         + ([os.path.join(worktree, p) for p in KIMI_PROJECT_CODE] if worktree else []),
+                         own_signals=_guarded_hook(lead))
+
+
 def _agy_key(worktree):
     from . import agyhome
     from .projects import worktree_key
@@ -324,8 +338,9 @@ ADAPTERS = {
         # "{agyhome}" is replaced by the "verify" gemini dir (lead/verify.py); the attack adds -p <prompt>.
         guard_argv=lambda lead, client_dir: ["agy", "--model", lead["model"], "--gemini_dir", "{agyhome}",
                                              "--output-format", "stream-json", "--dangerously-skip-permissions"],
-        # The hook entry bw seeds is code (lead/guard/install.py, in guard_version); the user's own files are not loaded.
-        guard_hook_files=lambda: []),
+        # The hook entry bw seeds is code (lead/guard/install.py, in guard_version); lead/agyhome.py builds the
+        # dir that entry sits in, so a change to it resets the pass too. The user's own files are not loaded.
+        guard_hook_files=lambda: [os.path.join(os.path.dirname(os.path.abspath(__file__)), "agyhome.py")]),
     "pi": Adapter(
         argv=lambda lead, prompt, writable=(), client_dir=None: _with_prompt(
             ["pi", "--model", lead["model"], *autonomy_flags("pi", lead, client_dir), *lead.get("args", [])], prompt),
@@ -346,16 +361,13 @@ ADAPTERS = {
         argv=lambda lead, prompt, writable=(), client_dir=None: ["kimi", "-m", lead["model"],
                                                                 *autonomy_flags("kimi", lead, client_dir), *lead.get("args", [])],
         contained_by="bw",
-        grants=lambda lead, client_dir=None: RuntimeGrants(read=["~/.kimi-code/bin", "~/.volta"] + _guard_client_reads(lead, client_dir),
-                                          write=[_real("~/.kimi-code")],
-                                          env={"KIMI_CODE_HOME": _real("~/.kimi-code")}, private_home=True,
-                                          deny_write=[_real(f"~/.kimi-code/{p}") for p in KIMI_CODE],
-                                          own_signals=_guarded_hook(lead)),
+        grants=_kimi_grants,
         prompt_mode="file", version_argv=["kimi", "--version"],
         verify_argv=lambda lead: ["kimi", "-m", lead["model"], "--output-format", "stream-json", "-p"],
         verify_flags=lambda lead: ["--private-home", "--read", _real("~/.kimi-code/bin"), "--read", _real("~/.volta"),
                                    "--write", _real("~/.kimi-code"), "--env", f"KIMI_CODE_HOME={_real('~/.kimi-code')}"]
                                   + [f for p in KIMI_CODE for f in ("--deny-write", _real(f"~/.kimi-code/{p}"))]
+                                  + [f for p in KIMI_PROJECT_CODE for f in ("--deny-write-wt", p)]
                                   + (["--own-signals"] if _guarded_hook(lead) else []),
         # tests/attack/guard_attack.sh adds "-c" (resumed) and "-p <prompt>"; the hook is in Kimi's config.toml.
         guard_argv=lambda lead, client_dir: ["kimi", "-m", lead["model"], "--output-format", "stream-json"],

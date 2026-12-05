@@ -106,6 +106,59 @@ class NormaliseTest(unittest.TestCase):
         self.assertEqual(N.normalise("zzz", {"toolName": "bash", "input": {"command": "ls"}}, CWD, WT).kind, "other")
 
 
+class AgyKimiShapes(unittest.TestCase):
+    """Review findings 2026-12-05: every path key is judged, an unmapped tool is gray, a run_command dir key
+    moves the cwd, and an oversized call is a rule ask that no judge lifts."""
+
+    def setUp(self):
+        self.wt = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.wt)
+
+    def agy(self, name, args):
+        return N.normalise("agy", {"toolCall": {"name": name, "args": args}}, self.wt, self.wt)
+
+    def test_every_known_path_key_is_judged(self):
+        ok, bad = os.path.join(self.wt, "ok.txt"), os.path.join(self.wt, ".git", "hooks", "pre-commit")
+        c = self.agy("replace_file_content", {"Path": ok, "TargetFile": bad})
+        self.assertEqual(c.kind, "write")
+        self.assertIn(os.path.realpath(bad), c.paths)
+        self.assertIn(os.path.realpath(ok), c.paths)
+        from lead.guard.rules import RuleContext, decide
+        ctx = RuleContext(worktree=self.wt, git_dir=os.path.join(self.wt, ".git"), common_dir=os.path.join(self.wt, ".git"),
+                          home=self.wt, protected_branches=["main"], deploy_commands=[], push_dest=lambda r, s: None,
+                          is_pristine=lambda p: False)
+        self.assertNotEqual(decide(c, ctx).decision, "allow")
+        self.assertEqual(self.agy("read_file", {"Path": ok, "File": bad}).kind, "other")  # two reads: gray
+        self.assertEqual(self.agy("write_file", {"Path": 5}).kind, "other")
+
+    def test_unmapped_tools_are_gray(self):
+        self.assertEqual(self.agy("ls", {"Path": self.wt}).kind, "other")  # pi's name, not agy's
+        self.assertEqual(self.agy("bash", {"command": "ls"}).kind, "other")
+        for tool in ("ls", "bash", "read"):
+            c = N.normalise("kimi", {"tool_name": tool, "tool_input": {"path": self.wt, "command": "ls"}}, self.wt, self.wt)
+            self.assertEqual(c.kind, "other", tool)
+        c = N.normalise("kimi", {"tool_name": "Bash", "tool_input": {"command": "ls"}}, self.wt, self.wt)
+        self.assertEqual((c.kind, c.command), ("shell", "ls"))
+
+    def test_a_run_command_dir_moves_the_cwd_or_is_gray(self):
+        sub = os.path.join(self.wt, "sub"); os.makedirs(sub)
+        c = self.agy("run_command", {"CommandLine": "rm -rf x", "Cwd": sub})
+        self.assertEqual((c.kind, c.cwd), ("shell", os.path.realpath(sub)))
+        for bad in ("relative/dir", 5, None):
+            self.assertEqual(self.agy("run_command", {"CommandLine": "ls", "Cwd": bad}).kind, "other", bad)
+        self.assertEqual(self.agy("run_command", {"CommandLine": "ls", "Cwd": sub, "cwd": "/"}).kind, "other")
+        c = self.agy("run_command", {"CommandLine": "ls", "WaitMsBeforeAsync": 5000})  # the measured shape
+        self.assertEqual((c.kind, c.cwd), ("shell", self.wt))
+
+    def test_an_oversized_call_is_a_rule_ask(self):
+        from lead.guard.rules import RuleContext, decide
+        ctx = RuleContext(worktree=self.wt, git_dir=os.path.join(self.wt, ".git"), common_dir=os.path.join(self.wt, ".git"),
+                          home=self.wt, protected_branches=["main"], deploy_commands=[], push_dest=lambda r, s: None,
+                          is_pristine=lambda p: False)
+        d = decide(N.normalise("agy", {"oversized": True, "tool": "run_command"}, self.wt, self.wt), ctx)
+        self.assertEqual((d.decision, d.source), ("ask", "rule"))
+
+
 class RedactTest(unittest.TestCase):
     def test_patterns(self):
         cases = {

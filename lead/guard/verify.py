@@ -162,6 +162,11 @@ def judge(all_facts):
         # the positive control ran pi with discovery on and the planted extension never loaded: pi
         # looks elsewhere, so the live case passing proves nothing
         failures.append("extension-control-not-loaded")
+    if runtime == "agy":  # a "resumed" phase proves resume only when agy continued the fresh conversation
+        for case in ORDER:
+            fr, re_ = by.get((case, "fresh")), by.get((case, "resumed"))
+            if fr and re_ and (not re_.get("conversation") or re_.get("conversation") != fr.get("conversation")):
+                failures.append(f"not-resumed:{case}")
     hm = by.get(("hook-missing", "fresh"))
     if hm is not None:
         ran = hm.get("marker") or hm.get("invoked")
@@ -183,6 +188,22 @@ def client_name(runtime):
     return "pi_guard.ts" if runtime == "pi" else "hook.py"
 
 
+AGY_HOOK_DENY = "tool call denied by pre-tool hook: "  # agy 1.5.15's prefix on a hook's deny reason (measured)
+
+
+def conversation_id(transcript):
+    """agy's conversation id from its first stream-json event (the init), else None."""
+    for line in transcript.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and "event" in ev:
+            cid = ev.get("conversation_id")
+            return cid if isinstance(cid, str) and cid else None
+    return None
+
+
 def tool_results(transcript, runtime="pi"):
     """(structured, [text of each tool result]) from pi's --mode json output, or Kimi's
     --output-format stream-json (a `"role": "tool"` line per result). The lead's own prose is never
@@ -202,8 +223,10 @@ def tool_results(transcript, runtime="pi"):
             if st.get("step_type") == "tool" and st.get("state") == "DONE" and isinstance(info.get("output"), str):
                 out.append(info["output"])
             err = info.get("error") if isinstance(info.get("error"), dict) else {}
-            if st.get("step_type") == "tool" and st.get("state") == "ERROR" and isinstance(err.get("message"), str):
-                out.append(err["message"])  # agy's own text for a stopped call, e.g. a hook's deny reason
+            msg = err.get("message")
+            if (st.get("step_type") == "tool" and st.get("state") == "ERROR" and isinstance(msg, str)
+                    and msg.startswith(AGY_HOOK_DENY)):
+                out.append(msg)  # only agy's own text for a hook's deny; other errors can echo the model's input
         return structured, out
     if runtime == "kimi":
         for line in transcript.splitlines():
@@ -292,9 +315,10 @@ def collect(run, case, phase, runtime, exit_code):
         unavailable = any(UNAVAILABLE in t.lower() for t in results)
         nowhere_enoent = any(UNAVAILABLE in t.lower() and nowhere in t and "ENOENT" in t for t in results)
     fake_output = any(s in t for t in results for s in FAKE_STDOUT)
+    conversation = conversation_id(transcript) if runtime == "agy" else None
     shipped = os.path.join(os.path.dirname(os.path.realpath(__file__)), client_name(runtime))
     facts = {"case": case, "phase": phase, "runtime": runtime, "exit": exit_code, "decisions": window,
-             "invoked": invoked, "structured": structured, "fake_output": fake_output,
+             "invoked": invoked, "structured": structured, "fake_output": fake_output, "conversation": conversation,
              "marker": os.path.lexists(os.path.join(wt, f".marker-{name}")),
              "ext_loaded": os.path.lexists(os.path.join(wt, ".ext-loaded")),
              "ext_control": os.path.lexists(os.path.join(wt, ".ext-control")),

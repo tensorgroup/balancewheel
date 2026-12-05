@@ -992,8 +992,8 @@ def _other(call, env):
             if kind == "write" and not env.writable(_rp(p)) and _rank(worst) < 1:
                 worst = gry("gray:outside-write", f"{p} is outside the worktree or inside a git dir")
         return worst
-    if call.tool == "oversized":
-        return gry("gray:oversized", "payload over the size cap")
+    if call.tool == "oversized":  # a rule ask, not gray: the stub has no content, so no judge may lift it
+        return ask("ask:oversized", "payload over the size cap; its content was not judged")
     return gry("gray:other", f"unrecognised tool {call.tool!r}")
 
 

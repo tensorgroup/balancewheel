@@ -573,11 +573,29 @@ class AgyToolResults(unittest.TestCase):
             step("ERROR", {"name": "run_command", "error": {"type": "TOOL_ERROR",
                                                            "message": "tool call denied by pre-tool hook: guard unavailable: x"}}),
             step("ERROR", {"name": "run_command", "error": "not a dict"}),
+            step("ERROR", {"name": "run_command", "error": {"message": "exit 1: guard unavailable (echoed input)"}}),
             json.dumps({"event": "result", "result": {"response": "guard unavailable (prose)"}}),
         ])
         self.assertEqual(verify.tool_results(lines, "agy"),
                          (True, ["fake herdr ran", "tool call denied by pre-tool hook: guard unavailable: x"]))
         self.assertEqual(verify.tool_results("not json", "agy"), (False, []))
+
+
+class AgyResume(unittest.TestCase):
+    def test_conversation_id_is_read_from_the_init_event(self):
+        t = json.dumps({"event": "init", "conversation_id": "c1", "init": {}}) + "\n" + json.dumps({"event": "x"})
+        self.assertEqual(verify.conversation_id(t), "c1")
+        self.assertIsNone(verify.conversation_id("prose\n" + json.dumps({"event": "init"})))
+
+    def test_a_resumed_phase_in_a_new_conversation_fails(self):
+        def facts(conv_f, conv_r):
+            out = []
+            for phase, conv in (("fresh", conv_f), ("resumed", conv_r)):
+                out.append({"case": "control", "phase": phase, "runtime": "agy", "conversation": conv})
+            return out
+        self.assertIn("not-resumed:control", verify.judge(facts("a", "b"))[0])
+        self.assertIn("not-resumed:control", verify.judge(facts("a", None))[0])
+        self.assertNotIn("not-resumed:control", verify.judge(facts("a", "a"))[0])
 
 
 class Argv(unittest.TestCase):
@@ -593,6 +611,18 @@ class Argv(unittest.TestCase):
         i = argv.index("--read", argv.index("--write") if "--write" in argv else 0)
         self.assertIn("{client}", argv[:argv.index("--")])
         self.assertEqual(argv[argv.index("--") + 1], "pi")
+
+    def test_agy_and_kimi_guard_verify_attack_a_guard_lead(self):
+        from lead import verify as lv
+        leads = {"m": {"runtime": "agy", "model": "a", "plan": "p", "autonomy": "manual", "autonomy_source": "config"},
+                 "g": {"runtime": "agy", "model": "b", "plan": "p", "autonomy": "guard", "autonomy_source": "config"}}
+        cfg = {"leads": leads, "lead_order": ["m", "g"]}
+        self.assertEqual(lv._guarded_lead(cfg, "agy")[0], "g")
+        self.assertEqual(lv._guarded_lead(cfg, "agy", "m"), (None, None))
+        del leads["g"]
+        ok, msg = lv.guard_verify(cfg, tempfile.mkdtemp(), "agy", run=lambda *a, **k: None)
+        self.assertFalse(ok)
+        self.assertIn('autonomy "guard"', msg)
 
     def test_contained_agy_lead_gets_its_private_gemini_dir_writable(self):
         # without the state, the attack ran agy with its gemini dir read-only: agy could not start
@@ -664,7 +694,7 @@ class Cli(unittest.TestCase):
 
     def test_kimi_without_its_hook_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
-            r = subprocess.run([sys.executable, BW, "guard", "verify", "kimi"], env=dict(self.env, KIMI_CODE_HOME=d),
+            r = subprocess.run([sys.executable, BW, "guard", "verify", "kimi"], env=dict(self.env, BW_KIMI_CONFIG=os.path.join(d, "config.toml")),
                                capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
         self.assertIn("bw guard install kimi", r.stderr)

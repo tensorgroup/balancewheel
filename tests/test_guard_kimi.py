@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,6 +81,41 @@ class KimiInstall(unittest.TestCase):
         install.install_kimi(self.path); install.uninstall_kimi(self.path)
         self.assertEqual(Path(self.path).read_text().rstrip("\n"), before.rstrip("\n"))
         self.assertFalse(install.kimi_installed(self.path))
+
+    def test_reinstall_writes_the_same_bytes(self):
+        install.install_kimi(self.path); first = Path(self.path).read_bytes()
+        install.install_kimi(self.path)
+        self.assertEqual(Path(self.path).read_bytes(), first)  # a changed file would change the guard key
+
+    def test_crlf_markers_are_found(self):
+        install.install_kimi(self.path)
+        Path(self.path).write_bytes(Path(self.path).read_bytes().replace(b"\n", b"\r\n"))
+        install.install_kimi(self.path)
+        self.assertEqual(Path(self.path).read_text().count(install.KIMI_BEGIN), 1)
+        install.uninstall_kimi(self.path)
+        self.assertNotIn(install.KIMI_BEGIN, Path(self.path).read_text())
+
+    def test_planted_temp_links_are_never_followed(self):
+        d = os.path.dirname(self.path); victim = os.path.join(d, "victim")
+        Path(victim).write_text("keep")
+        for pid in range(os.getpid() - 5, os.getpid() + 5):  # the old predictable names
+            os.symlink(victim, f"{self.path}.{pid}.tmp")
+        install.install_kimi(self.path); install.uninstall_kimi(self.path)
+        self.assertEqual(Path(victim).read_text(), "keep")
+        self.assertFalse(os.path.islink(self.path))
+        self.assertEqual([n for n in os.listdir(d) if n.endswith(".tmp") and not os.path.islink(os.path.join(d, n))], [])
+
+    def test_a_linked_config_is_refused(self):
+        real = self.path + ".real"; os.rename(self.path, real); os.symlink(real, self.path)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            install.install_kimi(self.path)
+        self.assertFalse(install.kimi_installed(self.path))
+
+    def test_config_path_ignores_the_callers_kimi_home(self):
+        with mock.patch.dict(os.environ, {"KIMI_CODE_HOME": "/elsewhere"}):
+            os.environ.pop("BW_KIMI_CONFIG", None)
+            self.assertEqual(install.kimi_config_path(),
+                             os.path.join(os.path.realpath(os.path.expanduser("~/.kimi-code")), "config.toml"))
 
     def test_a_block_with_no_end_refuses(self):
         Path(self.path).write_text(install.KIMI_BEGIN + "\n[[hooks]]\n")

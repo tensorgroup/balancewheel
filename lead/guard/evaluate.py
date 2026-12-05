@@ -118,6 +118,9 @@ _TO_AGY = {"bash": ("run_command", None), "write": ("write_file", "Path"), "edit
            "ls": ("list_dir", "DirectoryPath")}
 
 
+MAPPED = {"pi": None, "kimi": set(_TO_KIMI), "agy": set(_TO_AGY)}  # pi tools each runtime has; the rest are gray
+
+
 def as_runtime(runtime, payload):
     """A case's pi-shaped payload in the runtime's own hook shape (the set is written once, for pi). A tool
     with no mapping keeps its name, so the call is gray under that runtime, as a real unknown tool is."""

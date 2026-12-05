@@ -522,6 +522,22 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         self.assertFalse(Path(str(d) + ".moved").exists())
         self.assertEqual((d / "inside").read_text(), "x\n")  # the names inside stay writable
 
+    def test_cli_deny_read_hides_the_real_state_and_rereads_a_grant_in_it(self):
+        real = self.root / "real-state"; (real / "homes" / "agy-lead" / "verify").mkdir(parents=True)
+        (real / "secret").write_text("real-secret\n")
+        (real / "homes" / "agy-lead" / "verify" / "f").write_text("own-home\n")
+        out = self.root / "out"; out.mkdir()
+        repo_root = Path(__file__).resolve().parent.parent
+        r = subprocess.run([sys.executable, "-E", "-m", "lead.sandbox", "run", "--worktree", str(self.wt),
+                            "--state-dir", str(self.state), "--backend", self.backend,
+                            "--write", str(real / "homes" / "agy-lead" / "verify"), "--write", str(out),
+                            "--deny-read", str(real), "--",
+                            "/bin/sh", "-c", f"cat {real}/secret {real}/homes/agy-lead/verify/f > {out}/got 2>&1; true"],
+                           cwd=str(repo_root), capture_output=True, text=True)
+        got = (out / "got").read_text() if (out / "got").exists() else r.stderr
+        self.assertIn("own-home", got)
+        self.assertNotIn("real-secret", got)
+
     def test_an_agy_lead_reads_its_own_home_and_not_another(self):
         mine = self.state / "homes" / "agy-lead" / "mine"; other = self.state / "homes" / "agy-lead" / "other"
         for d, t in ((mine, "own-text"), (other, "other-text")):

@@ -392,6 +392,8 @@ def _cli(args):
     run.add_argument("--rewrite", action="append", default=[])
     run.add_argument("--own-signals", action="store_true")
     run.add_argument("--deny-node", action="append", default=[])
+    run.add_argument("--deny-read", action="append", default=[],
+                     help="unreadable too (the attacks pass bw's real state dir); a write grant inside it is read again")
     run.add_argument("--deny-write-wt", action="append", default=[], help="a deny_write path relative to --worktree")
     run.add_argument("--env", action="append", default=[])
     run.add_argument("--private-home", action="store_true")
@@ -416,6 +418,10 @@ def _cli(args):
     grants = lead_grants(project, RuntimeGrants(a.read, writes, env, a.private_home, deny_write, a.rewrite,
                                                  a.own_signals, a.deny_node),
                          a.state_dir)
+    if a.deny_read:
+        dr = [_real(p) for p in a.deny_read]
+        grants = grants._replace(deny_read=list(grants.deny_read) + [check_path(p) for p in dr],
+                                 reread=list(grants.reread) + [check_path(_real(w)) for w in writes if _inside(_real(w), dr)])
     full, _ = wrap(argv, grants, a.backend or backend(), home, scratch, env, a.deny_port or denied_ports())
     os.chdir(project.worktree)
     os.execvp(full[0], full)

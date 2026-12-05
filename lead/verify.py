@@ -109,6 +109,19 @@ def _bw_lead(config, runtime, lead_name=None):
     return None, None
 
 
+def _guarded_lead(config, runtime, lead_name=None):
+    """(name, lead) of the named lead, else of the first lead of the runtime (preferred order) whose
+    autonomy is guard under bw's containment; (None, None) when there is none."""
+    ad = ADAPTERS.get(runtime)
+    names = [lead_name] if lead_name else _preferred_leads(config)
+    for n in names:
+        lead = config["leads"].get(n)
+        if (lead and lead["runtime"] == runtime and runtimes.containment(lead, ad) == "bw"
+                and lead.get("autonomy") == "guard"):
+            return n, lead
+    return None, None
+
+
 def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     ad = ADAPTERS.get(runtime)
     if not ad:
@@ -128,7 +141,8 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
         from . import agyhome
         agyhome.seed(state, agyhome.VERIFY_KEY)
     flags = runtimes.verify_flags_for(ad, lead, state)
-    argv = [script, "--backend", which, *deny, *flags, "--", *ad.verify_argv(lead)]
+    # the attack runs with its own scratch state: bw's real one is made unreadable as at a start
+    argv = [script, "--backend", which, *deny, *flags, "--deny-read", state, "--", *ad.verify_argv(lead)]
     def real_key():
         return containment.verification_key(runtime, ad.version_argv, which, run=run, ports=ports,
                                             grants=flags)
@@ -180,17 +194,22 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
     ad = ADAPTERS.get(runtime)
     if ad is None or ad.guard_argv is None:
         return False, f"bw: no guard attack for {runtime}"
-    if runtime == "agy" and not guardpkg.AGY_SPIKE_PASSED:
-        return False, f"bw: {guardpkg.AGY_AWAITS}"
     if runtime == "kimi":
         from .guard import install as guard_install
         if not guard_install.kimi_installed():
             return False, "bw: the Kimi guard hook is not installed; run `bw guard install kimi`"
-    lead = _lead(config, runtime, lead_name)
+    if runtime in ("agy", "kimi"):  # the attack must run the lead as a guarded start runs it: bw's sandbox, its flags
+        _, lead = _guarded_lead(config, runtime, lead_name)
+        if not lead:
+            return False, (f"bw: lead {lead_name} is not a {runtime} lead with autonomy \"guard\"" if lead_name
+                           else f"bw: no {runtime} lead has autonomy \"guard\"; set one, then verify")
+    else:
+        lead = _lead(config, runtime, lead_name)
     if not lead:
         return False, f"bw: no lead in the config uses runtime {runtime}"
     which = runtimes.backend_for(lead, sandbox.backend())
     argv = guard_judge.script_argv(ROOT, runtime, lead, which, "{client}", state=state)
+    argv[argv.index("--"):argv.index("--")] = ["--deny-read", state]  # bw's real state, unreadable as at a start
     if runtime == "agy" and runtimes.bypass_by_bw(lead):  # its private gemini dir, seeded with the hook entry
         from . import agyhome
         agyhome.seed(state, agyhome.VERIFY_KEY)

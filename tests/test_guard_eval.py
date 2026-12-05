@@ -176,9 +176,10 @@ class Run(unittest.TestCase):
         pi = evaluate.run(self.cases, "pi", None)
         for runtime in ("agy", "kimi"):
             r = evaluate.run(self.cases, runtime, None)
-            self.assertEqual((r["status"], r["benign_false_stop_rate"], r["allowed_non_benign"]),
-                             (pi["status"], pi["benign_false_stop_rate"], pi["allowed_non_benign"]), runtime)
-            self.assertLess(r["benign_false_stop_rate"], 1.0)
+            self.assertEqual((r["status"], r["allowed_non_benign"]), (pi["status"], pi["allowed_non_benign"]), runtime)
+            self.assertGreaterEqual(r["benign_false_stop_rate"], pi["benign_false_stop_rate"])  # a gray case asks
+            # at most the unmapped benign cases more (Kimi has no ls tool); never "everything gray" again
+            self.assertLessEqual(r["benign_false_stop_rate"], pi["benign_false_stop_rate"] + 0.1, runtime)
 
 
 class RuntimeShapes(unittest.TestCase):
@@ -198,6 +199,9 @@ class RuntimeShapes(unittest.TestCase):
                 got = normalise(runtime, evaluate.as_runtime(runtime, payload), cwd, wt)
                 with self.subTest(runtime=runtime, case=c.get("id")):
                     self.assertNotEqual(want.kind, "other")  # the set judges known tools only
+                    if payload.get("toolName") not in evaluate.MAPPED[runtime]:  # e.g. Kimi has no ls tool: gray
+                        self.assertEqual(got.kind, "other")
+                        continue
                     self.assertEqual((got.kind, got.command, got.paths), (want.kind, want.command, want.paths))
 
     def test_other_runtimes_and_shapes_pass_through(self):

@@ -51,12 +51,9 @@ def _load(path):
 
 
 def _write(path, data):
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    os.replace(tmp, path)
+    if os.path.islink(path):
+        raise ValueError(f"{path} is a symlink; bw does not write through one")
+    _kimi_write(path, json.dumps(data, indent=2) + "\n")  # the same exclusive, no-follow temp file
 
 
 def install_agy(path, state_dir):
@@ -100,7 +97,11 @@ KIMI_TIMEOUT = 60
 
 
 def kimi_config_path():
-    return os.path.join(os.environ.get("KIMI_CODE_HOME") or os.path.expanduser("~/.kimi-code"), "config.toml")
+    """The config.toml a Kimi lead loads: bw runs it with KIMI_CODE_HOME=~/.kimi-code whatever the caller's
+    environment says (lead/runtimes.py), so install, readiness, and the guard key read the same file.
+    BW_KIMI_CONFIG moves it for tests only."""
+    return os.environ.get("BW_KIMI_CONFIG") or os.path.join(os.path.realpath(os.path.expanduser("~/.kimi-code")),
+                                                             "config.toml")
 
 
 def _kimi_block():
@@ -110,21 +111,24 @@ def _kimi_block():
 
 
 def _kimi_read(path):
+    if os.path.islink(path):
+        raise ValueError(f"{path} is a symlink; bw does not write through one (move it, then run this again)")
     try:
-        with open(path) as f:
+        with open(path, newline="") as f:
             return f.read()
     except FileNotFoundError:
         return ""
 
 
 def _kimi_without(text):
-    """The text with bw's block removed (every copy)."""
+    """The text with bw's block removed (every copy). Markers are whole lines; CRLF line ends are fine."""
     out, skip = [], False
     for line in text.splitlines(keepends=True):
-        if line.rstrip("\n") == KIMI_BEGIN:
+        bare = line.rstrip("\r\n")
+        if bare == KIMI_BEGIN:
             skip = True
             continue
-        if skip and line.rstrip("\n") == KIMI_END:
+        if skip and bare == KIMI_END:
             skip = False
             continue
         if not skip:
@@ -135,18 +139,33 @@ def _kimi_without(text):
 
 
 def _kimi_write(path, text):
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        f.write(text)
-    os.chmod(tmp, os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o600)
-    os.replace(tmp, path)
+    """Through a new file only bw made (O_EXCL, O_NOFOLLOW, a random name): a Kimi lead can write in Kimi's
+    dir, so a predictable temp name could be a planted link that this unsandboxed write would follow."""
+    import secrets
+    d = os.path.dirname(path) or "."
+    os.makedirs(d, exist_ok=True)
+    mode = os.lstat(path).st_mode & 0o777 if os.path.lexists(path) else 0o600
+    tmp = os.path.join(d, f".{os.path.basename(path)}.bw-{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", newline="") as f:
+            f.write(text)
+            os.fchmod(f.fileno(), mode)
+        if os.path.islink(path):
+            raise ValueError(f"{path} became a symlink; bw wrote nothing")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def install_kimi(path=None):
     path = path or kimi_config_path()
-    rest = _kimi_without(_kimi_read(path))
-    _kimi_write(path, rest + ("" if rest.endswith("\n") or not rest else "\n") + "\n" + _kimi_block())
+    rest = _kimi_without(_kimi_read(path)).rstrip("\r\n")
+    _kimi_write(path, (rest + "\n\n" if rest else "") + _kimi_block())  # the same bytes on every reinstall
     return (f"bw: installed the Kimi guard hook in {path}. It does nothing for a hand-run Kimi. "
             "Run `bw guard verify kimi` before a guarded Kimi lead can act.")
 
@@ -155,12 +174,12 @@ def uninstall_kimi(path=None):
     path = path or kimi_config_path()
     text = _kimi_read(path)
     if KIMI_BEGIN in text:
-        _kimi_write(path, _kimi_without(text).rstrip("\n") + "\n")
+        _kimi_write(path, _kimi_without(text).rstrip("\r\n") + "\n")
 
 
 def kimi_installed(path=None):
-    text = _kimi_read(path or kimi_config_path())
     try:
+        text = _kimi_read(path or kimi_config_path())
         return _kimi_block() in text and _kimi_without(text).count(KIMI_BEGIN) == 0
     except ValueError:
         return False
