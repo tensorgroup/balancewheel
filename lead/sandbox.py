@@ -308,8 +308,18 @@ def canvas_denies(ports):
 
 
 def _read_denies(grants):
+    # A reread path's parents inside a denied path get metadata only (lstat; no listing, no file in them):
+    # agy's SQLite lstats every parent of its database path and fails without it (measured 2026-12-05).
+    meta = []
+    for r in grants.reread:
+        roots = [d for d in grants.deny_read if _inside(r, [d]) and r != d]
+        up = os.path.dirname(r)
+        while roots and _inside(up, roots) and up not in meta:
+            meta.append(up)
+            up = os.path.dirname(up)
     return ([f'(deny file-read* (subpath "{check_path(p)}"))' for p in grants.deny_read]
-            + [f'(allow file-read* (subpath "{check_path(p)}"))' for p in grants.reread])
+            + [f'(allow file-read* (subpath "{check_path(p)}"))' for p in grants.reread]
+            + [f'(allow file-read-metadata (literal "{check_path(p)}"))' for p in meta])
 
 
 def seatbelt_profile(grants, scratch, ports=None):

@@ -543,7 +543,10 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         for d, t in ((mine, "own-text"), (other, "other-text")):
             d.mkdir(parents=True); (d / "f").write_text(t + "\n")
         g = self.grants_with(write=[str(mine)], deny_write=[])
-        argv, cleanup = sandbox.wrap(["/bin/sh", "-c", f"cat {mine}/f {other}/f"], g, self.backend,
+        root = mine.parent
+        script = (f"cat {mine}/f {other}/f; ls {root} && echo LISTED; "
+                  f"python3 -c 'import os; os.lstat(\"{root}\"); print(\"LSTAT-OK\")'")
+        argv, cleanup = sandbox.wrap(["/bin/sh", "-c", script], g, self.backend,
                                      os.path.expanduser("~"), str(self.scratch), {})
         try:
             out = subprocess.run(argv, cwd=str(self.wt), capture_output=True, text=True).stdout
@@ -551,6 +554,9 @@ class EscapesUnderSeatbelt(unittest.TestCase):
             cleanup()
         self.assertIn("own-text", out)
         self.assertNotIn("other-text", out)
+        self.assertNotIn("LISTED", out)  # the parent's names stay hidden
+        if self.backend == "sandbox-exec":  # agy's SQLite lstats every parent of its database (2026-12-05)
+            self.assertIn("LSTAT-OK", out)
 
     def test_other_leads_cannot_read_an_agy_home(self):
         home = self.state / "homes" / "agy-lead" / "k1"; home.mkdir(parents=True)
