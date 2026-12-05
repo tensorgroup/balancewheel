@@ -315,6 +315,9 @@ class ClaudeCode(unittest.TestCase):
         self.assertEqual(sorted(g.deny_write), sorted(f"{HOME}/.claude/{n}" for n in adapters.CLAUDE_CODE))
         self.assertNotIn(f"{HOME}/.claude/projects", g.deny_write)
         self.assertEqual(sorted(self.ad.hook_files(HOME)), sorted(g.deny_write))
+        # Instructions that load at the next session start: a planted file there would persist.
+        for name in ("CLAUDE.md", "rules", "output-styles", "skills", "agents"):
+            self.assertIn(f"{HOME}/.claude/{name}", g.deny_write, name)
 
     def test_permission_flag_present(self):  # R19
         self.assertTrue(has_run(self.ad.argv(self.SEAT, "/s/i", False), RECORDED_PERMISSION_FLAG["claude-code"]))

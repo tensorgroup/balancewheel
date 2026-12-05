@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Security (Claude seat homes)
+
+- **A Claude Code seat can no longer write `rules/` or `output-styles/` in its seat home.** Claude Code loads `~/.claude/rules/*.md` at session start like `CLAUDE.md` (a rule with `paths:` loads when a matching file is read), and an output style replaces the system prompt. A file a seat planted there would have reached the seat's later sessions. Both names join `CLAUDE_CODE` in `seats/adapters.py` (write-denied, and in the hook manifest) and the Claude entry of `CODE_DIRS`. The seat key changes, so every Claude Code seat re-verifies once: run `bw seat verify <id>` and `tests/attack/seat_readonly.sh` before you rely on it again.
+
 ### Changed (a faster bw start)
 
 - **`bw start` no longer waits for the network to update bw.** With `updates.self_update` on, it fast-forwards the install clone to what the last fetch brought (`git merge --ff-only @{u}`) and starts `git fetch --no-write-fetch-head --atomic` in a detached child for the next start (one at a time, under `bw-fetch.lock` in the clone's git common directory; 60 s limit; failures are recorded in `bw-fetch.err` in the checkout's git directory and shown on the next `bw start`). A pushed version now arrives at the first `bw start` after a successful fetch completes; `git pull` in the clone applies it at once. The safety rules are the same: no local changes, a branch, an upstream, fast-forward only; an interrupted merge records `bw-merge.incomplete` and stops `bw start` until the checkout is clean again, and `bw start` and `bw lead` also refuse a target worktree that shares a git common directory with `bw`'s own checkout. The `bw-setup` and `bw-maintain` skills say so. `bw start` also reads each tool version once, all at the same time, when it builds the registry. On the reference setup, `bw start` went from about 2.5 s to about 0.6 s before the lead opens.

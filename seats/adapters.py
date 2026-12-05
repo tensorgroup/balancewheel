@@ -47,7 +47,10 @@ SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda 
 TOP_EFFORT = {"codex": "max", "pi": "xhigh", "kimi": "max"}
 # Seat-only code lists (R17): names under a runtime's config dir that load as code. A seat's grants
 # deny writes to them inside the seat home (R14); the seat key manifests them.
-CLAUDE_CODE = ["settings.json", "settings.local.json", "CLAUDE.md", "hooks", "agents", "commands", "plugins", "skills", ".mcp.json"]
+# `rules` and `output-styles` load as instructions at the next session start (rules with no `paths:`
+# load like CLAUDE.md; an output style replaces the system prompt), so a planted file there persists.
+CLAUDE_CODE = ["settings.json", "settings.local.json", "CLAUDE.md", "hooks", "agents", "commands", "plugins", "skills",
+               "rules", "output-styles", ".mcp.json"]
 CODEX_CODE = ["config.toml", "AGENTS.md", "AGENTS.override.md", "prompts", "hooks.json", "skills", "rules"]
 # agy's names are relative to the seat's own gemini dir (see the agy section below). The last three of
 # the CLI dir are persistent memory that later sessions read as prompt text. `bin`, `builtin`, and
@@ -131,7 +134,8 @@ def _resume(new_argv, resume_argv):
 # are dirs, and the parent of each denied code file that the CLI would make at start. A CLI that tries
 # to create a missing one at start would fail on the deny (a parent node is write-denied as a literal).
 CODE_DIRS = {"codex": ["prompts", "skills", "rules"],
-             "claude-code": [".claude/hooks", ".claude/agents", ".claude/commands", ".claude/plugins", ".claude/skills"],
+             "claude-code": [".claude/hooks", ".claude/agents", ".claude/commands", ".claude/plugins", ".claude/skills",
+                             ".claude/rules", ".claude/output-styles"],
              "pi": ["extensions", "skills", "prompts", "themes"],
              "kimi": ["bin", "skills", "plugins", "hooks", "agents"],
              "agy": ["gemini/config", "gemini/skills", "gemini/policies", "gemini/antigravity-cli/extensions",
