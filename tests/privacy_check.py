@@ -51,6 +51,32 @@ def is_binary(data):
     return odd * 100 > len(head) * 30
 
 
+def utf16(data):
+    """The UTF-16 codec for `data`, or None. A BOM decides it; without one, text whose odd or even bytes
+    are nearly all NUL is UTF-16. A file stored that way would otherwise read as binary and be skipped."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return "utf-16"
+    head = data[:8192]
+    if len(head) < 4:
+        return None
+    even, odd = head[0::2], head[1::2]
+    if odd.count(0) * 10 >= len(odd) * 9 and even.count(0) * 10 < len(even):
+        return "utf-16-le"
+    if even.count(0) * 10 >= len(even) * 9 and odd.count(0) * 10 < len(odd):
+        return "utf-16-be"
+    return None
+
+
+def as_text(data):
+    """The text to scan in `data`, or None for binary."""
+    codec = utf16(data)
+    if codec:
+        return data.decode(codec, errors="replace")
+    if is_binary(data):
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
 def line_rules(line, path, terms):
     found = []
     homes = [m.group(1) for rx in (HOME_UNIX, HOME_URL, HOME_FIRMLINK, HOME_WIN) for m in rx.finditer(line)]
@@ -80,9 +106,9 @@ def scan(paths, read, terms, allow):
             if (h.path, h.rule, h.line_hash) not in allow:
                 hits.append(h)
         data = read(path)
-        if is_binary(data):
+        text = as_text(data)
+        if text is None:
             continue
-        text = data.decode("utf-8", errors="replace")
         for n, line in enumerate(text.splitlines(), 1):
             stripped = line.strip()
             for rule in line_rules(line, path, terms):
@@ -158,10 +184,114 @@ def tracked_files():
     return [p for p in out.decode("utf-8").split("\0") if p]
 
 
+# ---- --index: scan the bytes git commits, read from the index ----
+# A checkout can differ from the blob: a `.gitattributes` filter or `working-tree-encoding` rewrites
+# the file on the way out, and a skip-worktree entry is not written at all. Reading the blobs with
+# `git cat-file` (no --filters) scans exactly what a commit holds.
+
+def index_entries(cwd=None):
+    """[(mode, sha, path)] for each stage-0 entry of the index git would commit (GIT_INDEX_FILE is
+    honored). Gitlinks (submodules) carry no bytes here and are left out."""
+    out = subprocess.run(["git", "ls-files", "-s", "-z"], cwd=cwd, check=True, stdout=subprocess.PIPE).stdout
+    entries = []
+    for rec in out.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not rec:
+            continue
+        meta, path = rec.split("\t", 1)
+        mode, sha, _stage = meta.split()
+        if mode != "160000":
+            entries.append((mode, sha, path))
+    return entries
+
+
+def read_blobs(shas, cwd=None):
+    """{sha: bytes} for each blob, from one `git cat-file --batch` run."""
+    want = sorted(set(shas))
+    if not want:
+        return {}
+    r = subprocess.run(["git", "cat-file", "--batch"], cwd=cwd, check=True, input="".join(s + "\n" for s in want).encode(),
+                       stdout=subprocess.PIPE)
+    data, pos, blobs = r.stdout, 0, {}
+    for sha in want:
+        nl = data.index(b"\n", pos)
+        head = data[pos:nl].split()
+        if len(head) != 3:
+            raise ListError(f"git cat-file could not read {sha}")
+        size = int(head[2])
+        blobs[sha] = data[nl + 1:nl + 1 + size]
+        pos = nl + 1 + size + 1
+    return blobs
+
+
+TERMS_PATH = "tests/privacy_terms.sha256"
+ALLOW_PATH = "tests/privacy_allow.txt"
+
+
+def _lines_file(text, loader):
+    """Run a terms or allow loader over text held in memory (a blob)."""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
+        f.write(text)
+    try:
+        return loader(f.name)
+    finally:
+        os.unlink(f.name)
+
+
+def head_blob(path, cwd=None):
+    """The bytes of `path` at HEAD, or None (no HEAD yet, or no such path)."""
+    r = subprocess.run(["git", "cat-file", "blob", "HEAD:" + path], cwd=cwd, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL)
+    return r.stdout if r.returncode == 0 else None
+
+
+def index_main():
+    """Scan the index: what `git commit` is about to record. Terms and allow entries come from the index
+    too, as data. Terms at HEAD are added, so a commit that drops a digest does not switch it off for its
+    own content. A change to the allow list is named, because it can hide a hit."""
+    entries = index_entries()
+    if not entries:
+        print("privacy_check: the index holds no files; nothing proves the commit is clean", file=sys.stderr)
+        return 2
+    blobs = read_blobs(sha for _, sha, _ in entries)
+    by_path = {path: blobs[sha] for _, sha, path in entries}
+    for need in (TERMS_PATH, ALLOW_PATH):
+        if need not in by_path:
+            print(f"privacy_check: {need} is not in the index; refusing to scan without it", file=sys.stderr)
+            return 2
+    terms = _lines_file(by_path[TERMS_PATH].decode("utf-8"), load_terms)
+    old_terms = head_blob(TERMS_PATH)
+    if old_terms is not None:
+        terms |= _lines_file(old_terms.decode("utf-8"), load_terms)
+    allow = _lines_file(by_path[ALLOW_PATH].decode("utf-8"), load_allow)
+    old_allow = head_blob(ALLOW_PATH)
+    if old_allow is not None and old_allow != by_path[ALLOW_PATH]:
+        print(f"privacy_check: this commit changes {ALLOW_PATH}; review each new entry, because an allow "
+              f"entry hides a hit", file=sys.stderr)
+    paths = sorted(by_path)
+    all_hits = scan(paths, by_path.__getitem__, terms, set())
+    return report(all_hits, allow, None, paths)
+
+
+def report(all_hits, allow, files, paths):
+    used = {(h.path, h.rule, h.line_hash) for h in all_hits}
+    hits = [h for h in all_hits if (h.path, h.rule, h.line_hash) not in allow]
+    # With --files, an entry for a path not scanned this run is not stale. Without it, every entry
+    # counts, so one for a file that is gone from the repo still fails the check.
+    unused = sorted(e for e in allow - used if files is None or e[0] in set(paths))
+    for h in hits:
+        print("%s:%d: %s (line hash %s)" % (h.path, h.line_no, h.rule, h.line_hash))
+    for p, r, d in unused:
+        print("unused allow entry: %s %s %s" % (p, r, d))
+    return 1 if hits or unused else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--hash", metavar="TERM", help="print the digest of one term and exit")
     ap.add_argument("--files", nargs="*", help="scan these paths instead of git ls-files")
+    ap.add_argument("--index", action="store_true",
+                    help="scan the blobs in the git index (what a commit records), not the working tree")
     ap.add_argument("--allow", default=os.path.join(HERE, "privacy_allow.txt"))
     ap.add_argument("--terms", default=os.path.join(HERE, "privacy_terms.sha256"))
     args = ap.parse_args(argv)
@@ -175,6 +305,12 @@ def main(argv=None):
             return 2
         print(sha256(term))
         return 0
+    if args.index:
+        try:
+            return index_main()
+        except (ListError, subprocess.CalledProcessError, UnicodeDecodeError) as e:
+            print(f"privacy_check: {e}", file=sys.stderr)
+            return 2
     try:
         terms = load_terms(args.terms)
         allow = load_allow(args.allow)
@@ -184,16 +320,7 @@ def main(argv=None):
     paths = [normalise(p) for p in args.files] if args.files is not None else tracked_files()
 
     all_hits = scan(paths, read_path, terms, set())
-    used = {(h.path, h.rule, h.line_hash) for h in all_hits}
-    hits = [h for h in all_hits if (h.path, h.rule, h.line_hash) not in allow]
-    # With --files, an entry for a path not scanned this run is not stale. Without it, every entry
-    # counts, so one for a file that is gone from the repo still fails the check.
-    unused = sorted(e for e in allow - used if args.files is None or e[0] in set(paths))
-    for h in hits:
-        print("%s:%d: %s (line hash %s)" % (h.path, h.line_no, h.rule, h.line_hash))
-    for p, r, d in unused:
-        print("unused allow entry: %s %s %s" % (p, r, d))
-    return 1 if hits or unused else 0
+    return report(all_hits, allow, args.files, paths)
 
 
 if __name__ == "__main__":

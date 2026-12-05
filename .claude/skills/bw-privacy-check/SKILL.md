@@ -9,7 +9,7 @@ This repo is public. The check keeps private text out of it. It stores private t
 
 ## 0. Install the hook once
 
-Run `python3 tests/hooks/install.py`. It installs a pre-commit hook that runs the check on the staged files, so a commit with a hit stops. It prints `ok` when the hook is current. Run it again after `tests/hooks/pre-commit` changes.
+Run `python3 tests/hooks/install.py` from a checkout you have reviewed. It installs a pre-commit hook and a copy of the checker into the git dir. The hook checks the index, so a commit with a hit stops. It prints `ok` when the copy is current. Run it again after `tests/privacy_check.py` or `tests/hooks/pre-commit` changes; the hook warns when they differ.
 
 ## 1. Scan the branch
 
