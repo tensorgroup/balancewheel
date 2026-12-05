@@ -55,8 +55,42 @@ def _user_text(path):
         return f.read()
 
 
-def seed(state, key, user_gemini=None):
-    """Remove `<state>/homes/agy-lead/<key>` whole (never through a link) and build it again (0700)."""
+ONBOARDING = "antigravity-cli/cache/onboarding.json"  # agy's first-run screens are done (measured 2026-12-05)
+SCHEME_KEYS = ("colorScheme", "lightColorScheme", "darkColorScheme")
+
+
+def _cli_settings(user_gemini, worktree):
+    """antigravity-cli/settings.json for the lead: the worktree trusted (else interactive agy asks first),
+    and the user's color scheme keys. No other setting of the user's is copied (permissions, other
+    trusted dirs)."""
+    out = {}
+    raw = _user_text(os.path.join(user_gemini, "antigravity-cli", "settings.json"))
+    try:
+        user = json.loads(raw) if raw else {}
+    except ValueError:
+        user = {}
+    if isinstance(user, dict):
+        out.update({k: user[k] for k in SCHEME_KEYS if isinstance(user.get(k), str)})
+    if worktree:
+        out["trustedWorkspaces"] = [os.path.realpath(worktree)]
+    return json.dumps(out, indent=2) + "\n"
+
+
+def _onboarding(user_gemini):
+    """The user's onboarding record when it is a small JSON object, else None (agy then runs its
+    first-run screens, as it would for the user)."""
+    raw = _user_text(os.path.join(user_gemini, *ONBOARDING.split("/")))
+    try:
+        data = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    return json.dumps(data, indent=2) + "\n" if isinstance(data, dict) else None
+
+
+def seed(state, key, user_gemini=None, worktree=None):
+    """Remove `<state>/homes/agy-lead/<key>` whole (never through a link) and build it again (0700).
+    An interactive agy needs its first-run screens done and the worktree trusted, or it waits on them
+    (measured 2026-12-05): bw copies the user's onboarding record and trusts `worktree`."""
     from seats import seed as seedmod  # late: seats imports lead modules
     user_gemini = user_gemini or os.path.expanduser("~/.gemini")
     parent = seedmod.open_dir(state, PARTS)
@@ -76,6 +110,20 @@ def seed(state, key, user_gemini=None):
         seedmod.write_seeds(state, SEED_NAME, home(state, key), files, home_fd=fd)
         for name in AGY_LEAD_NODES:
             os.close(seedmod._child_dir(fd, name, True))
+        cli = seedmod._child_dir(fd, "antigravity-cli", True)
+        try:
+            seedmod.write_seeds(state, SEED_NAME, os.path.join(home(state, key), "antigravity-cli"),
+                                {"settings.json": _cli_settings(user_gemini, worktree)}, home_fd=cli)
+            onb = _onboarding(user_gemini)
+            if onb is not None:
+                cache = seedmod._child_dir(cli, "cache", True)
+                try:
+                    seedmod.write_seeds(state, SEED_NAME, os.path.join(home(state, key), "antigravity-cli", "cache"),
+                                        {"onboarding.json": onb}, home_fd=cache)
+                finally:
+                    os.close(cache)
+        finally:
+            os.close(cli)
         cfg = seedmod._child_dir(fd, "config", True)
         try:
             for name in AGY_LEAD_STATE:

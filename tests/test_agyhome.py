@@ -67,6 +67,27 @@ class Seed(unittest.TestCase):
         agyhome.seed(self.state, "k2", self.user)
         self.assertTrue(os.path.exists(os.path.join(self.home("k1"), "antigravity-cli", "mine")))
 
+    def test_interactive_agy_has_its_first_run_done_and_the_worktree_trusted(self):
+        os.makedirs(os.path.join(self.user, "antigravity-cli", "cache"))
+        with open(os.path.join(self.user, "antigravity-cli", "cache", "onboarding.json"), "w") as f:
+            json.dump({"onboardingComplete": True, "consumerOnboardingComplete": True}, f)
+        with open(os.path.join(self.user, "antigravity-cli", "settings.json"), "w") as f:
+            json.dump({"colorScheme": "dark", "trustedWorkspaces": ["/elsewhere"],
+                       "permissions": {"allow": ["command(rm)"]}, "toolPermission": "always-proceed"}, f)
+        wt = os.path.realpath(self.tmp.name)
+        agyhome.seed(self.state, "k1", self.user, worktree=wt)
+        cli = os.path.join(self.home(), "antigravity-cli")
+        with open(os.path.join(cli, "settings.json")) as f:
+            self.assertEqual(json.load(f), {"colorScheme": "dark", "trustedWorkspaces": [wt]})
+        with open(os.path.join(cli, "cache", "onboarding.json")) as f:
+            self.assertTrue(json.load(f)["onboardingComplete"])
+
+    def test_no_onboarding_record_writes_none(self):
+        agyhome.seed(self.state, "k1", self.user)
+        self.assertFalse(os.path.exists(os.path.join(self.home(), "antigravity-cli", "cache", "onboarding.json")))
+        with open(os.path.join(self.home(), "antigravity-cli", "settings.json")) as f:
+            self.assertEqual(json.load(f), {})
+
     def test_a_linked_gemini_md_is_not_copied(self):
         target = os.path.join(os.path.realpath(self.tmp.name), "secret")
         with open(target, "w") as f:

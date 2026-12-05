@@ -1,9 +1,11 @@
-"""install.py — the one guard file bw writes outside its own state dir: agy's user-level hooks file.
+"""install.py — the guard's hook entries: Kimi's marked block in ~/.kimi-code/config.toml (the one guard
+file bw writes outside its own state dir, through `bw guard install kimi`), and the agy entry that
+lead/agyhome.py writes into a contained agy lead's private gemini dir at each start. `bw guard install agy`
+writes nothing now; `bw guard uninstall agy` removes an old entry from ~/.gemini/config/hooks.json.
 
-`bw guard install agy` adds a single entry, "bw-guard", and keeps every other key as it was.
-The command is inert unless bw set BW_GUARD_MODE (a hand-run agy answers "no opinion" without
-starting Python or touching bw's checkout); a guarded session runs its own copy of hook.py
-from BW_GUARD_DIR. pi needs no install: bw passes its client with `-e` per session.
+The command is inert unless bw set BW_GUARD_MODE (a hand-run runtime gets no answer without starting
+Python or touching bw's checkout). A guarded session runs hook.sh and hook.py from BW_GUARD_DIR, bw's copy
+that no lead can write. pi needs no install: bw passes its client with `-e` per session.
 """
 import json
 import os

@@ -234,7 +234,7 @@ class Session:
         if self.lead["runtime"] == "agy" and runtimes.bypass_by_bw(self.lead):  # its private gemini dir, freshly seeded
             from . import agyhome
             try:
-                agyhome.seed(ctx.state, ctx.project.worktree_key)
+                agyhome.seed(ctx.state, ctx.project.worktree_key, worktree=ctx.project.worktree)
             except OSError as e:  # includes seats.verify.Tampered: a planted link in bw's state
                 raise GuardUnavailable(f"the agy lead's private gemini dir could not be rebuilt ({e}); "
                                        f"refusing to start {self.lead_name}")
