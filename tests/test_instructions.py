@@ -188,6 +188,16 @@ class Sync(Base):
         self.src.write_text("- a rule\n" * 200)
         self.sync()
         self.assertFalse(any("lines;" in s for s in self.said), self.said)
+        self.said.clear()
+        self.src.write_text("- a rule\n" * 200 + "- no final newline")  # 201 lines
+        self.sync()
+        self.assertTrue(any("201 lines" in s for s in self.said), self.said)
+
+    def test_a_big_long_source_gets_both_warnings(self):
+        self.src.write_text(("x" * 200 + "\n") * 201)
+        self.sync()
+        self.assertTrue(any("32 KiB" in s for s in self.said), self.said)
+        self.assertTrue(any("201 lines" in s for s in self.said), self.said)
 
     def test_a_target_that_cannot_be_read_is_one_line(self):
         self.codex().mkdir(parents=True)  # a directory where the file should be

@@ -2,6 +2,10 @@
 paths:
   - "bin/**"
   - "lead/**"
+  - "seats/**"
+  - "panel/**"
+  - "metrics/**"
+  - "cockpit/**"
   - "README.md"
   - "docs/start/**"
   - "docs/leads.md"

@@ -2,6 +2,10 @@
 paths:
   - "lead/runtimes.py"
   - "lead/updates.py"
+  - "lead/claude_pane.py"
+  - "lead/orca.py"
+  - "lead/ccswitch.py"
+  - "seats/login.py"
   - "seats/adapters.py"
   - "docs/stack.md"
   - "docs/reference-implementation.md"

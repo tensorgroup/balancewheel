@@ -35,7 +35,8 @@ CHAIN_NEW = "Otherwise, if a `statusLine` command exists, put it in `BW_STATUSLI
 ESCAPE_CHAIN = "The previous command goes inside a JSON string, so escape each quote in it."
 PROTECTED_CLONE = ("Stop when the worktree root or the current directory is the clone, is inside the clone, or is an "
                    "ancestor of the clone.")
-DRAFTS = "If neither file exists, the plan is the two drafts and the `.gitignore` lines."
+DRAFTS = ("If neither file exists, the plan is the `AGENTS.md` draft, each skill or rule file it names, and the "
+          "`.gitignore` lines.")
 BACKUP = "Before any edit, copy each existing file that the merge or esc sync will touch."
 ESC_BLOCK_OUT = "Leave every esc managed block out of the merge plan: never merge, drop, or edit text inside one."
 DENIED = "Both runs must show a denied write."

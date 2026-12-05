@@ -15,7 +15,12 @@ not against the prose.
 
 ### Security (Claude seat homes)
 
-- **A Claude Code seat can no longer write `rules/` or `output-styles/` in its seat home.** Claude Code loads `~/.claude/rules/*.md` at session start like `CLAUDE.md` (a rule with `paths:` loads when a matching file is read), and an output style replaces the system prompt. A file a seat planted there would have reached the seat's later sessions. Both names join `CLAUDE_CODE` in `seats/adapters.py` (write-denied, and in the hook manifest) and the Claude entry of `CODE_DIRS`. The seat key changes, so every Claude Code seat re-verifies once: run `bw seat verify <id>` and `tests/attack/seat_readonly.sh` before you rely on it again.
+- **A Claude Code seat can no longer write `rules/` in its seat home, and runs with auto memory off.** Claude Code loads `~/.claude/rules/*.md` at session start like `CLAUDE.md`, and `--safe-mode` (which the seat runs with) does not name rules, so a rule a seat planted would have reached its later sessions. `rules` joins `CLAUDE_CODE` in `seats/adapters.py` (write-denied, and in the hook manifest) and the Claude entry of `CODE_DIRS`. `output-styles`, `workflows`, and `agent-memory` join it too; `--safe-mode` already turns those off, so this is defense in depth. Auto memory shares `projects/` with the session store, which stays writable, so the seat now runs with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. `seats/adapters.py` is in every seat key, so **every seat re-verifies once**, not only Claude seats. Before that, check that no seat home holds a file in `.claude/rules/`, `.claude/output-styles/`, `.claude/workflows/`, or `.claude/agent-memory/`: the new key records what is there as its baseline. Then run `bw seat verify --changed`, which runs the read-only attack.
+
+### Changed (privacy check)
+
+- **`tests/privacy_check.py --index` scans the bytes a commit records.** It reads each index entry's blob with `git cat-file`, so a `.gitattributes` filter or `working-tree-encoding` and a skip-worktree entry no longer hide text from the scan. Terms at `HEAD` are added to the staged terms, and a change to the allow list is named. CI runs `--index`. A UTF-16 file is now read as text, not skipped as binary.
+- **A maintainer pre-commit hook** (`python3 tests/hooks/install.py`). It copies the hook and the checker into the git dir's `hooks/`, as `pre-commit` and `pre-merge-commit`, which a contained lead cannot write. The hook runs that copy with `--index`, so a checker a lead staged never runs on a maintainer's commit. A missing copy refuses the commit, and the hook names a staged checker that differs from the copy.
 
 ### Changed (instruction size)
 
@@ -23,7 +28,7 @@ not against the prose.
 
 ### Changed (bw-new-project)
 
-- **The `bw-new-project` skill drafts instruction files the way Anthropic's current Claude Code guidance places them.** `AGENTS.md` stays under 200 lines as an index; a procedure goes in a skill; a rule for only some files goes in `.claude/rules/<name>.md` with a `paths:` list, and `AGENTS.md` tells other agents to read the matching rules before a commit; a rule that must hold on every commit goes in a git hook or CI. The pre-edit backup now includes `.claude/rules`.
+- **The `bw-new-project` skill drafts instruction files the way Anthropic's current Claude Code guidance places them.** `AGENTS.md` stays under 200 lines as an index; a procedure goes in a skill; a rule for only some files goes in `.claude/rules/<name>.md` with a `paths:` list, and `AGENTS.md` tells other agents to read the matching rules before a commit; a rule that must hold on every commit goes in a git hook or CI. It no longer drafts a `CLAUDE.md` that only imports `AGENTS.md`: Claude Code 2.1.277 and later reads `AGENTS.md` when there is no `CLAUDE.md` (bw needs 2.1.332), and Anthropic's memory docs call the import an old workaround. A project that keeps a `CLAUDE.md` still gets `@AGENTS.md` in it. `AGENTS.md` names `.claude/rules/` and `.claude/skills/` for agents that do not read them. The pre-edit backup now includes `.claude/rules`.
 
 ### Changed (a faster bw start)
 

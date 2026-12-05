@@ -9,5 +9,6 @@ Every fixture in `tests/fixtures/` is synthetic. Do not paste a real log, real s
 panel record, or a real path into this repo, and do not derive a fixture from one. This repo is
 public, and the privacy firewall in `CLAUDE.md` is the hard constraint.
 
-Generate the data yourself. Use `example.com` addresses and synthetic names (`alice`, `bob`). The
-pre-commit hook and CI run `tests/privacy_check.py`, and a hit fails both.
+Generate the data yourself. Use `example.com` addresses and synthetic names (`alice`, `bob`). CI runs
+`tests/privacy_check.py`, and so does the pre-commit hook once `tests/hooks/install.py` installs
+it. A hit fails both.

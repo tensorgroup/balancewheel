@@ -25,11 +25,12 @@ the evidence record, review, and verification; `tests/attack/guard_attack.sh` at
 state and the attack judge (`verify.py`, `judge.py`), a kimi seat's generated config (`kimiconf.py`),
 seeded files in a seat home (`seed.py`), a seat's own login (`login.py`), and the command line (`cli.py`);
 `tests/attack/seat_readonly.sh` attacks it (also spends model quota). `panel/` holds `bw panel`:
-the seat briefs (`templates/`, `render.py`), the worker that runs round 1 (`run.py`), merging
+the seat briefs (`templates/`, `render.py`), the roster and stand-ins (`roster.py`), the worker that runs round 1 (`run.py`), merging
 and counts (`merge.py`), the record (`record.py`), state and the lead's view (`state.py`), request
 files (`channel.py`), the service with its watchdog (`service.py`), and the command line (`cli.py`);
 `packs/` holds `bw pack export` (`export.py`). `bin/bw-panel-wait` is the wait helper a lead runs, and `lead/protocol/panel.md` is the lead's
-instruction text. `bw` must run from a checkout no lead edits.
+instruction text. `claude/` holds the Claude Code live-pane plugin (`claude/live-pane`, TypeScript with its own
+tests). `bw` must run from a checkout no lead edits.
 
 Tests live in `tests/`, with synthetic data in `tests/fixtures/`. Prose lives in `README.md` and
 `docs/`; `docs/superpowers/` holds the specs and plans behind the extraction.
@@ -78,8 +79,12 @@ amendments and repairs truncated appends, so its edge cases are the ones that bi
 - `python3 tests/privacy_check.py` fails on home paths, temp paths, real emails, log-shaped lines,
   and private terms. It stores terms only as SHA-256 digests (`tests/privacy_terms.sha256`); add one
   with `--hash TERM`. An allow entry in `tests/privacy_allow.txt` is bound to path, rule, and line hash.
-- `python3 tests/hooks/install.py` installs a git pre-commit hook that runs that check on the staged
-  files. Run it once per clone. The hook goes into the git dir, which a contained lead cannot write.
+- `python3 tests/hooks/install.py` installs a git pre-commit (and pre-merge-commit) hook that runs that
+  check on the index, the bytes a commit records. Run it once per clone, from a checkout you have
+  reviewed. It copies the hook and the checker into the git dir's `hooks/`, which a contained lead
+  cannot write, so a commit runs that copy and reads staged files only as data. Run it again after
+  `tests/privacy_check.py` changes; the hook warns when the staged checker differs. CI runs
+  `privacy_check.py --index` too.
 
 ## Commit & Pull Request Guidelines
 

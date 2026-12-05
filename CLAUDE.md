@@ -22,12 +22,12 @@ The suite includes seeded randomized tests (`tests/test_fuzz_*.py`). `BW_FUZZ_SE
 run and `BW_FUZZ_ITERATIONS=<n>` sets its length (default 300). CI pins the seed to 20261127 on
 pull requests and runs a weekly job with a new seed and 5000 iterations.
 `python3 tests/privacy_check.py` keeps private terms only as SHA-256 digests (`--hash TERM` makes
-one). `python3 tests/hooks/install.py` installs a pre-commit hook that runs it on the staged files;
-CI runs it again. Maintainer skills for the docs, the privacy check, and the tests are in
+one). `python3 tests/hooks/install.py` installs a pre-commit hook that runs an installed copy of it on
+the index (`--index`: the committed blobs); CI runs it again. Maintainer skills for the docs, the privacy check, and the tests are in
 `.claude/skills/`; `skills/` holds the user skills.
 
 `AGENTS.md` holds the module map (what each file in `metrics/`, `lead/`, `cockpit/`, `seats/`,
-`panel/`, `packs/`, and `bin/` owns). Read it before you change code. `bw` must run from a checkout
+`panel/`, `packs/`, `bin/`, and `claude/` owns). Read it before you change code. `bw` must run from a checkout
 no lead edits. Commits use a lowercase summary with a `feat:`/`fix:`/`test:`/`docs:` prefix.
 
 Sibling project: [OpenEscapement](https://github.com/tensorgroup/openescapement)

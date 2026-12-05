@@ -236,14 +236,14 @@ def sync(config, state, check=False, force=False, add=True, env=os.environ, now=
             say(f"{PREFIX}the source {source} holds a bw:instructions marker (it was a target); remove "
                 f"the block from it first, then run bw setup instructions")
             return 1
-        if not sized and len(text.encode("utf-8")) > SIZE_WARN:
+        if not sized:
             sized = True
-            say(f"{PREFIX}{source} is over 32 KiB; Codex reads only the first 32 KiB of its instructions")
-        lines = text.count("\n")
-        if not sized and add and lines > LINES_WARN:
-            sized = True
-            say(f"{PREFIX}{source} has {lines} lines; Anthropic suggests under {LINES_WARN}, because every "
-                f"lead reads all of it in every session. Move procedures into skills.")
+            if len(text.encode("utf-8")) > SIZE_WARN:
+                say(f"{PREFIX}{source} is over 32 KiB; Codex reads only the first 32 KiB of its instructions")
+            lines = len(text.splitlines())
+            if add and lines > LINES_WARN:
+                say(f"{PREFIX}{source} has {lines} lines; Anthropic suggests under {LINES_WARN}, because every "
+                    f"lead reads all of it in every session. Move procedures into skills.")
         over = OVERRIDES.get(rt)
         if over and os.path.exists(os.path.join(os.path.dirname(path), over)):
             say(f"{PREFIX}{rt}: {over} is next to {path}; {rt} reads it instead, so the block is not read")
