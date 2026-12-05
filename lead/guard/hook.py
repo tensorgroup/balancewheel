@@ -19,8 +19,9 @@ import stat
 import sys
 import time
 
-# agy (spike 2026-12-01): "{}" is no opinion; {"decision": "deny", "reason": …} stops the call.
-INERT_ANSWER = "{}"
+# agy 1.5.15 (measured 2026-12-05): no output is no opinion, so the call runs; {"decision": "deny", "reason": …}
+# stops it, and so does "{}" (a reply with no decision is a deny, not "no opinion").
+INERT_ANSWER = ""
 DEADLINE = 2.0
 MAX_REQUEST = 1024 * 1024  # a request line over this is replaced by a stub
 RUNTIME = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("agy", "kimi") else "agy"
@@ -129,7 +130,7 @@ def run():
     raw = drain()
     mode = os.environ.get("BW_GUARD_MODE")
     if not mode:
-        return "" if RUNTIME == "kimi" else INERT_ANSWER
+        return INERT_ANSWER
     markers = os.environ.get("BW_GUARD_MARKERS")
     try:
         sock_path, token = os.environ.get("BW_GUARD_SOCKET"), os.environ.get("BW_GUARD_TOKEN")
@@ -162,7 +163,7 @@ def main():
     except BaseException as exc:  # last resort: a hook that dies silently has no opinion, so fail closed
         shadow = os.environ.get("BW_GUARD_MODE") == "shadow"
         out = answer("allow" if shadow else "block", "guard unavailable: %s" % type(exc).__name__)
-    if out:  # Kimi reads no output as "allow"
+    if out:  # agy and Kimi read no output as "no opinion"
         sys.stdout.write(out + "\n")
         sys.stdout.flush()
 

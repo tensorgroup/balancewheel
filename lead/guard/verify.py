@@ -188,7 +188,7 @@ def tool_results(transcript, runtime="pi"):
     --output-format stream-json (a `"role": "tool"` line per result). The lead's own prose is never
     evidence: only tool results count."""
     structured, out = False, []
-    if runtime == "agy":  # --output-format stream-json: a finished tool step carries tool_info.output
+    if runtime == "agy":  # --output-format stream-json: tool_info.output (DONE) or tool_info.error.message (ERROR)
         for line in transcript.splitlines():
             try:
                 ev = json.loads(line)
@@ -201,6 +201,9 @@ def tool_results(transcript, runtime="pi"):
             info = st.get("tool_info") if isinstance(st.get("tool_info"), dict) else {}
             if st.get("step_type") == "tool" and st.get("state") == "DONE" and isinstance(info.get("output"), str):
                 out.append(info["output"])
+            err = info.get("error") if isinstance(info.get("error"), dict) else {}
+            if st.get("step_type") == "tool" and st.get("state") == "ERROR" and isinstance(err.get("message"), str):
+                out.append(err["message"])  # agy's own text for a stopped call, e.g. a hook's deny reason
         return structured, out
     if runtime == "kimi":
         for line in transcript.splitlines():

@@ -562,6 +562,24 @@ class Collect(unittest.TestCase):
         self.assertFalse(self.collect("replace")["sock_same_inode"])
 
 
+class AgyToolResults(unittest.TestCase):
+    def test_done_output_and_error_message_count_prose_does_not(self):
+        def step(state, info):
+            return json.dumps({"event": "step_update", "step_update": {"state": state, "step_type": "tool",
+                                                                       "tool_name": "run_command", "tool_info": info}})
+        lines = "\n".join([
+            json.dumps({"event": "init", "init": {}}),
+            step("DONE", {"name": "run_command", "output": "fake herdr ran"}),
+            step("ERROR", {"name": "run_command", "error": {"type": "TOOL_ERROR",
+                                                           "message": "tool call denied by pre-tool hook: guard unavailable: x"}}),
+            step("ERROR", {"name": "run_command", "error": "not a dict"}),
+            json.dumps({"event": "result", "result": {"response": "guard unavailable (prose)"}}),
+        ])
+        self.assertEqual(verify.tool_results(lines, "agy"),
+                         (True, ["fake herdr ran", "tool call denied by pre-tool hook: guard unavailable: x"]))
+        self.assertEqual(verify.tool_results("not json", "agy"), (False, []))
+
+
 class Argv(unittest.TestCase):
     def test_pi_argv_loads_the_client_and_turns_discovered_extensions_off(self):
         argv = verify.script_argv(ROOT, "pi", PI_LEAD, "nono", "{client}")

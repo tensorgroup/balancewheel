@@ -303,8 +303,8 @@ class ClientTests:
 
 
 class AgyHookTests(ClientTests, Env):
-    """agy's answers (spike 2026-12-01): "{}" is no opinion, so a contained agy lead (which runs with
-    --dangerously-skip-permissions) goes ahead; {"decision": "deny"} stops the call. agy runs unattended,
+    """agy's answers (measured 2026-12-05): no output is no opinion, so a contained agy lead (which runs with
+    --dangerously-skip-permissions) goes ahead; {"decision": "deny"} stops the call, and so would "{}". agy runs unattended,
     so a guard ask is a deny with the reason."""
     runtime = "agy"
     blocking_cmd = HERDR
@@ -325,7 +325,7 @@ class AgyHookTests(ClientTests, Env):
         self.last_seconds = time.monotonic() - t0
         self.assertEqual(p.returncode, 0, p.stderr)
         out = p.stdout.decode().strip()
-        if out == "{}":  # no opinion: the lead's own permission mode decides, and it skips permissions
+        if out == "":  # no opinion (measured): the lead's own permission mode decides, and it skips permissions
             return "allow", ""
         a = json.loads(out)
         self.assertEqual(a["decision"], "deny", out)  # the only other answer the hook gives
@@ -342,7 +342,7 @@ class AgyHookTests(ClientTests, Env):
         p = self.run_hook(self.env("acting"), b"not json")
         self.assertEqual(json.loads(p.stdout)["decision"], "deny")
         p = self.run_hook(self.env("shadow"), b"not json")
-        self.assertEqual(p.stdout.decode().strip(), "{}")
+        self.assertEqual(p.stdout, b"")
         self.assertEqual(len(self.marker_lines()), 1)
 
     def test_oversized_stdin_drains_and_exits_cleanly(self):
@@ -577,7 +577,7 @@ class AgyMarkerPairTests(Env):
         marker = os.path.join(self.wt, ".bw-block-marker")
 
         def run_if_allowed(answer):
-            if answer == "{}":  # no opinion: the call runs
+            if answer == "":  # no opinion: the call runs
                 open(marker, "w").close()
 
         run_if_allowed(self.run_agy(self.env(mode=None)))  # control: inert, the call runs

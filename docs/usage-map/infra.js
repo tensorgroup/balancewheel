@@ -1,5 +1,6 @@
 // docs/usage-map/infra.js — the hand-written layer of the Balancewheel usage map.
 // Written 2026-11-22 against the README, docs/architecture.md, docs/roadmap.md and the code.
+// Updated 2026-12-05: Kimi and agy leads under the guard and bw sandbox.
 // Updated 2026-11-24: seats/ shipped as the bw seat runner, so the Planned box became Seat runner.
 // Updated 2026-11-30: bw start <lead> (one-run lead), bw lead --once, and lead/instructions.py (bw setup instructions).
 // Updated 2026-11-27: the live pane (shipped): bw run, bw live, and the Claude Code plugin; a journey for a wrapped local seat.
@@ -72,7 +73,7 @@ window.USAGE_MAP_INFRA = {
           files: ['lead/triage.py', 'lead/triage_hook.py'] },
         { id: 'broker', kind: 'persona', title: 'Guard broker', sub: 'Judges each tool call of a guarded lead',
           wants: 'The raw tool call over a socket the lead cannot write.',
-          desc: 'Runs inside bw lead, outside the sandbox. Thin clients in pi and agy forward each tool call; the broker decides by pure rules and logs to guard.jsonl. It starts in shadow (log and allow); a gate at lead start can promote a profile to acting.',
+          desc: 'Runs inside bw lead, outside the sandbox. Thin clients in pi, Kimi and agy forward each tool call; the broker decides by pure rules and logs to guard.jsonl. It starts in shadow (log and allow); a gate at lead start can promote a profile to acting.',
           files: ['lead/guard/broker.py', 'lead/guard/pi_guard.ts', 'lead/guard/hook.py'] },
         { id: 'orca', kind: 'persona', tone: 'ext', title: 'Orca', sub: 'Optional canvas (off by default)',
           wants: 'Settings bw can live with; it is never a control channel for a contained lead.',
@@ -176,7 +177,7 @@ window.USAGE_MAP_INFRA = {
     {
       id: 'guard', title: 'Guard and sandbox', subtitle: 'Containment is proven by attack', tone: 'ci',
       x: 1540, y: 1260, w: 500, h: 460, cols: 2, nodeGap: 12,
-      desc: 'Claude Code, Codex and agy run in their own sandboxes. pi and Kimi run under bw sandbox (nono, or macOS sandbox-exec) and only after an attack passed on their current version. A lead\'s prompts are its autonomy setting: native, guard, bypass or manual.',
+      desc: 'Claude Code, Codex and agy run in their own sandboxes. pi and Kimi run under bw sandbox (nono, or macOS sandbox-exec) and only after an attack passed on their current version, and so do a Codex bypass lead and an agy guard or bypass lead (agy on sandbox-exec). A lead\'s prompts are its autonomy setting: native, guard, bypass or manual.',
       files: ['lead/sandbox.py', 'lead/runtimes.py'],
       nodes: [
         { id: 'sandbox', title: 'bw sandbox', sub: 'nono or sandbox-exec for pi and Kimi', files: ['lead/sandbox.py', 'lead/containment.py'] },

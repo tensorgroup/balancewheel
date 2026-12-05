@@ -1,7 +1,7 @@
 # Every lead gets a hard floor, and an approver only inside it
 
-Written 2026-12-01. Status: Phase A2 shipped (PR #12); Phase A built on `feat/codex-bypass` with a private
-Codex home (plan v2). Revised the same day after a deep design panel (astra, opus, fable, kimi, flash) and
+Written 2026-12-01. Status (2026-12-05): Phases A2 (PR #12) and A (PR #13) shipped; Phases B (Kimi) and C
+(agy) built on `feat/agy-guard`, with real attack results in `docs/leads.md`; Phase D not started. Revised the same day after a deep design panel (astra, opus, fable, kimi, flash) and
 new measurements. Status: approved direction (Billy, 2026-12-01: "lets do B but find a better way to
 have it intelligently do approvals"; "make sure we're doing this same thing for kimi and agy and pi
 too"; "for when they're lead"; "i want codex to be able to work and make changes and test and pull
@@ -167,8 +167,12 @@ Kimi loads hooks or config from the worktree, and `config.toml` in the guard key
 `guard` autonomy yet. The guard's `ask` must not become a human prompt: for an unattended lead, an
 unlifted `ask` is a deny with the reason.
 
-## Phase C — agy under nono with the guard (spike first)
+## Phase C — agy under bw sandbox with the guard (spike passed 2026-12-01)
 
+As built (2026-12-05): the backend is `sandbox-exec`, not nono, because nono's profile blocks agy's keychain
+login. agy runs without `--sandbox`, with `--dangerously-skip-permissions`, and with a private gemini dir
+(`<state>/homes/agy-lead`) that bw seeds with the guard's hook entry; its code names are write-denied, and
+`config/projects` (agy's state) is reopened with a `rewrite` grant. The plan before the spike was:
 agy's guard waits on its hook spike (`AGY_SPIKE_PASSED`). Under nono, agy runs without `--sandbox` in
 both argv builders, with `--dangerously-skip-permissions` and the guard hooks; `~/.gemini/settings.json`
 gets a write deny. Containment becomes per lead (agy `guard`/`bypass` → bw, `manual` → self), and

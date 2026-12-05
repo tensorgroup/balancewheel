@@ -13,6 +13,11 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (agy under the guard)
+
+- **An agy lead in `guard` or `bypass` runs under `bw sandbox` (schema 3).** It runs with `--dangerously-skip-permissions` and a private gemini dir, `<state>/homes/agy-lead` (`--gemini_dir`), that bw seeds at each start with the guard's hook entry and no MCP config; the backend is `sandbox-exec` because nono blocks agy's keychain login. bw's guard decides each call through agy's `PreToolUse` hook (`lead/guard/hook.py agy`, measured payload `{toolCall: {name, args}}`; no output allows; `{"decision": "deny"}` stops, and so does `{}`, so the hook and its inert command print nothing to allow. A guard ask is a deny for this unattended lead, and the interactive check is not needed for it. `bw sandbox verify agy`, `bw guard eval --runtime agy`, and `bw guard verify agy` cover it. A contained agy lead's `args` may not name `--gemini_dir`. `bw sandbox` takes `--rewrite <path>`: a path inside a `--deny-write` path that the runtime writes again (agy's `config/projects`); it must be inside a `--write` path. See `docs/leads.md`, "agy under the guard".
+- **Changed:** `bw guard install agy` writes nothing now (a guarded agy lead gets its hook in its own gemini dir); `bw guard uninstall agy` removes an entry an earlier version wrote.
+
 ### Added (Kimi under the guard)
 
 - **A Kimi lead may be `guard` (schema 3).** It runs `--auto` under `bw sandbox`; bw's guard decides each call through Kimi's `PreToolUse` hook (`lead/guard/hook.py kimi`). New commands `bw guard install kimi` and `bw guard uninstall kimi` (one marked block in Kimi's `config.toml`); `bw guard eval --runtime kimi`. A guard ask is a deny for this unattended lead. `bw guard verify kimi` attacks it (`tests/attack/guard_attack.sh --runtime kimi`); the interactive check is not needed for it. See `docs/leads.md`, "Kimi under the guard".

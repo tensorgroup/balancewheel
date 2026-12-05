@@ -4,7 +4,6 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lead.guard import install  # noqa: E402
-from lead.guard.hook import INERT_ANSWER  # noqa: E402
 
 
 class Install(unittest.TestCase):
@@ -29,7 +28,8 @@ class Install(unittest.TestCase):
         h = entry["hooks"][0]
         self.assertEqual(h["timeout"], 5)
         self.assertEqual(h["type"], "command")
-        self.assertIn(INERT_ANSWER, h["command"])
+        self.assertIn("|| { cat >/dev/null; exit 0; }", h["command"])  # inert: no output (agy denies on "{}")
+        self.assertNotIn("printf", h["command"])
         self.assertIn('exec /usr/bin/python3 -I "$BW_GUARD_DIR/hook.py" agy', h["command"])
         self.assertTrue(h["command"].startswith("/bin/sh -c '[ -n \"$BW_GUARD_MODE\" ]"))
 

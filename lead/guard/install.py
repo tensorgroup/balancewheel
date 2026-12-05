@@ -8,7 +8,6 @@ from BW_GUARD_DIR. pi needs no install: bw passes its client with `-e` per sessi
 import json
 import os
 
-from .hook import INERT_ANSWER
 
 ENTRY = "bw-guard"
 EVENT = "PreToolUse"
@@ -25,7 +24,7 @@ def pi_agent_dir():
 
 
 def _command():
-    return ("/bin/sh -c '[ -n \"$BW_GUARD_MODE\" ] || { printf \"%s\\n\" \"" + INERT_ANSWER + "\"; cat >/dev/null; exit 0; }; "
+    return ("/bin/sh -c '[ -n \"$BW_GUARD_MODE\" ] || { cat >/dev/null; exit 0; }; "
             "exec /usr/bin/python3 -I \"$BW_GUARD_DIR/hook.py\" agy'")
 
 

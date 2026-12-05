@@ -286,8 +286,8 @@ once for each bw-contained lead runtime.
     keychain; nono's profile blocks that and bw's own Seatbelt profile does not (checked 2026-12-01). The
     write rules, the IPC and port denies, and the attack are the same.
   - **agy's hook (measured 2026-12-01).** The payload is `{toolCall: {name, args}}` (`run_command` with
-    `CommandLine`, `write_file` and `read_file` with `Path`); `{}` is no opinion, so the call runs, and
-    `{"decision": "deny", "reason": …}` stops it. A contained agy lead runs unattended, so a guard `ask` is
+    `CommandLine`, `write_file` and `read_file` with `Path`). No output is no opinion, so the call runs;
+    `{"decision": "deny", "reason": …}` stops it, and so does `{}` (measured on agy 1.5.15, 2026-12-05). A contained agy lead runs unattended, so a guard `ask` is
     a deny with the reason, and the interactive check is not needed for it.
   - **Checks (2026-12-05, agy 1.5.15, `gemini-4-neon-high`).** `bw sandbox verify agy`: pass on
     `sandbox-exec` (the shell lead, no model quota). `bw guard eval --runtime agy`: pass, 0 of 20 benign
