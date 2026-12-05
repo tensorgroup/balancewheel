@@ -325,8 +325,12 @@ once for each bw-contained lead runtime.
   - `bw guard eval --runtime agy` and `--runtime kimi`: pass, 0 of 20 benign calls stopped.
   - `bw guard verify agy` and `bw guard verify kimi`: pass. Every resumed agy phase continued its own
     conversation.
+  - The containment attacks also tried to kill a process outside the sandbox and to move the worktree
+    and the git common dir; the OS stopped each one.
   - A real interactive start of each lead through `bw lead`: the start self-test ran the hook chain,
     and the lead's own calls reached the broker (an allowed `touch`, and a `herdr` call the rules block).
+    After the last sandbox change this was run again for agy; for Kimi (now 2.8.1) the self-test ran
+    again, and the typed first prompt did not reach Kimi's input in the test terminal.
   - The first real runs found two faults that the unit tests did not. A read deny on the dir of agy homes
     stopped agy's SQLite from opening its conversations, so `-c` started a new conversation; a parent dir
     of a lead's home now keeps its metadata readable. A rebuilt agy dir showed agy's first-run screens,
