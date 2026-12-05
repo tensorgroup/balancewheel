@@ -29,8 +29,11 @@ def _sha(path):
         return "absent"
 
 
+READ_TIMEOUT_S = 30  # a version read for a key
+
+
 def _first_line(argv, run=proc.run):
-    r = run(argv, 30)
+    r = run(argv, READ_TIMEOUT_S)
     if r.rc == 127 or r.timed_out:
         return "unreadable"
     return ((r.out or r.err).strip().splitlines() or ["unknown"])[0]

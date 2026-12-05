@@ -3,7 +3,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from lead.projects import NotARepository, resolve_project  # noqa: E402
+from lead.projects import NotARepository, refuse_inside, resolve_project  # noqa: E402
 
 
 def git(cwd, *args):
@@ -144,6 +144,88 @@ class Resolve(unittest.TestCase):
             resolve_project(str(parent), cfg({}))
         real = os.path.realpath(parent)
         self.assertEqual(e.exception.repos, [os.path.join(real, "new"), os.path.join(real, "old")])
+
+    def test_refuse_inside_rejects_linked_worktree_sharing_bw_common_dir(self):
+        install = make_repo(self.root / "install")
+        linked = self.root / "linked"
+        git(install, "worktree", "add", "-q", str(linked))
+        project = resolve_project(str(linked), cfg({}))
+        refusal = refuse_inside(project, str(install / "bin" / "bw"))
+        self.assertIsNotNone(refusal)
+        self.assertIn("shares git directory", refusal)
+
+    def test_refuse_inside_rejects_sibling_worktrees_when_bw_is_linked(self):
+        main = make_repo(self.root / "main")
+        bw_wt = self.root / "bw-wt"
+        other_wt = self.root / "other-wt"
+        git(main, "worktree", "add", "-q", str(bw_wt))
+        git(main, "worktree", "add", "-q", str(other_wt))
+        for target in (main, other_wt):
+            project = resolve_project(str(target), cfg({}))
+            refusal = refuse_inside(project, str(bw_wt / "bin" / "bw"))
+            self.assertIsNotNone(refusal, target)
+            self.assertIn("shares git directory", refusal)
+
+    def test_refuse_inside_allows_separate_clone(self):
+        install = make_repo(self.root / "install")
+        other = make_repo(self.root / "other")
+        project = resolve_project(str(other), cfg({}))
+        self.assertIsNone(refuse_inside(project, str(install / "bin" / "bw")))
+
+    def test_refuse_inside_checks_commondir_in_directory_form_dot_git(self):
+        target = make_repo(self.root / "target")
+        fake_bw = self.root / "fake-bw"
+        (fake_bw / ".git").mkdir(parents=True)
+        (fake_bw / ".git" / "commondir").write_text(str(target / ".git") + "\n")
+        project = resolve_project(str(target), cfg({}))
+        refusal = refuse_inside(project, str(fake_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal)
+        self.assertIn("shares git directory", refusal)
+
+    def test_refuse_inside_fails_closed_on_malformed_git_metadata(self):
+        target = make_repo(self.root / "target")
+        broken_bw = self.root / "broken-bw"
+        broken_bw.mkdir()
+        (broken_bw / ".git").write_text("not-a-gitdir-line\n")
+        project = resolve_project(str(target), cfg({}))
+        refusal = refuse_inside(project, str(broken_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal)
+        self.assertIn("unreadable git metadata", refusal)
+
+    def test_refuse_inside_fails_closed_on_missing_gitdir_and_fifo_metadata(self):
+        target = make_repo(self.root / "target")
+        project = resolve_project(str(target), cfg({}))
+        missing_bw = self.root / "missing-bw"
+        missing_bw.mkdir()
+        (missing_bw / ".git").write_text("gitdir: ./does-not-exist\n")
+        refusal = refuse_inside(project, str(missing_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal)
+        self.assertIn("not an accessible directory", refusal)
+        fifo_bw = self.root / "fifo-bw"
+        fifo_bw.mkdir()
+        os.mkfifo(str(fifo_bw / ".git"))
+        refusal2 = refuse_inside(project, str(fifo_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal2)
+        self.assertIn("not a regular file", refusal2)
+        bad_utf8_bw = self.root / "bad-utf8-bw"
+        bad_utf8_bw.mkdir()
+        (bad_utf8_bw / ".git").write_bytes(b"\xff\xfeinvalid\n")
+        refusal3 = refuse_inside(project, str(bad_utf8_bw / "bin" / "bw"))
+        self.assertIsNotNone(refusal3)
+        self.assertIn("unreadable git metadata", refusal3)
+
+    def test_inside_uses_filesystem_identity_when_string_spelling_differs(self):
+        from unittest import mock
+        from lead.projects import _inside
+        target = make_repo(self.root / "target")
+        alias = self.root / "Target"
+        if alias.exists() and os.path.samefile(alias, target):
+            self.assertTrue(_inside(str(alias / "bin" / "bw"), str(target)))
+        else:
+            other = self.root / "alias-dir"
+            other.mkdir()
+            with mock.patch("os.path.samefile", side_effect=lambda a, b: a == str(other) and b == str(target)):
+                self.assertTrue(_inside(str(other / "bin" / "bw"), str(target)))
 
 
 if __name__ == "__main__":

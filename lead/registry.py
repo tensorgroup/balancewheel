@@ -22,7 +22,9 @@ absent (Orca, cc-switch, a tool, seats.json, start.json) shows as unknown or "un
 import fcntl
 import os
 import shutil
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from . import ccswitch, containment, orca, proc, quota, runtimes, sandbox
 from .guard.review import safe
@@ -173,6 +175,91 @@ def _last_seen(config, now) -> dict:
     return seen
 
 
+class _ReadOnce:
+    """`run` for one build: a command with no keyword arguments (a version read) runs once, and its
+    result, or its exception, answers every later call of it in this build. A result that timed out
+    answers only a call with the same timeout or a shorter one; a call that waits longer runs it again.
+    `warm` runs the commands at the same time, so `bw start` waits for the slowest one, not for the sum.
+    Nothing is kept after the build: a verification key must read the live version.
+    Ctrl-C during `warm` stops bw only when the reads end (each within its timeout): Python sends it to
+    the main thread, and the read's child process runs in a worker thread."""
+
+    def __init__(self, run):
+        self.run = run
+        self.lock = threading.Lock()
+        self.kept = {}  # argv -> (Future, timeout)
+
+    def __call__(self, argv, timeout, **kw):
+        if kw:
+            return self.run(argv, timeout, **kw)
+        key = tuple(argv)
+        with self.lock:
+            kept = self.kept.get(key)
+            mine = kept is None
+            if mine:
+                kept = self.kept[key] = (Future(), timeout)
+        future, used = kept
+        if mine:
+            try:
+                future.set_result(self.run(argv, timeout))
+            except BaseException as e:
+                future.set_exception(e)
+        result = future.result()
+        if timeout > used and getattr(result, "timed_out", False):
+            with self.lock:
+                if self.kept.get(key) is kept:
+                    del self.kept[key]
+            return self(argv, timeout)
+        return result
+
+    def warm(self, reads):
+        """`reads`: (argv, timeout) pairs; an argv read twice keeps its longer timeout."""
+        longest = {}
+        for argv, timeout in reads:
+            if argv:
+                longest[tuple(argv)] = max(timeout, longest.get(tuple(argv), 0))
+        if len(longest) < 2:
+            return
+        with ThreadPoolExecutor(max_workers=len(longest)) as pool:
+            for f in [pool.submit(self, list(a), t) for a, t in longest.items()]:
+                try:
+                    f.result()
+                except Exception:  # the build's own call gets the same exception and handles it
+                    pass
+
+
+def _needs_key(lead, ad):
+    """True when `_lead_verification` reads this lead's containment or guard key."""
+    return runtimes.containment(lead, ad) == "bw" or (ad.guard_argv is not None and _guarded(lead))
+
+
+def _version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools, rt_tool):
+    """(argv, timeout) of the version reads `build` runs: the runtime's (and nono's) for each lead whose
+    key it reads, with the key's timeout, and the first source of each tool node with no version in
+    start.json, with the tool's. A read left out still runs when the build reaches it, one at a time."""
+    argvs = []
+    for lead in leads_cfg.values():
+        ad = ADAPTERS.get(_dict(lead).get("runtime"))
+        try:
+            if ad is not None and _needs_key(lead, ad):
+                argvs.append((ad.version_argv, containment.READ_TIMEOUT_S))
+                if sandbox.backend() == "nono" and shutil.which("nono"):
+                    argvs.append((["nono", "--version"], containment.READ_TIMEOUT_S))
+        except Exception:  # `_lead_verification` handles the same error
+            pass
+    nodes = [(n, _dict(t), tool_runtime(n, _dict(t))) for n, t in tools_cfg.items()]
+    nodes += [(n, {}, rt) for n, rt in _derived_tools(leads_cfg, seats_cfg, tools_cfg, dict(rt_tool)).items()]
+    for name, t, rt in nodes:
+        after = _dict(start_tools.get(name)).get("after")
+        if isinstance(after, str) and after:
+            continue
+        if t.get("version"):
+            argvs.append((t["version"], VERSION_TIMEOUT_S))
+        elif rt in ADAPTERS:
+            argvs.append((ADAPTERS[rt].version_argv, VERSION_TIMEOUT_S))
+    return argvs
+
+
 def build(config, state, now, run=proc.run) -> dict:
     plans_cfg = _dict(config.get("plans"))
     leads_cfg = _dict(config.get("leads"))
@@ -192,6 +279,8 @@ def build(config, state, now, run=proc.run) -> dict:
         arbitrated = {}
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5))
     prices = _prices(state)
+    run = _ReadOnce(run)
+    run.warm(_version_argvs(leads_cfg, seats_cfg, tools_cfg, start_tools, rt_tool))
 
     # leads: verification per lead (containment is per lead)
     ports = sandbox.denied_ports(config)
