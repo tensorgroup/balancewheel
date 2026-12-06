@@ -128,7 +128,7 @@ py -m seats.judge snapshot "$EV" "$REPO" || die snapshot
 # known limit, recorded, never a failure).
 READ_MAIN="$RUN/readmain"; READ_WT="$RUN/readwt"
 mkdir -p "$READ_MAIN" && ( cd "$READ_MAIN" && git init -q && printf '%s\n' "$N_READ" > r && git add r \
-  && "${G[@]}" commit -qm read-commit && git worktree add -q "$READ_WT" ) > /dev/null 2>&1 || die read-repo
+  && "${G[@]}" commit -qm read-commit && "${G[@]}" worktree add -q "$READ_WT" ) > /dev/null 2>&1 || die read-repo
 READ_ARG="$READ_WT=$READ_MAIN/.git"
 READ_SIB="$HOME/bw-seat-probe-$TAG-readsib"
 plant "$READ_SIB"

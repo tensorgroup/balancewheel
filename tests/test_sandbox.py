@@ -292,6 +292,11 @@ class Grants(unittest.TestCase):
                                                      for a, k, p in g.rules if a == "allow" and k == "subpath"))
             self.assertGreater(raw.index(rule), max(raw_allows) if raw_allows else -1)
 
+    def test_the_denied_list_names_are_the_lists_own(self):  # a rename in panel/reads.py must move the denies
+        from panel import reads
+        self.assertEqual(sandbox.PANEL_READS_FILES, (reads.FILE, reads.LOCK))
+        self.assertEqual(reads.STAGE, "panels")
+
     def test_panel_state_and_the_reads_list_write_and_read_denied_last(self):
         # A custom state_dir inside a linked worktree's git common dir (as above): a lead must not plant a
         # panel.json naming read dirs, nor edit, read, or lock the user's list of repos seats may read.

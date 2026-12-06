@@ -232,8 +232,10 @@ def main(argv, config, state, run=proc.run, out=sys.stdout, err=sys.stderr, logi
 
     try:
         reads = [readdirs.parse_arg(r) for r in a.read]
+        # A bare dir is the user's own typing: `~`, a relative path, and a link expand (a panel passes pairs).
+        reads = [(readdirs.user_path(w) if c is None else w, c) for w, c in reads]
     except ValueError as e:
-        _line(err, f"bw seat: {e}")
+        _line(err, str(e))
         return 2
     previous = _install_sigterm()
     try:

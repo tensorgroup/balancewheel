@@ -13,30 +13,34 @@ from lead.guard.review import safe
 from panel import state as pstate
 
 MAX_KEYS = 200  # worktree keys scanned per call
-MAX_IDS = 20  # panel ids read per worktree key: the newest by id order is not knowable, so the last 20 names
-MAX_READS = 400  # panel.json files read per call in all
+MAX_READS = 400  # panel.json files read per call in all (ids are random: no id order finds the open ones)
 MAX_SEATS = 12  # seats shown per panel
 NAME_CHARS = 64
 DONE = ("ok",)
 
 
 def _finite(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    try:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    except OverflowError:  # an int too large for a float
+        return False
 
 
-def _keys(state) -> list:
+def _keys(state) -> tuple:
+    """(the worktree keys to scan, whether more were cut)."""
     root = os.path.join(state, "panels")
     try:
         st = os.lstat(root)
     except OSError:
-        return []
+        return [], False
     if not stat.S_ISDIR(st.st_mode):
-        return []
+        return [], False
     try:
         names = os.listdir(root)
     except OSError:
-        return []
-    return sorted(n for n in names if pstate.KEY.fullmatch(n))[:MAX_KEYS]
+        return [], False
+    keys = sorted(n for n in names if pstate.KEY.fullmatch(n))
+    return keys[:MAX_KEYS], len(keys) > MAX_KEYS
 
 
 def seat_status(name, entry, asks) -> str:
@@ -75,14 +79,16 @@ def rows(state, now) -> list:
     """The open panels (queued, running, ready) of every worktree, oldest key first, and a row with the state
     `unreadable` for a panel or a worktree's panel dir that cannot be read."""
     out, reads = [], 0
-    for key in _keys(state):
+    keys, cut = _keys(state)
+    more = {"key": None, "id": None, "state": "not all shown"}
+    for key in keys:
         ids = pstate.panel_ids(state, key)
         if ids is None:
             out.append({"key": key, "id": None, "state": "unreadable"})
             continue
-        for pid in ids[-MAX_IDS:]:
+        for pid in ids:
             if reads >= MAX_READS:
-                out.append({"key": None, "id": None, "state": "not all shown"})
+                out.append(more)
                 return out
             reads += 1
             try:
@@ -93,6 +99,8 @@ def rows(state, now) -> list:
                 out.append({"key": key, "id": pid, "state": "unreadable"})
             elif panel.get("state") in pstate.OPEN:
                 out.append(_row(key, pid, panel, now))
+    if cut:
+        out.append(more)
     return out
 
 

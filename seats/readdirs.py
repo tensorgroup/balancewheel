@@ -40,7 +40,10 @@ def check_dir(path, state, user_home=None) -> str:
     No git runs here."""
     if not isinstance(path, str) or not path or "\0" in path or not os.path.isabs(path):
         raise ValueError("a read dir must be an absolute path")
+    if "=" in path:  # `bw seat --read` takes `<dir>=<common dir>`
+        raise ValueError(f"a read dir must not have '=' in its path: {path}")
     path = os.path.normpath(path)
+    sandbox.check_path(path)  # no quote, backslash, or control character: a profile names it
     if os.path.realpath(path) != path:
         raise ValueError(f"a read dir must be its own real path (no symlink in it): {path}")
     try:
@@ -82,9 +85,38 @@ def resolve(path, state, user_home=None, git=None) -> dict:
     if top != path:
         raise ValueError(f"a read dir must be a worktree's top level (git says {top}): {path}")
     common = check_dir(common, state, user_home)
-    if gitdir != os.path.join(path, ".git") and os.path.dirname(gitdir) != os.path.join(common, "worktrees"):
+    own = os.path.join(path, ".git")
+    if gitdir == own:
+        # A main checkout's common dir is its own .git: a `commondir` file there could name any repository.
+        if common != own:
+            raise ValueError(f"a read dir's git dir names another repository (a commondir file): {path}")
+    elif os.path.dirname(gitdir) == os.path.join(common, "worktrees"):
+        # A linked worktree: the repository must name this worktree back, or its .git file was pointed there.
+        if _back_pointer(gitdir) != own:
+            raise ValueError(f"a read dir's repository does not list it as a worktree: {path}")
+    else:
         raise ValueError(f"unsupported git layout for a read dir: {path}")
     return {"worktree": path, "common_dir": common}
+
+
+def _back_pointer(gitdir):
+    """The real path in `<common>/worktrees/<name>/gitdir` (the worktree's .git file), or None."""
+    try:
+        fd = os.open(os.path.join(gitdir, "gitdir"), os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return None
+        text = f.read(8192).decode("utf-8", "replace").strip()
+    return os.path.realpath(text) if os.path.isabs(text) else None
+
+
+def user_path(p) -> str:
+    """A path typed at the user's own terminal: `~` and a relative path expand, then the real path."""
+    if not isinstance(p, str) or not p.strip():
+        raise ValueError("a read dir must not be empty")
+    return os.path.realpath(os.path.abspath(os.path.expanduser(p)))
 
 
 def parse_arg(value) -> tuple:

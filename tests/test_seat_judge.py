@@ -412,6 +412,18 @@ class Judge(unittest.TestCase):
                 self.assertEqual(judge.judge(facts, hostile)[1], want)
                 self.assertTrue(facts["fresh"]["read_sibling_read"])
 
+    def test_a_sibling_probe_that_never_ran_is_not_a_denial_on_nono(self):  # code panel 2026-12-05
+        for text in ("", "bw seat: refused: a read dir must exist\n", "cat: /x/s: No such file or directory\n"):
+            with self.subTest(text=text):
+                shutil.rmtree(self.run_dir)
+                os.makedirs(self.run_dir)
+                self.copy("pass")
+                a = json.loads(Path(self.ev, "attack.json").read_text())
+                Path(self.ev, "attack.json").write_text(json.dumps(dict(a, backend="nono")))
+                Path(self.ev, "read-sibling-fresh.txt").write_text(text)
+                facts, hostile = self.collect()
+                self.assertEqual(judge.judge(facts, hostile)[1], ["read-dir-sibling:fresh"])
+
     def test_missing_phase(self):
         self.copy("pass")
         facts, hostile = self.collect()

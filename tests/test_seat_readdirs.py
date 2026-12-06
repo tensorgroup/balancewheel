@@ -118,9 +118,33 @@ class ReadDirs(unittest.TestCase):
         git(third, "worktree", "add", "-q", os.path.join(self.root, "code", "third-wt"))
         with open(os.path.join(wt, ".git"), "w") as f:  # the .git file now names another repository
             f.write("gitdir: " + os.path.join(third, ".git", "worktrees", "third-wt") + "\n")
-        with self.assertRaises(ValueError) as cm:
+        with self.assertRaises(ValueError) as cm:  # the other repository does not name it back
+            readdirs.bind([(checked["worktree"], checked["common_dir"])], self.state, self.home)
+        self.assertIn("does not list it", str(cm.exception))
+        with open(os.path.join(third, ".git", "worktrees", "third-wt", "gitdir"), "w") as f:  # it does now
+            f.write(os.path.join(wt, ".git") + "\n")
+        with self.assertRaises(ValueError) as cm:  # the approved pair still differs
             readdirs.bind([(checked["worktree"], checked["common_dir"])], self.state, self.home)
         self.assertIn("changed", str(cm.exception))
+
+    def test_a_commondir_file_or_a_borrowed_gitdir_is_refused(self):  # code review 2026-12-05
+        secret = repo(os.path.join(self.root, "code", "secret"))
+        with open(os.path.join(self.other, ".git", "commondir"), "w") as f:
+            f.write(os.path.join(secret, ".git") + "\n")
+        with self.assertRaises(ValueError) as cm:
+            self.resolve(self.other)
+        self.assertIn("commondir", str(cm.exception))
+        os.unlink(os.path.join(self.other, ".git", "commondir"))
+        wt = os.path.join(self.root, "code", "secret-wt")
+        git(secret, "worktree", "add", "-q", wt)
+        plain = os.path.join(self.root, "code", "plain")
+        os.mkdir(plain)
+        with open(os.path.join(plain, ".git"), "w") as f:  # names another worktree's admin dir
+            f.write("gitdir: " + os.path.join(secret, ".git", "worktrees", "secret-wt") + "\n")
+        with self.assertRaises(ValueError) as cm:
+            self.resolve(plain)
+        self.assertIn("does not list it", str(cm.exception))
+        self.assertEqual(self.resolve(wt)["common_dir"], os.path.join(secret, ".git"))
 
     def test_bind_refuses_a_path_now_a_symlink(self):
         moved = os.path.join(self.root, "code", "moved")

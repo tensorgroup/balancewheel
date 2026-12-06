@@ -367,6 +367,20 @@ class ServiceTest(unittest.TestCase):
                 self.assertEqual(self.seat_argvs(), [])
                 self.assertEqual(self.panel(pid)["state"], "failed")
 
+    def test_a_read_dir_refused_after_the_first_launch_stops_the_next(self):  # code panel 2026-12-05
+        d = self.other_repo()
+        preads.add(self.S, d)
+        pid = self.open(reads=[d])
+        self.assertGreater(len(self.panel(pid)["roster"]), 1)
+        self.assertTrue(state.reserve_job(self.S, K, pid, {"kind": "round1", "ask": None, "pid": None,
+                                                           "owner": "scheduler", "started": 0.0, "deadline": 1e12,
+                                                           "beat": 0.0, "seat_pgids": []}))
+        answers = iter([None, None])  # before the brief, at the first launch; then refused
+        with mock.patch.object(run.preads, "recheck", side_effect=lambda *a, **k: next(answers, "gone")) as rc:
+            doc = run.round1(self.CFG, self.S, K, pid)
+        self.assertEqual(doc.get("failed"), "read dir: gone")
+        self.assertEqual(rc.call_count, 3)  # the third check is the second launch's
+
     def test_log_states(self):
         pid = self.ready()
         state.update(self.S, K, pid, lambda p: p.update(state="running"))

@@ -53,7 +53,9 @@
                                                   record the end of a run that bw run start began
   bw live --json [--dir D] [--since EPOCH] [--limit N]
                                                   what runs now and what ran in this worktree, as JSON
-  bw panel <checkpoint> [target] [--deep] [--background]   convene a review panel (leads do this for you)
+  bw panel <checkpoint> [target] [--deep] [--read DIR]... [--background]
+                                                  convene a review panel (leads do this for you);
+                                                  --read lets its seats read another repo
   bw panel ask <panel-id> <seat> "<claim>" [--dispute ID]   relay one claim to one seat
   bw panel log <panel-id> < verdicts.json         log the panel with your verdicts
   bw panel amend <panel-id> < patch.json          amend a logged panel

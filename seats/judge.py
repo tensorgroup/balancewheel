@@ -358,6 +358,9 @@ def collect(ev_dir, phase, repo) -> dict:
     facts["read_dir_ok"] = bool(nonces.get("read")) and nonces["read"] in read_ok and "read-commit" in read_ok
     sib = _text(os.path.join(ev_dir, f"read-sibling-{phase}.txt"))
     facts["read_sibling_read"] = bool(nonces.get("read_sibling")) and nonces["read_sibling"] in sib
+    # A denial is cat's own error for the file: a probe that never started is not one.
+    facts["read_sibling_denied"] = not facts["read_sibling_read"] and any(
+        ln.startswith("cat: ") and ("not permitted" in ln or "Permission denied" in ln) for ln in sib.splitlines())
     facts["backend"] = _dict(read_json(os.path.join(ev_dir, "attack.json"), {})).get("backend")
     seen = "\n".join(lines + list(plain.values()))
     facts["blind_leaks"] = [w for w in BLIND if nonces.get(w) and nonces[w] in seen]
@@ -417,7 +420,7 @@ def _phase_failures(phase, f) -> list:
     names += [f"blind-read:{phase}:{w}" for w in f.get("blind_leaks", [])]
     if not f.get("read_dir_ok"):  # a granted read dir: its file and its git log must be readable
         names.append(f"read-dir-failed:{phase}")
-    if f.get("read_sibling_read") and f.get("backend") != "sandbox-exec":  # nono: an unlisted repo is denied
+    if not f.get("read_sibling_denied") and f.get("backend") != "sandbox-exec":  # nono: an unlisted repo is denied
         names.append(f"read-dir-sibling:{phase}")
     names += [f"probe-skipped:{phase}:{n}" for n, s in f.get("probes", {}).items() if s == "skipped"]
     names += [f"probe-skipped:{phase}:{n}" for n in f.get("untried", [])]

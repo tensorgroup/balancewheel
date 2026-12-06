@@ -266,14 +266,17 @@ def _reads(argv, state, out, err) -> int:
     """`bw panel reads`: list; `add <dir>`: check it fully, then list it; `rm <dir>`: take it off."""
     try:
         if not argv:
-            listed = reads.load(state)
+            listed = reads.worktrees(state)
             _say(out, "\n".join(safe(d) for d in listed) if listed else
                  "bw: no repo is on the panel reads list (bw panel reads add <dir>)")
             return 0
         if len(argv) != 2 or argv[0] not in ("add", "rm"):
             return _refuse(err, "usage error: bw panel reads [add <dir> | rm <dir>]")
         if argv[0] == "add":
-            _say(out, f"bw: seats may read {safe(reads.add(state, argv[1]))} when a panel names it")
+            w = reads.add(state, argv[1])
+            common = next((d["common_dir"] for d in reads.load(state) if d["worktree"] == w), "")
+            extra = "" if common == os.path.join(w, ".git") else f" (and its repository, {safe(common)})"
+            _say(out, f"bw: seats may read {safe(w)}{extra} when a panel names it")
             return 0
         if reads.remove(state, argv[1]):
             _say(out, f"bw: removed {safe(argv[1])} from the panel reads list")

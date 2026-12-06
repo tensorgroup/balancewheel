@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from lead import status
@@ -124,6 +125,29 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(len(rs), 3)
         self.assertEqual(rs[-1]["state"], "not all shown")
         self.assertIn("not all shown", progress.lines(rs)[-1])
+
+    def test_an_open_panel_behind_many_failed_ones_still_shows(self):  # code panel 2026-12-05
+        with mock.patch.object(pstate, "MAX_OPEN", 40):
+            for _ in range(25):
+                self.panel(state="failed")
+            p = self.panel()
+            rs = progress.rows(self.state, NOW)
+        self.assertEqual([r["id"] for r in rs], [p["id"]])
+
+    def test_a_key_cut_says_not_all_shown(self):
+        with mock.patch.object(progress, "MAX_KEYS", 1):
+            self.panel(key="wt-aaa111")
+            self.panel(key="wt-bbb222")
+            rs = progress.rows(self.state, NOW)
+        self.assertEqual(rs[-1]["state"], "not all shown")
+
+    def test_a_huge_created_is_no_elapsed(self):
+        p = self.panel()
+        path = os.path.join(self.state, "panels", KEY, p["id"], "panel.json")
+        doc = json.loads(Path(path).read_text())
+        Path(path).write_text(json.dumps(dict(doc, created=10 ** 400)))
+        (r,) = progress.rows(self.state, NOW)
+        self.assertIsNone(r["elapsed_s"])
 
     def test_no_panels_dir_is_no_rows(self):
         self.assertEqual(progress.rows(self.state, NOW), [])

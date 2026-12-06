@@ -165,7 +165,7 @@ def open_panel(config, state, project, req, lead=None, session_id=None, now=None
     tier = roster.tier(profile, stakes, bool(req.get("deep")))
     names = roster.roster(config, profile, checkpoint, tier)
     originals, fallbacks = roster.run_counts(config, names, tier)
-    read = reads.check(state, project, list(req.get("reads") or []), from_lead) if req.get("reads") else []
+    read = reads.check(state, project, req["reads"], from_lead) if req.get("reads") else []  # check refuses a non-list
 
     def check(open_now):
         if len(open_now) >= pstate.MAX_OPEN:

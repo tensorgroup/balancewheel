@@ -43,12 +43,17 @@ def _run(target, *args):
     return (True, out) if rc == 0 else (False, f"(git {args[0]} failed: {err[:200]})")
 
 
+def _a_ref(ref) -> bool:
+    """A ref name bw may pass to git: under refs/, no option, no space or control character."""
+    return ref.startswith("refs/") and all(c.isprintable() and not c.isspace() for c in ref) and ".." not in ref
+
+
 def resolve_base(target, failed=None):
     """merge-base(first of origin/HEAD's target, main, master; HEAD), or None. A git failure other
     than "not found" goes to `failed`."""
     candidates = []
     ref = _out(target, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", failed=failed)
-    if ref:
+    if ref and _a_ref(ref):  # a hand-written symref may hold any text, an option too
         candidates.append(ref)
     candidates += ["refs/heads/main", "refs/heads/master"]
     for cand in candidates:
@@ -132,27 +137,33 @@ def _callers(target, changed):
     return lines
 
 
-def _shown(path):
-    home = os.path.expanduser("~")
-    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
-
-
 def other_repo(worktree, failed):
     """(the brief's lines for one other repo, its cache-key text). Only committed history is read: the
     branch, HEAD, and `git diff --stat <origin/HEAD>...HEAD` (no work-tree diff, so no clean filter runs)."""
     branch = _out(worktree, "symbolic-ref", "-q", "--short", "HEAD", failed=failed) or "(detached)"
     head = _out(worktree, "rev-parse", "--verify", "-q", "HEAD^{commit}", failed=failed) or "unborn"
     base = _out(worktree, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", failed=failed)
+    if base and not (base.startswith("refs/remotes/") and _a_ref(base)):
+        base = None  # a hand-written symref may hold any text, an option too: never pass it to git
+    sha = base and _out(worktree, "rev-parse", "--verify", "-q", "--end-of-options", base + "^{commit}", failed=failed)
+    if not sha:
+        base = None  # a stale origin/HEAD: no base, and the brief can still be cached
     stat_text = ""
     if base and head != "unborn":
-        stat_text = _out(worktree, "diff", *DIFF_FLAGS, "--stat", f"{base}...HEAD", failed=failed) or ""
+        mb = _out(worktree, "merge-base", sha, head, failed=failed)  # two SHAs: no text from the repo
+        if mb:
+            stat_text = _out(worktree, "diff", *DIFF_FLAGS, "--stat", mb, head, "--", failed=failed) or ""
     lines = stat_text.split("\n") if stat_text else []
     if len(lines) > OTHER_STAT_LINES:
         lines = lines[:OTHER_STAT_LINES] + [f"… {len(lines) - OTHER_STAT_LINES} more"]
-    body = [f"- {_shown(worktree)} — branch {branch}, HEAD {head[:12]}"
-            + (f", changes against {base.rsplit('/', 1)[-1]}:" if lines else " (no base to compare)")]
-    body += [f"      {ln}" for ln in lines]
-    return body, "\0".join([worktree, branch, head, _sha(stat_text)])
+    name = base.rsplit("/", 1)[-1] if base else ""
+    if not base or head == "unborn":
+        note = " (no base to compare)"
+    else:
+        note = f", changes against {name}:" if lines else f", no committed changes against {name}"
+    # The real path: a seat with its own HOME would read `~` as its own home folder.
+    body = [f"- {worktree} — branch {branch}, HEAD {head[:12]}{note}"] + [f"      {ln}" for ln in lines]
+    return body, "\0".join([worktree, branch, head, base or "", _sha(stat_text)])
 
 
 def build(state, target, paths=(), reads=()):

@@ -68,7 +68,7 @@ outside a git worktree it shows `bw status`.
     bw guard install kimi    # add the guard's hook block to Kimi's config.toml (uninstall: bw guard uninstall kimi)
     bw panel <checkpoint> [target]  # convene a review panel (your lead does this for you; see below)
     bw panel status [<panel-id>]    # open panels of this worktree (also: ask, log, amend)
-    bw panel reads [add|rm <dir>]   # the repos a lead's panel may let seats read (yours; a lead cannot change it)
+    bw panel reads [add|rm <dir>]   # the repos a lead's panel may let seats read (yours; contained leads cannot change it)
     bw seat list             # seats, their verification, and caps (the panel runs seats; you rarely run one)
     bw seat <id> "prompt"    # run one read-only seat by hand
     bw seat <id> --read DIR "prompt"  # the seat may also read another repo (never write it; at most 4)
@@ -105,15 +105,21 @@ granted. You grant one in two ways:
 
 - `bw panel review --read ~/code/other` (your own panel) or `bw seat <id> --read ~/code/other`
   (one seat). No list entry is needed: you typed the path yourself.
-- `bw panel reads add ~/code/other` puts a dir on your panel reads list. A lead's panel request
-  may then name it in `"reads"`. A lead cannot add a dir to the list: its sandbox denies writes to
-  the list and to `state_dir/panels`, and a lead request for a dir that is not on the list is
-  refused with the exact `bw panel reads add` line to give you. `bw panel reads rm <dir>` takes a
-  dir off; a running panel then stops at its next seat launch.
+- `bw panel reads add ~/code/other` puts a dir on your panel reads list, with the git repository
+  it belongs to now. A lead's panel request may then name it in `"reads"`. A lead request for a dir
+  that is not on the list, or that now belongs to another repository, is refused with the exact
+  `bw panel reads add` line to give you. `bw panel reads rm <dir>` takes a dir off; a running panel
+  then stops at its next seat launch (a seat that is starting at that moment still starts).
+
+The list binds a lead that bw contains (pi, kimi): its sandbox denies writes to the list, its lock,
+and `state_dir/panels`, and it cannot run `bw` itself. A lead in its vendor's own sandbox (Claude
+Code, Codex, agy) gets no such deny. If its shell can run `bw`, it can run `bw panel --read` or
+`bw panel reads add` as you can, just as it can read that repo itself.
 
 A read dir is a git worktree's top level. bw grants it and its git common dir, read-only. bw
 refuses the home folder, a secret path, the state dir, the seat scratch dir, a lead session store,
-and a dir inside the lead's own worktree. Before any git runs there, bw checks the path; git then
+a dir that holds or lies inside the lead's own worktree, and a path with `=`, a quote, or a
+backslash. Another worktree of the lead's own repository may be read. Before any git runs there, bw checks the path; git then
 runs the safe way (no hooks, filters, or fsmonitor). bw checks each dir again before the brief and
 at each seat launch, and `bw seat` checks the pair once more, so a changed `.git` file cannot move
 the grant to another repository. The brief lists each dir with its branch, HEAD, and its committed
@@ -122,8 +128,10 @@ lists the dirs (`"reads"`, the home as `~`).
 
 - **On nono**, the grant is what lets a seat open the dir. **On sandbox-exec**, a seat already
   reads every path that no rule denies, so there the list limits what seats are told about, not
-  what they can open. The seat attack checks both: a granted dir is readable and never writable,
-  and on nono an ungranted sibling is not readable.
+  what they can open. On either backend, a path that the seat's base grants already cover (its
+  toolchain dirs) stays readable, whether or not a lead names it in a focus line. The seat attack
+  checks both: a granted dir is readable and never writable, and on nono an ungranted sibling
+  under the home is denied by the OS.
 - **A contained lead** (pi, kimi) cannot run `bw seat` or `bw panel` itself; it convenes through a
   request file. So `--read` is yours alone, and a lead reaches another repo only through the list.
 - After you deploy this version, run `bw seat verify --changed`, `bw sandbox verify <runtime>` for

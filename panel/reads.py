@@ -1,9 +1,11 @@
 """reads.py — the repos the user lets panel seats read (2026-12-05, `bw panel reads`).
 
 A seat sends what it reads to another vendor, so a lead's request alone must not choose a repo outside its
-own worktree. The user keeps a list (`state_dir/panel-reads.json`, 0600, written only by bw; every lead
-sandbox denies writes to it and its lock). A lead's panel request may name a dir on the list; the user's own
-`bw panel --read DIR` needs no list entry.
+own worktree. The user keeps a list (`state_dir/panel-reads.json`, 0600, written only by bw; every contained
+lead's sandbox denies writes to it, its lock, and `state_dir/panels`, where bw stages the next copy). Each
+entry is the pair the user approved: the worktree and its git common dir. A lead's panel request may name a
+listed worktree, and git must still give the approved common dir; the user's own `bw panel --read DIR` needs
+no list entry. A lead that bw does not contain can run `bw` as the user can: the list binds contained leads.
 
 `check` runs before bw runs any git in a read dir (seats.readdirs has the path checks). `recheck` runs
 before the brief and at each seat launch; it and `add`/`remove` hold the list lock, so a removal and an
@@ -23,9 +25,11 @@ from seats import readdirs
 
 FILE = "panel-reads.json"
 LOCK = "panel-reads.lock"
-READ_LIMIT = 64 * 1024
+READ_LIMIT = 512 * 1024  # MAX_ENTRIES pairs of long paths fit
 MAX_ENTRIES = 100
 LIMIT = readdirs.READS_LIMIT
+PAIR = ("worktree", "common_dir")
+STAGE = "panels"  # the temp copy is made here: a contained lead cannot write in it (lead/sandbox.py)
 
 
 def path(state) -> str:
@@ -44,7 +48,8 @@ def locked(state):
 
 
 def load(state) -> list:
-    """The listed dirs (real paths). A missing file is []; a link, a non-file, or bad content raises ValueError."""
+    """The listed pairs, each {"worktree", "common_dir"} (real paths). A missing file is []; a link, a
+    non-file, or bad content raises ValueError."""
     try:
         fd = os.open(path(state), os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError:
@@ -60,14 +65,23 @@ def load(state) -> list:
     except ValueError:
         obj = None
     dirs = obj.get("dirs") if isinstance(obj, dict) else None
-    if not isinstance(dirs, list) or not all(isinstance(d, str) and os.path.isabs(d) for d in dirs):
+    if not isinstance(dirs, list) or not all(
+            isinstance(d, dict) and all(isinstance(d.get(k), str) and os.path.isabs(d[k]) for k in PAIR)
+            for d in dirs):
         raise ValueError(f"the panel reads list is malformed: {path(state)}")
-    return dirs
+    return [{k: d[k] for k in PAIR} for d in dirs]
+
+
+def worktrees(state) -> list:
+    return [d["worktree"] for d in load(state)]
 
 
 def _save(state, dirs) -> None:
-    """mkstemp in the state dir (0600 from creation), write, fsync, then rename over the list."""
-    fd, tmp = tempfile.mkstemp(dir=state, prefix=FILE + ".", suffix=".tmp")
+    """mkstemp in `state/panels` (0600 from creation; a dir no contained lead can write, so it cannot change
+    the copy before the rename), write, fsync, then rename over the list."""
+    stage = os.path.join(state, STAGE)
+    os.makedirs(stage, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=stage, prefix="." + FILE + ".", suffix=".tmp")
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as f:
@@ -81,20 +95,17 @@ def _save(state, dirs) -> None:
         raise
 
 
-def user_path(p) -> str:
-    """A path typed at the user's own terminal: `~` and a relative path expand, then the real path."""
-    return os.path.realpath(os.path.abspath(os.path.expanduser(p)))
+user_path = readdirs.user_path
 
 
 def add(state, p, git=None) -> str:
     """Add the dir `p` (a user path) to the list after the full check; returns its real path."""
     r = readdirs.resolve(user_path(p), state, git=git)
     with locked(state):
-        dirs = load(state)
-        if r["worktree"] not in dirs:
-            if len(dirs) >= MAX_ENTRIES:
-                raise ValueError(f"the panel reads list holds at most {MAX_ENTRIES} dirs")
-            _save(state, dirs + [r["worktree"]])
+        dirs = [d for d in load(state) if d["worktree"] != r["worktree"]]  # added again: the pair git gives now
+        if len(dirs) >= MAX_ENTRIES:
+            raise ValueError(f"the panel reads list holds at most {MAX_ENTRIES} dirs")
+        _save(state, dirs + [r])
     return r["worktree"]
 
 
@@ -102,7 +113,8 @@ def remove(state, p) -> bool:
     """Take `p` off the list (as typed, or as its real path). True when it was there."""
     with locked(state):
         dirs = load(state)
-        keep = [d for d in dirs if d not in (os.path.normpath(os.path.abspath(os.path.expanduser(p))), user_path(p))]
+        typed = (os.path.normpath(os.path.abspath(os.path.expanduser(p))), user_path(p))
+        keep = [d for d in dirs if d["worktree"] not in typed]
         if keep == dirs:
             return False
         _save(state, keep)
@@ -114,14 +126,11 @@ def add_hint(p) -> str:
 
 
 def _outside(project, p) -> None:
-    """The lead's own worktree and git dir are granted already: a read dir is neither, inside neither, and
-    holds neither."""
-    for own in (project.worktree, project.common_dir):
-        if not isinstance(own, str):
-            continue
-        own = os.path.realpath(own)
-        if readdirs._overlaps(p, own):
-            raise ValueError(f"a read dir must be outside this worktree and its git dir (already granted): {p}")
+    """The lead's own worktree is granted already (and a seat writes there): a read dir is not it, not
+    inside it, and does not hold it. Another worktree of the same repository may be read."""
+    own = project.worktree
+    if isinstance(own, str) and readdirs._overlaps(p, os.path.realpath(own)):
+        raise ValueError(f"a read dir must not hold or lie inside this worktree (already granted): {p}")
 
 
 def check(state, project, paths, from_lead, user_home=None, git=None) -> list:
@@ -137,7 +146,7 @@ def check(state, project, paths, from_lead, user_home=None, git=None) -> list:
         if not all(os.path.isabs(p) for p in paths):
             raise ValueError(f"reads must be a list of at most {LIMIT} absolute paths")
         with locked(state):
-            listed = load(state)
+            listed = {d["worktree"]: d for d in load(state)}
         wanted = [os.path.normpath(p) for p in paths]
         for p in wanted:
             if p not in listed:
@@ -151,7 +160,9 @@ def check(state, project, paths, from_lead, user_home=None, git=None) -> list:
     out = []
     for p in wanted:
         r = readdirs.resolve(p, state, user_home, git)
-        _outside(project, r["common_dir"])
+        if from_lead and r != listed[p]:
+            raise ValueError(f"{safe(p)} now belongs to another git repository than the one listed; "
+                             f"{add_hint(p)}")
         out.append(r)
     return out
 
@@ -162,13 +173,15 @@ def recheck(state, panel, user_home=None, git=None) -> Optional[str]:
     stored = panel.get("reads") or []
     if not stored:
         return None
+    if not isinstance(stored, list):
+        return "a stored read dir is malformed"
     try:
         with locked(state):
             listed = load(state) if panel.get("reads_from_lead") else None
             for r in stored:
-                if not isinstance(r, dict) or not all(isinstance(r.get(k), str) for k in ("worktree", "common_dir")):
+                if not isinstance(r, dict) or not all(isinstance(r.get(k), str) for k in PAIR):
                     return "a stored read dir is malformed"
-                if listed is not None and r.get("worktree") not in listed:
+                if listed is not None and {k: r[k] for k in PAIR} not in listed:
                     return f"{safe(str(r.get('worktree')))} is no longer on the panel reads list"
             readdirs.bind([(r.get("worktree"), r.get("common_dir")) for r in stored], state, user_home, git)
     except ValueError as e:
