@@ -168,6 +168,84 @@ class MakeTest(GitCase):
         self.assertFalse(marker.exists())
 
 
+class LocalDefault(GitCase):
+    """A repository with no `origin` remote: the main checkout's own branch is the default (2026-12-05)."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.main, "remote", "remove", "origin")
+        git(self.main, "checkout", "-q", "-b", "trunk")
+        self.trunk_sha = git(self.main, "rev-parse", "HEAD")
+
+    def sweep(self, run=None, now=NOW + 60):
+        return tw.sweep(self.state, self.project, run or FakeRun(remote=None), now, self.config, set())
+
+    def test_make_bases_on_the_main_checkouts_branch_and_records_it(self):
+        commit(self.main, "t")
+        trunk = git(self.main, "rev-parse", "HEAD")
+        e = self.make()
+        self.assertEqual(e["base"], trunk)
+        self.assertEqual(e["base_ref"], "refs/heads/trunk")
+        self.assertEqual(git(e["path"], "rev-parse", "HEAD"), trunk)
+        self.assertTrue(tw.usable(e))
+        self.assertEqual(tw._short("refs/heads/trunk"), "trunk")
+        self.assertEqual(tw._short("refs/remotes/origin/main"), "main")
+
+    def test_a_task_merged_into_the_branch_is_removed_and_gh_is_never_asked(self):
+        e = self.make()
+        commit(e["path"], "a")
+        git(self.main, "merge", "-q", "--ff-only", e["branch"])
+        run = FakeRun(remote=None)
+        self.assertEqual(self.sweep(run=run), [f"removed task worktree {e['path']} ({e['branch']} merged)"])
+        self.assertEqual(run.gh_calls(), [])
+
+    def test_an_unmerged_task_is_kept_and_gh_is_never_asked(self):
+        e = self.make()
+        commit(e["path"], "a")
+        run = FakeRun(remote=None)
+        self.sweep(run=run)
+        self.assertTrue(os.path.isdir(e["path"]))
+        self.assertEqual(run.gh_calls(), [])
+
+    def test_the_sweep_judges_against_the_recorded_base_not_the_current_branch(self):
+        e = self.make()
+        tip = commit(e["path"], "a")
+        git(self.main, "checkout", "-q", "-b", "release", tip)  # holds the task tip; trunk does not
+        self.sweep()
+        self.assertTrue(os.path.isdir(e["path"]))
+        f = tw.facts(self.state, e, self.project, FakeRun(remote=None), NOW + 60, True)
+        self.assertEqual(f.default_ref, "refs/heads/trunk")
+
+    def test_refusals_name_the_reason(self):
+        cases = (("detached", lambda: git(self.main, "checkout", "-q", "--detach"), tw.NO_DEFAULT_DETACHED),
+                 ("task", lambda: git(self.main, "checkout", "-q", "-b", "bw/261129-1447-abcd"), tw.NO_DEFAULT_TASK),
+                 ("unborn", lambda: git(self.main, "checkout", "-q", "--orphan", "fresh"), tw.NO_DEFAULT_UNBORN))
+        for name, setup, why in cases:
+            with self.subTest(name):
+                git(self.main, "checkout", "-q", "-f", "trunk")
+                setup()
+                with self.assertRaises(tw.TaskWorktreeError) as cm:
+                    self.make()
+                self.assertEqual(str(cm.exception), why)
+                self.assertEqual(tw._default(self.main, proc.run), (None, why))
+
+    def test_a_failed_remote_list_is_could_not_check_never_the_fallback(self):
+        run = FakeRun(remote=None, hook=lambda a: proc.Result(128, "", "boom", False)
+                      if a[0] == "git" and a[-1] == "remote" else None)
+        self.assertEqual(tw._default(self.main, run), (None, tw.COULD_NOT_CHECK_DEFAULT))
+
+    def test_an_origin_with_no_head_keeps_todays_advice(self):
+        git(self.main, "remote", "add", "origin", os.path.join(self.root, "origin.git"))
+        with self.assertRaises(tw.TaskWorktreeError) as cm:
+            self.make()
+        self.assertEqual(str(cm.exception), tw.NO_DEFAULT)
+
+    def test_a_base_ref_must_be_a_local_branch_that_is_not_a_task(self):
+        e = self.make()
+        for bad in ("refs/remotes/origin/x", "refs/heads/bw/261129-1447-abcd", 3, ""):
+            self.assertFalse(tw.usable(dict(e, base_ref=bad)), bad)
+
+
 class IdleTest(GitCase):
     def hold(self, entry):
         path = os.path.join(self.state, "locks", worktree_key(entry["path"]) + ".lock")

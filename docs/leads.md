@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05 (latest): learned rules, part 1 ("Learned rules: the data"): new row fields, the
+*Updated 2026-12-05 (latest): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
+worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (later): learned rules, part 1 ("Learned rules: the data"): new row fields, the
 guard state files are write-denied, `bw guard learned --candidates`.
 Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard; `bw setup instructions` names a source over 200 lines ("One set of instructions
 for every lead").
@@ -489,8 +490,8 @@ once for each bw-contained lead runtime.
     works here too. Idle task worktrees are listed as numbers, as below. `c`, any other answer
     (spaces alone, too), and end of input only run the checks (`just running the checks`). A
     linked worktree with no lead (a task worktree, or one you made) gets no question. A
-    repository with no `origin/HEAD` and no idle task worktree gets no question either; the lead
-    starts here. When bw cannot read the default branch (a git error or a timeout), it still
+    repository with no default branch, or whose default branch is local (no `origin` remote, below),
+    and no idle task worktree gets no question either; the lead starts here. When bw cannot read the default branch (a git error or a timeout), it still
     asks, and Enter works here. A named lead that cannot start now (`bw start <lead>`) is refused
     before the question, so no task worktree is made for it. Enter makes the worktree from the
     committed default branch: uncommitted edits stay in the checkout, so press `h` to work on
@@ -505,7 +506,11 @@ once for each bw-contained lead runtime.
   - **What Enter makes.** An ID `YYMMDD-HHMM-<4 hex>`, a folder `<repo>.bw/<ID>` next to the main
     worktree, and a branch `bw/<ID>` from the local default branch. The default branch is the
     target of `refs/remotes/origin/HEAD`. When it is not set, run `git remote set-head origin -a`.
-    The local branch of that name must exist. The new task worktree does not carry the first
+    The local branch of that name must exist. In a repository with no `origin` remote (since
+    2026-12-05), the default branch is the main checkout's own branch, when it has a commit and is not a
+    `bw/` task branch. bw records it in the task worktree's entry (`base_ref`), and the sweep removes the
+    task worktree after its branch is merged into that branch, even when the main checkout has moved to
+    another branch since. The GitHub check is skipped there: there is no remote. The new task worktree does not carry the first
     task's unmerged commits. bw copies the target's lead pin to the new worktree. The lead starts
     in the new task worktree. It starts in this terminal or on the canvas, as for any worktree.
     The header keeps the path you gave. The line `task worktree: <folder> (branch bw/<ID>, from
@@ -560,7 +565,9 @@ once for each bw-contained lead runtime.
     - `has submodules` (any submodule entry in the index, also with an empty folder);
     - `files marked assume-unchanged or skip-worktree`;
     - `git does not list it; run git worktree repair <path>`;
-    - `no default branch; run git remote set-head origin -a`;
+    - `no default branch; run git remote set-head origin -a`, or, with no `origin` remote, `no default
+      branch: the main checkout has a detached HEAD` (or `...'s branch has no commit`, `... is on a bw task
+      branch`);
     - a failed git step (`could not check: <step>`);
     - a refusal by `git worktree remove` (git's own first error line).
 
@@ -858,9 +865,9 @@ protocol tells every lead: in a linked worktree (a bw task worktree, for one; `g
 main checkout, create no branch or worktree. There, on a branch other than the default branch, work on that
 branch (you chose it at `bw start`); on the default branch, make only a quick, small fix; on a detached
 `HEAD`, ask before a commit. For any other change, the lead asks you to run `bw start` and press Enter for a
-new task worktree. In a repository with no `origin/HEAD`, bw cannot make one: the lead recommends `git
-remote set-head origin -a`, or, with no `origin` remote, a worktree under `.claude/worktrees/` that it adds
-after you agree.
+new task worktree. In a repository with an `origin` remote but no `origin/HEAD`, bw cannot make one: the
+lead recommends `git remote set-head origin -a`. With no `origin` remote, bw bases the task worktree on the
+main checkout's branch (since 2026-12-05), so the lead recommends `bw start` there too.
 Until 2026-11-30 a lead made its own worktree under `.claude/worktrees/`; then bw's lock, panels, and
 handoffs named the main checkout, not the folder with the edits. Worktrees made that way stay yours.
 

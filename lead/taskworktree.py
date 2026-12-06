@@ -34,7 +34,15 @@ GIT_LONG_TIMEOUT = 300  # seconds for `git worktree add` and `git worktree remov
 MARKER = "bw-task"  # in the task worktree's own admin dir: {"id": ..., "base": ...}
 REMOTE_HEAD = "refs/remotes/origin/HEAD"
 REMOTE_PREFIX = "refs/remotes/origin/"
+LOCAL_PREFIX = "refs/heads/"
+TASK_PREFIX = "refs/heads/bw/"
 NO_DEFAULT = "no default branch; run git remote set-head origin -a"
+# With no `origin` remote, the main checkout's own branch is the default (2026-12-05). Why there is none:
+NO_DEFAULT_DETACHED = "no default branch: the main checkout has a detached HEAD"
+NO_DEFAULT_UNBORN = "no default branch: the main checkout's branch has no commit"
+NO_DEFAULT_TASK = "no default branch: the main checkout is on a bw task branch"
+COULD_NOT_CHECK_DEFAULT = "could not check: default branch"
+NO_DEFAULTS = (NO_DEFAULT, NO_DEFAULT_DETACHED, NO_DEFAULT_UNBORN, NO_DEFAULT_TASK)
 GH_TIMEOUT = 20  # seconds for `gh pr view`
 GH_EVERY_S = 1800  # `gh` is asked at most once in this many seconds per entry (`gh_at` in the entry)
 ONCE = "once"  # a keep line shown when it happens, outside the daily throttle
@@ -59,7 +67,7 @@ OPS = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT
 Facts = collections.namedtuple("Facts", (
     "exists", "listed", "marker_ok", "lead_free", "panels_open", "branch", "head_ref", "branch_tip", "base",
     "dirty", "op_in_progress", "ignored", "probe_failed", "default_ref", "gh", "ancestor", "created", "now",
-    "submodules", "flagged", "path"), defaults=(False, False, ""))
+    "submodules", "flagged", "path", "no_default"), defaults=(False, False, "", None))
 
 
 def _rand_hex():
@@ -127,7 +135,7 @@ def decide(f, patterns):
         if not disposable(p, patterns):
             return "keep", f"ignored file {p}"
     if f.default_ref is None:
-        return "keep", NO_DEFAULT
+        return "keep", f.no_default or NO_DEFAULT
     if f.branch_tip == f.base:
         if f.now - f.created >= EMPTY_MAX_S and f.ancestor:  # its base is on the default branch: nothing to lose
             return "remove", "empty for 24 hours"
@@ -163,7 +171,14 @@ def usable(entry):
         isinstance(created, (int, float)) and not isinstance(created, bool) and \
         ID_RE.fullmatch(entry["id"]) is not None and entry["branch"] == "bw/" + entry["id"] and \
         SHA_RE.fullmatch(entry["base"]) is not None and \
-        (tip is None or (isinstance(tip, str) and SHA_RE.fullmatch(tip) is not None))
+        (tip is None or (isinstance(tip, str) and SHA_RE.fullmatch(tip) is not None)) and \
+        ("base_ref" not in entry or _local_default_ok(entry["base_ref"]))
+
+
+def _local_default_ok(ref):
+    """A local default branch bw may base on or judge against: `refs/heads/<name>`, not a task branch."""
+    return isinstance(ref, str) and ref.startswith(LOCAL_PREFIX) and len(ref) > len(LOCAL_PREFIX) and \
+        not ref.startswith(TASK_PREFIX)
 
 
 def _record_path(state, common_dir):
@@ -239,14 +254,51 @@ def _first_line(text):
     return (text.strip().splitlines() or [""])[0]
 
 
-def _default_ref(worktree, run):
-    """(the target of origin/HEAD or None, failed): failed when git timed out or failed for a reason other
-    than "not set" (`symbolic-ref -q` exits 1 for that)."""
+def _ref_line(out):
+    """Git's one-line answer without its final newline only: a ref name may end in other white space."""
+    return out[:-1] if out.endswith("\n") else out
+
+
+def _failed(r):
+    return r.timed_out or r.rc not in (0, 1)
+
+
+def _default(worktree, run):
+    """(the default branch ref, None) or (None, why). The default is origin/HEAD's target; in a repository
+    with no `origin` remote it is the main checkout's own branch (`refs/heads/<name>`, with a commit, not a
+    bw task branch). `worktree` is the main worktree. A failed git call is COULD_NOT_CHECK_DEFAULT, never
+    a fallback."""
     r = _git(run, worktree, "symbolic-ref", "-q", REMOTE_HEAD)
-    ref = r.out.strip()
+    ref = _ref_line(r.out)
     if _ok(r) and ref.startswith(REMOTE_PREFIX) and len(ref) > len(REMOTE_PREFIX):
-        return ref, False
-    return None, r.timed_out or r.rc not in (0, 1)
+        return ref, None
+    if _failed(r):
+        return None, COULD_NOT_CHECK_DEFAULT
+    remotes = _git(run, worktree, "remote")
+    if not _ok(remotes):
+        return None, COULD_NOT_CHECK_DEFAULT
+    if "origin" in remotes.out.split("\n"):
+        return None, NO_DEFAULT
+    h = _git(run, worktree, "symbolic-ref", "-q", "HEAD")
+    if _failed(h):
+        return None, COULD_NOT_CHECK_DEFAULT
+    ref = _ref_line(h.out)
+    if not _ok(h) or not ref.startswith(LOCAL_PREFIX) or len(ref) == len(LOCAL_PREFIX):
+        return None, NO_DEFAULT_DETACHED
+    if ref.startswith(TASK_PREFIX):
+        return None, NO_DEFAULT_TASK
+    c = _git(run, worktree, "rev-parse", "-q", "--verify", ref + "^{commit}")
+    if _failed(c):
+        return None, COULD_NOT_CHECK_DEFAULT
+    if not _ok(c) or not c.out.strip():
+        return None, NO_DEFAULT_UNBORN
+    return ref, None
+
+
+def _default_ref(worktree, run):
+    """(the default branch ref or None, failed): failed when git timed out or failed."""
+    ref, why = _default(worktree, run)
+    return ref, why == COULD_NOT_CHECK_DEFAULT
 
 
 def default_ref(worktree, run) -> Optional[str]:
@@ -255,7 +307,11 @@ def default_ref(worktree, run) -> Optional[str]:
 
 
 def _short(ref):
-    return ref[len(REMOTE_PREFIX):]
+    """`main` from `refs/remotes/origin/main` or from a local default `refs/heads/main`."""
+    for prefix in (REMOTE_PREFIX, LOCAL_PREFIX):
+        if ref.startswith(prefix):
+            return ref[len(prefix):]
+    return ref
 
 
 def default_local(worktree, run) -> Optional[str]:
@@ -263,6 +319,8 @@ def default_local(worktree, run) -> Optional[str]:
     ref = default_ref(worktree, run)
     if ref is None:
         return None
+    if ref.startswith(LOCAL_PREFIX):  # a local default: `_default` checked its commit
+        return ref
     local = "refs/heads/" + _short(ref)
     r = _git(run, worktree, "rev-parse", "-q", "--verify", local + "^{commit}")
     return local if _ok(r) and r.out.strip() else None
@@ -281,9 +339,9 @@ def make(state, project, run, now, config):
     """Make a task worktree from the local default branch and record it; returns the new entry.
     Raises TaskWorktreeError with a plain reason. Git runs from the main worktree, with SAFE flags."""
     main = project.main_worktree
-    ref = default_ref(main, run)
+    ref, why = _default(main, run)
     if ref is None:
-        raise TaskWorktreeError(NO_DEFAULT)
+        raise TaskWorktreeError(why or NO_DEFAULT)
     local = default_local(main, run)
     if local is None:
         raise TaskWorktreeError(no_local(_short(ref)))
@@ -298,7 +356,8 @@ def make(state, project, run, now, config):
     env.update(off)
 
     try:
-        return _make_locked(state, project, run, now, main, sha, env)
+        return _make_locked(state, project, run, now, main, sha, env,
+                            base_ref=ref if ref.startswith(LOCAL_PREFIX) else None)
     except OSError as e:  # an unwritable folder or state dir: a plain reason, never a traceback
         raise TaskWorktreeError(f"could not make the task worktree: {e.strerror or e}") from None
 
@@ -317,7 +376,7 @@ def _undo_add(run, main, folder, branch, sha, env):
         _git(run, main, "update-ref", "-d", "refs/heads/" + branch, sha)
 
 
-def _make_locked(state, project, run, now, main, sha, env):
+def _make_locked(state, project, run, now, main, sha, env, base_ref=None):
     with Record(state, project.common_dir) as rec:
         def taken(tid):
             folder = task_folder(main, tid)
@@ -361,6 +420,8 @@ def _make_locked(state, project, run, now, main, sha, env):
             write_json_atomic(os.path.join(admin, MARKER), {"id": tid, "base": sha})
             entry = {"id": tid, "path": os.path.realpath(folder), "admin": admin, "branch": "bw/" + tid,
                      "base": sha, "created": now, "phase": "active", "tip": None, "shown": None}
+            if base_ref is not None:  # a local default: the sweep judges a merge against this branch
+                entry["base_ref"] = base_ref
             rec.entries.append(entry)
             rec.save()
         except BaseException:  # the add worked, a later step did not: no half-made task worktree stays
@@ -644,9 +705,12 @@ def _facts1(state, entry, project, run, now, lead_free):
         except OSError:
             failed.append("git operation")
 
-    v["default_ref"], bad = _default_ref(main, run)
-    if bad:
-        failed.append("default branch")
+    if "base_ref" in entry:  # made from a local default: judged against that branch, wherever HEAD is now
+        v["default_ref"] = entry["base_ref"]
+    else:
+        v["default_ref"], v["no_default"] = _default(main, run)
+        if v["no_default"] == COULD_NOT_CHECK_DEFAULT:
+            failed.append("default branch")
     return done()
 
 
@@ -715,7 +779,7 @@ def facts(state, entry, project, run, now, lead_free, patterns=TASK_WORKTREE_DIS
 
 
 def _actionable(reason):
-    return reason in (NO_DEFAULT, SUBMODULES, FLAGGED) or \
+    return reason in NO_DEFAULTS + (SUBMODULES, FLAGGED) or \
         reason.startswith(("ignored file ", "HEAD is not on ", "could not check: ", UNLISTED))
 
 

@@ -356,18 +356,24 @@ def _prompt_line(rep, text, mark=INFO):
         rep.say(f"  {text}" if not mark else text)
 
 
-COULD_NOT_CHECK_DEFAULT = "could not check: default branch"
+COULD_NOT_CHECK_DEFAULT = taskworktree.COULD_NOT_CHECK_DEFAULT
 
 
 def _default_short(project, run):
     """(the default branch's short name, None), or (None, why no task worktree can be made from it)."""
-    ref, failed = taskworktree._default_ref(project.main_worktree, run)
+    ref, why = taskworktree._default(project.main_worktree, run)
     if ref is None:
-        return None, (COULD_NOT_CHECK_DEFAULT if failed else taskworktree.NO_DEFAULT)
-    short = ref[len(taskworktree.REMOTE_PREFIX):]
+        return None, why
+    short = taskworktree._short(ref)
     if taskworktree.default_local(project.main_worktree, run) is None:
         return None, taskworktree.no_local(short)
     return short, None
+
+
+def _local_default(project, run):
+    """True when the default branch is the main checkout's own branch (no `origin` remote)."""
+    ref, _ = taskworktree._default(project.main_worktree, run)
+    return bool(ref) and ref.startswith(taskworktree.LOCAL_PREFIX)
 
 
 def _choose(rep, project, idle, short, why, stdin, lock_path):
@@ -489,8 +495,10 @@ def _second_task(config, state, project, run, rep, stdin, offerable, now, bw, na
     if held:
         lock_path = os.path.join(state, "locks", f"{project.worktree_key}.lock")
         mode, entry = _choose(rep, project, idle, short, why, stdin, lock_path)
-    elif why == taskworktree.NO_DEFAULT and not idle:
-        return project, "free", None  # a repository with no default branch (local-only): nothing to offer
+    elif (why in taskworktree.NO_DEFAULTS or (short and _local_default(project, run))) and not idle:
+        # no default branch, or a local-only one (the main checkout's own branch): a free checkout keeps
+        # its no-question start; a held lock still offers a task worktree from the local branch
+        return project, "free", None
     else:
         mode, entry = _choose_free(rep, project, idle, short, why, _main_head(project, run), stdin)
     if mode == "here":
@@ -1091,7 +1099,7 @@ def _dry_offer(state, project, run, now, held=True):
     idle = taskworktree.idle(state, project, run)
     lines = []
     if not held:
-        if why == taskworktree.NO_DEFAULT and not idle:
+        if (why in taskworktree.NO_DEFAULTS or (short and _local_default(project, run))) and not idle:
             return []
         head = _main_head(project, run)
         if not (short and head == f"refs/heads/{short}"):  # Enter works here; `n` (with a default branch) makes one
