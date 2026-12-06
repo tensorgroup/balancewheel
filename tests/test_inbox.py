@@ -773,6 +773,18 @@ class UserClose(InboxCase):
         self.ask("aaaa0006", ts=1.0)
         self.assertEqual(inbox.close_stale(self.state, 0, now=10 ** 9), [])
 
+    def test_close_run_closes_only_the_runs_open_asks_of_that_worktree(self):
+        mine, other_session = self.ask("dddd0001", session="s1"), self.ask("dddd0002", session="s9")
+        elsewhere = self.ask("dddd0003", key="fedcba987654", session="s1")
+        n = inbox.notice(self.state, KEY, "all-capped", "capped")
+        recs = inbox.close_run(self.state, KEY, ["s1", "s2", None, ""])
+        self.assertEqual([r["ask_id"] for r in recs], [mine["id"]])
+        self.assertEqual((recs[0]["from"], recs[0]["cause"], recs[0]["reason"]), ("bw", "lead-ended", "its lead ended"))
+        by = self.by_id()
+        for other in (other_session, elsewhere, n):
+            self.assertEqual(by[other["id"]]["status"], "open")
+        self.assertEqual(inbox.close_run(self.state, KEY, []), [])
+
     def test_withdraw_labels(self):
         self.assertEqual(inbox.withdraw_label({"from": "user"}), "closed by you")
         self.assertEqual(inbox.withdraw_label({"from": "bw", "cause": "lead-ended"}), "closed when its lead ended")

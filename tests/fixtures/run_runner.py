@@ -50,6 +50,12 @@ from lead.sandbox import RuntimeGrants  # noqa: E402
 
 args = sys.argv[1:]
 cfg_path, worktree = args[0], args[1]
+if os.environ.get("FAKE_CLOSE_RUN_FAILS"):  # the runner's close of a lead's asks fails (a test of the failure path)
+    from lead import inbox as _inbox
+
+    def _close_fails(*_a, **_k):
+        raise RuntimeError("close failed")
+    _inbox.close_run = _close_fails
 os.environ.setdefault("BW_CLAUDE_CMD", json.dumps([sys.executable, str(HERE / "fake_claude.py")]))
 os.environ.setdefault("FAKE_CLAUDE_LOG", os.path.join(os.environ["FAKE_OUT"], "claude-calls.jsonl"))
 use = args[args.index("--use") + 1] if "--use" in args else None

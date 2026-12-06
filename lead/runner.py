@@ -954,6 +954,7 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
     # A fresh start learns of open and failed panels too, not only a lead that takes over (P6-12).
     handoff = open_panels_section(_open_lines(ctx))
     current = d.lead
+    run_sessions = []  # every session of this run: a clean final exit closes the asks they published
     while True:
         try:
             session = Session(ctx, current, handoff)
@@ -967,6 +968,7 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
             ctx.say(f"bw: {current} could not start ({type(e).__name__}: {safe(e)}); no lead is running")
             lock.write({})
             return START_FAILED
+        run_sessions.append(session.id)
         ctx.say(f"bw: {current} ({session.lead['runtime']}) leading {project.worktree} — {d.reason}")
         if override:
             ctx.log({"type": "lead", "project": project.worktree_key, "from": _spec(config, unpinned.lead),
@@ -1093,6 +1095,17 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
             ctx.log({"type": "lead", "project": project.worktree_key, "from": _spec(config, current),
                      "to": _spec(config, d.lead), "reason": "returned", "quota": _logged_quota(q)})
             ctx.say(f"bw: {d.lead} is available again — the next `bw lead` starts it")
+        # Last, while bw still holds the worktree lock and after every step that can fail: a lead that
+        # ended with exit status 0 closes the asks its run published (inbox.close_on_exit).
+        if (config.get("inbox") or {}).get("close_on_exit", True) and session.proc.returncode == 0:
+            try:
+                closed = inboxmod.close_run(state, project.worktree_key, run_sessions)
+                if closed:
+                    n = len(closed)
+                    ctx.say(f"bw: closed {n} open ask{'s' if n != 1 else ''} of this lead — bw inbox --all shows"
+                            " them; bw answer <id> still works")
+            except Exception as e:
+                ctx.say(f"bw: could not close this lead's asks ({type(e).__name__})")
         # bw's own lock descriptor goes first (flock is per open file description): on_exit takes a fresh
         # lock, so a leftover child that inherited the old descriptor still keeps the task worktree.
         os.close(lock.fd)

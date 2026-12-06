@@ -702,8 +702,11 @@ once for each bw-contained lead runtime.
   marks older asks at `bw start` and `bw inbox` while their volume is mounted. The refs after
   `@withdraw` split as a shell splits them: name a file with spaces in quotes
   (`@withdraw "release plan"`).
-  bw does not expire an ask because its lead stopped: the next lead in that worktree gets the
-  open asks in its handoff. Both stay in `inbox.jsonl` as `withdraw` events, and `bw inbox --all`
+  A lead that ends with exit status 0 closes the open asks its `bw lead` run published, also those of a
+  session before a switch (since 2026-12-05; `inbox.close_on_exit`, default `true`). bw prints `bw: closed N
+  open ask(s) of this lead`. A lead that exits nonzero or is killed keeps its asks open, so this relies on
+  the runtime exiting nonzero when it is killed. At a switch, the next lead gets the open asks in its
+  handoff. Both stay in `inbox.jsonl` as `withdraw` events, and `bw inbox --all`
   shows each with its reason. A user answer to a withdrawn ask still counts. `bw inbox` marks an
   open ask older than `inbox.stale_hours` (schema 3; default 24, 0 turns it off) `maybe stale`.
   `bw inbox close <id>... [--reason TEXT]` closes asks you no longer need, and `bw inbox close --stale
