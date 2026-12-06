@@ -6,21 +6,10 @@
 # So this wrapper answers for hook.py when it fails: a deny in acting mode, an allow in shadow. An agy
 # answer must not be empty (hook.py prints an explicit allow), so empty output from hook.py is a failure
 # too; for Kimi, empty output is its allow. bw copies this file beside hook.py, where no lead can write.
-# hook.py has its own 2 s broker deadline; DEADLINE bounds the whole client, well inside the runtimes'
-# 60 s hook timeout, so a stalled client gets a deny here and never reaches the runtime's timeout (an allow).
-DEADLINE=20
+# hook.py ends itself at its CLIENT_DEADLINE (SIGALRM to itself), well inside the runtimes' 60 s hook timeout;
+# a watchdog process here could not kill it under a guarded lead's strict signal rule.
 rt="$1"
-exec 3<&0  # a background job's stdin is /dev/null unless it is given one
-out=$(
-  /usr/bin/python3 -I "$BW_GUARD_DIR/hook.py" "$rt" <&3 &
-  pid=$!
-  ( trap 'kill "$s"; exit 0' TERM; sleep "$DEADLINE" & s=$!; wait "$s" && kill -9 "$pid" ) >/dev/null 2>&1 &
-  w=$!
-  wait "$pid"
-  rc=$?
-  kill "$w" 2>/dev/null
-  exit "$rc"
-)
+out=$(/usr/bin/python3 -I "$BW_GUARD_DIR/hook.py" "$rt")
 rc=$?
 if [ "$rc" -eq 0 ] && { [ -n "$out" ] || [ "$rt" = kimi ]; }; then
   [ -n "$out" ] && printf '%s\n' "$out"
