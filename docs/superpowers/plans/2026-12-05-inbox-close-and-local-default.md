@@ -152,3 +152,8 @@ Panel: astra, opus, flash, neon (standing in for kimi, capped). Every item below
 - `no_local` gets a local-ref message: `no commit on <branch>`.
 - The GitHub-skip test uses an unmerged task branch and asserts `_origin_slug`/`_gh` are not called.
 - `docs/leads.md` "Where a lead works" and the start-menu reference change in this commit. CHANGELOG line.
+
+**Task 2, more (neon)**
+- `tests/test_bw_default.py:163` calls `cmd_inbox` with a bare `mock.Mock(all=False, project=False)`. The list path reads new attributes only as `getattr(a, "what", None) == "close"`, so that test stays as it is.
+- The close path runs before `expire()`.
+- Refuse with exit 2: `--stale`, `--reason` without `close`; `close --all`; `close` with both ids and `--stale`; `close` with neither. Ids come before the options (`bw inbox close a b --reason "done"`); a test pins that form.
