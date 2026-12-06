@@ -298,7 +298,7 @@ once for each bw-contained lead runtime.
 - **When the hook itself fails (measured 2026-12-05).** agy runs the call when its hook exits 1 or 2, is
   killed, or runs past its timeout; Kimi does the same, except that exit 2 blocks. So bw runs `hook.py`
   through `lead/guard/hook.sh`, which answers for it when it fails: a deny in acting mode, an allow in
-  shadow. `hook.sh` kills a client that has not answered in 20 s, well inside the runtimes' 60 s hook
+  shadow. The client ends itself (SIGALRM) when it has not answered in 20 s, well inside the runtimes' 60 s hook
   timeout. A guarded agy or Kimi lead runs on `sandbox-exec` with a strict signal rule: a process may
   signal only itself and its direct children, so the lead's commands cannot signal the hook. nono cannot
   enforce that rule, so bw does not use nono for these leads. The cost: such a lead cannot stop a process

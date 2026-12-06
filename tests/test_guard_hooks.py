@@ -5,6 +5,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -399,14 +400,8 @@ class HookShTests(Env):
     """hook.sh answers for hook.py when it fails: both runtimes run a call when the hook fails (measured)."""
     runtime = "agy"
 
-    def run_sh(self, rt, mode, hook_py, stdin=b"{}", deadline=None):
-        with open(os.path.join(GUARD, "hook.sh")) as f:
-            text = f.read()
-        if deadline is not None:
-            self.assertIn("DEADLINE=20\n", text)
-            text = text.replace("DEADLINE=20\n", f"DEADLINE={deadline}\n")
-        with open(os.path.join(self.gdir, "hook.sh"), "w") as f:
-            f.write(text)
+    def run_sh(self, rt, mode, hook_py, stdin=b"{}"):
+        shutil.copyfile(os.path.join(GUARD, "hook.sh"), os.path.join(self.gdir, "hook.sh"))
         with open(os.path.join(self.gdir, "hook.py"), "w") as f:
             f.write(hook_py)
         env = self.env(mode, BW_GUARD_DIR=self.gdir)
@@ -423,16 +418,43 @@ class HookShTests(Env):
                 self.assertEqual(a["decision"], "deny")
                 self.assertIn("guard unavailable", a["reason"])
 
-    def test_a_stalled_client_is_killed_and_denied_before_the_runtime_timeout(self):
+    @unittest.skipUnless(shutil.which("sandbox-exec"), "the strict signal rule is sandbox-exec only")
+    def test_a_stalled_client_ends_itself_and_is_denied_under_the_strict_signal_rule(self):
+        # the real hook.py, its deadline cut to 2 s and its run() stalled; run as a guarded lead runs it
         import time
-        for rt in ("agy", "kimi"):
+        with open(os.path.join(GUARD, "hook.py")) as f:
+            text = f.read()
+        self.assertIn("\nCLIENT_DEADLINE = 20 ", text)
+        self.assertIn("\ndef run():\n", text)
+        text = text.replace("\nCLIENT_DEADLINE = 20 ", "\nCLIENT_DEADLINE = 2 ").replace("\ndef run():\n", "\ndef run():\n    time.sleep(30)\n")
+        import signal
+        with open(os.path.join(self.gdir, "hook.py"), "w") as f:
+            f.write(text)
+        shutil.copyfile(os.path.join(GUARD, "hook.sh"), os.path.join(self.gdir, "hook.sh"))
+        wt = tempfile.mkdtemp(); st = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, wt); self.addCleanup(shutil.rmtree, st)
+        subprocess.run(["git", "init", "-q", wt], check=True)
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        # the runtime may start the hook with SIGALRM ignored or blocked; the client must undo both
+        def inherited():
+            signal.signal(signal.SIGALRM, signal.SIG_IGN)
+            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
+        for rt, pre in (("agy", None), ("kimi", None), ("agy", inherited), ("kimi", inherited)):
             t = time.monotonic()
-            p = self.run_sh(rt, "acting", "import sys, time; sys.stdin.read(); time.sleep(30)\n", deadline=1)
-            self.assertLess(time.monotonic() - t, 8, rt)
+            p = subprocess.run([sys.executable, "-E", "-m", "lead.sandbox", "run", "--worktree", wt, "--state-dir", st,
+                                "--backend", "sandbox-exec", "--own-signals", "--read", self.gdir,
+                                "--env", f"BW_GUARD_DIR={self.gdir}", "--env", "BW_GUARD_MODE=acting", "--",
+                                "/bin/sh", os.path.join(self.gdir, "hook.sh"), rt],
+                               input=b"{}", capture_output=True, cwd=root, timeout=25, preexec_fn=pre)
+            self.assertLess(time.monotonic() - t, 10, rt)
+            # 142 = 128 + SIGALRM: the client ended at its deadline, not on an earlier failure
+            why = "guard unavailable: the guard client exited 142 without an answer"
             if rt == "agy":
-                self.assertEqual(json.loads(p.stdout)["decision"], "deny")
+                self.assertEqual(p.returncode, 0)
+                self.assertEqual(json.loads(p.stdout), {"decision": "deny", "reason": why})
             else:
                 self.assertEqual(p.returncode, 2)
+                self.assertIn(why, p.stderr.decode())
 
     def test_the_client_reads_the_payload(self):
         p = self.run_sh("agy", "acting", "import sys; d = sys.stdin.read(); print('{\"decision\": \"deny\", \"reason\": \"%s\"}' % d.strip())\n",
