@@ -41,6 +41,6 @@ A session record. The owning docs (`docs/leads.md`, `CHANGELOG.md`) win where th
   - Seats: astra, opus, fable, flash, and neon pass. The kimi seat failed in its CLI before the model ran; Kimi's plan was capped until 03:27.
   - Leads: `bw sandbox verify` passes for agy, codex, and pi. Kimi was inconclusive (zero OS denials, "the model declined twice"), during the same cap.
   - Guard: `bw guard verify` passes for agy and pi.
-  - The three kimi checks (sandbox, guard, seat) are queued to run after the cap resets. If one still fails, run it again by hand: `bw sandbox verify kimi`, `bw guard verify kimi`, `bw seat verify kimi`.
+  - Kimi, after its cap reset (03:30 to 03:55): `bw sandbox verify`, `bw guard verify`, and `bw seat verify` pass. Every seat, lead, and guard check now passes.
 - Ask `4f53c726` (tensorgroup-site) still waits for Billy. Do not run `bw inbox close --stale` until xe answers it.
 - The Phase D part 2 decision (rule shadow, reset, or scoped) still waits for Billy.
