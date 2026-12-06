@@ -54,8 +54,11 @@ text** (not on the segments after the guard's own processing):
 - the call's rules decision is `gray:unknown-command`. `gray:git-subcommand` is not learnable: an
   unknown git subcommand can be an alias, and a `!` alias runs a shell command.
 
-For matching, the call's cwd must also be inside the worktree and not in a nested repo
-(`env.nested`).
+A rule also binds the **project** and the **cwd relative to the worktree** of its evidence: one
+profile can span projects, and a relative path means another file in another cwd. Phase D logs
+`cwd_rel` (the cwd relative to the worktree, or `null` outside it) on each new row; a row without it
+is not evidence. For matching, the live cwd must be inside the worktree, not in a nested repo
+(`env.nested`), and equal to the rule's `cwd_rel`, in the rule's project.
 
 v1 helps pi and Kimi leads. An agy shell call arrives as `cd <dir> && cmd`, which is two segments, so
 no agy call is eligible in v1.
@@ -98,7 +101,7 @@ it arrives after the rejection.
 
 ```json
 {"type": "rule", "v": 1, "id": "<12 hex>", "action": "accept" | "reject" | "forget",
- "argv": ["gh", "pr", "view", "12", "--json", "title"],
+ "argv": ["swiftlint", "lint", "--strict"], "project": "<project id>", "cwd_rel": ".",
  "key": ["<profile>", "<runtime>"], "evidence": ["<decision id>", "..."], "ts": 0}
 ```
 
@@ -111,15 +114,18 @@ A lead must not be able to plant a `rule` event:
 
 - Phase D adds last-position write denies in `lead_grants` on each guard state file and on
   `guard.jsonl.lock`, as for `state/seats`, before the rename-node loop.
-- A `rule` event written before Phase D was never trusted. So `record.load()` uses learned rules only
-  when the state dir is outside every write grant that `lead_grants` would give a configured project.
-  When the state dir is inside one, bw refuses learned rules and says why.
+- A `rule` event written before Phase D was never trusted. So the runner and `bw guard review` use
+  learned rules only when the state dir is outside every write grant that `lead_grants` would give a
+  configured project (`record.load()` has no config, so the check is not there). When the state dir is
+  inside one, bw refuses learned rules and says why.
 
 ## The evidence key
 
-`rules_version()` stays a hash of the deciding code. A new part, `learned`, joins `record.EVIDENCE_KEY`
-and `gate.current_key`: `"<generation>:<digest of the vectors in force>"` for the key, or `None` when
-the key has no `rule` events. With `None`, a row written before Phase D keeps its key.
+`rules_version()` stays a hash of the deciding code. A new part, `learned`, joins the evidence key in
+`record.evidence_key` and `gate.current_key`: `"<generation>:<digest of the rules in force>"`. While a
+key has no `rule` events, the part is left out and the key stays the six-part tuple it is today. So the
+upgrade changes no key: a decision row written before Phase D, and an acting entry in
+`guard-mode.json` or the offer file, still match (a test pins an entry written by the old code).
 
 - Accept and forget change the generation, so they reset the promotion evidence (constraint 3). The
   generation only goes up, so forgetting the only rule does not bring back the evidence from before
@@ -143,8 +149,12 @@ The runner loads the learned snapshot (the vectors in force and the generation) 
 lock, and passes the same snapshot to `gate.decide` and to the broker's `RuleContext`. `decide` stays
 pure. If the generation changed between the gate and the broker start, the session runs in shadow.
 
-During a session, the broker re-reads the log when its size or mtime changes, and only removes
-rules: a forget or a revocation stops a learned rule at once. It never adds a rule mid-session.
+During a session, the broker checks for removals before it lifts a call: it reads only the log tail
+from its last offset (its own appends move the size on every call, so a full re-read would cost each
+call), and only removes rules. A forget or a revocation stops a learned rule at once. It never adds a
+rule mid-session. A row keeps the session's `learned` part after a removal: fewer rules in force only
+sends more calls to the judge, so the evidence under that key stays honest. A test runs the tail read
+against a large log inside the client deadline.
 
 ## Matching
 
@@ -173,18 +183,20 @@ exact vectors this matcher pass is what a replay would show.
 `allow:learned` decisions get their own review pool, with at least one pick in each review while
 any is unmarked. A wrong mark on an `allow:learned` decision, or a later wrong mark (also by
 `--remark`) on any decision with a learned vector, revokes that rule. The revocation comes from the
-mark itself, so it holds even when no `forget` event is written. The gate treats it as a false allow:
-the cooldown applies, not only the key change. A vector revoked by a wrong mark is not suggested again.
+mark itself, so it holds even when no `forget` event is written. The revocation raises the generation,
+so the key changes; `_trigger` then checks the false allows under the **stored** key before it reports
+"the evidence key changed", so the false-allow cooldown applies. This applies to every key change, not
+only to Phase D. A test pins empty → accept → wrong mark on `allow:learned` → next start. A vector revoked by a wrong mark is not suggested again.
 
 ## The user's steps
 
 `bw guard review`, after the marks:
 
 ```
-Suggested rule 1 of 2 for product/pi
-  gh pr view 12 --json title
+Suggested rule 1 of 2 for product/pi (project app, cwd .)
+  swiftlint lint --strict
   from 4 sampled judge allows marked right, 3 sessions, none stopped or marked wrong:
-    a1b2c3d4e5f6  2026-12-04  gh pr view 12 --json title
+    a1b2c3d4e5f6  2026-12-04  swiftlint lint --strict
     ...
   Accept: this exact call runs without a judge call. The evidence for product/pi resets: the guard
   goes back to shadow, where it stops nothing above the OS sandbox, until the gate passes again.
@@ -195,8 +207,9 @@ Each argument is shown with `shlex.quote`, then through `safe()`, which also esc
 in Unicode category `Cf` (bidi overrides, zero-width characters).
 
 - `bw guard learned` lists the rules in force per key, with their generation.
-- `bw guard learned --candidates` is read-only: it lists the vectors that would be suggested, and the
-  groups of near-identical vectors that differ in one argument. It works with no rules and no marks,
+- `bw guard learned --candidates` is read-only: it lists the vectors that would be suggested, the
+  groups of near-identical vectors that differ in one argument, and a count of the refused calls by
+  reason (so real data shows what the refused set and the eligibility rules leave out). It works with no rules and no marks,
   and it is the data for any slot later.
 - `bw guard forget <id>` removes a rule (a `forget` event; the generation goes up).
 
@@ -205,6 +218,20 @@ in Unicode category `Cf` (bidi overrides, zero-width characters).
 On 2026-12-05 the author's own state holds no guard log: zero decisions, zero marks, so zero evidence.
 Phase D learns nothing until guarded leads have run and been reviewed. That is why v1 is small, and why
 the candidates report ships with it.
+
+## Delivery
+
+Two pull requests:
+
+1. **Data first, no change to any decision:** the `judge_attempts` and `cwd_rel` row fields, the write
+   denies on the guard files and the lock, `rule` event validation, the state-dir check, and
+   `bw guard learned --candidates`. Rows without the new fields are not evidence, so this ships first
+   and starts to gather data.
+2. **Learned rules:** the lift, the `learned` key part, the snapshot, the accept flow and check, the
+   review pool, revocation, and the gate change. The fuzz invariant is written first.
+
+The write denies change `lead_grants`, which resets the containment passes for every lead; the guard
+code change resets the guard passes. Each pull request is attacked after its last commit.
 
 ## Tests
 
