@@ -10,7 +10,9 @@ and outcomes into their decisions (an outcome replaces `outcome` and keeps the f
 """
 import hashlib
 import json
+import math
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "metrics"))
@@ -51,8 +53,40 @@ def load(state_dir):
             d.setdefault("outcome_first", d.get("outcome"))
             d["outcome"] = o.get("outcome")
     errors = [e for e in events if e["type"] == "error"]
+    rules = []
+    for e in (e for e in events if e["type"] == "rule"):
+        why = valid_rule(e)
+        if why is None:
+            rules.append(e)
+        else:  # the id is unchecked log text: repr escapes control characters
+            warnings.append("rule event %s: %s" % (repr(e.get("id"))[:40], why))
     return {"decisions": decisions, "marks": marks, "orphan_marks": orphans, "orphan_outcomes": orphan_outcomes,
-            "errors": errors, "warnings": warnings}
+            "errors": errors, "warnings": warnings, "rules": rules}
+
+
+_RULE_ID = re.compile(r"^[0-9a-f]{12}$")
+
+
+def _strs(v, n=None):
+    return isinstance(v, list) and all(isinstance(x, str) for x in v) and (n is None or len(v) == n)
+
+
+def valid_rule(e):
+    """None when `e` is a well-formed learned-rule event (guard learned rules, the design's "Where it
+    lives"), else a one-line reason. Part 2's writers pass a numeric `ts`."""
+    checks = (
+        (e.get("type") == "rule", "type is not rule"),
+        (type(e.get("v")) is int and e.get("v") == 1, "v is not 1"),
+        (isinstance(e.get("id"), str) and bool(_RULE_ID.match(e.get("id"))), "id is not 12 hex"),
+        (e.get("action") in ("accept", "reject", "forget"), "unknown action"),
+        (_strs(e.get("argv")) and bool(e.get("argv")), "argv is not a non-empty list of strings"),
+        (isinstance(e.get("project"), str), "project is not a string"),
+        (isinstance(e.get("cwd_rel"), str), "cwd_rel is not a string"),
+        (_strs(e.get("key"), 2), "key is not two strings"),
+        (_strs(e.get("evidence")), "evidence is not a list of strings"),
+        (type(e.get("ts")) in (int, float) and math.isfinite(e.get("ts")), "ts is not a finite number"),
+    )
+    return next((why for ok, why in checks if not ok), None)
 
 
 def policy_digest(protected_branches, deploy_commands):
