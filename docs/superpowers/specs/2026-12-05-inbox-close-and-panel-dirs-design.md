@@ -32,7 +32,8 @@ The change:
 3. **A lead run that ends cleanly closes its asks.** When `bw lead` ends with reason `exit` **and the
    lead process exit status is 0**, bw withdraws the open asks that sessions of this `run()` call
    ingested (the ids of every session in the run, so asks handed over at a switch are included). The
-   record has `"from": "bw"`, `"by": "session-end"`, and the reason "its lead ended". bw prints one line:
+   record has `"from": "bw"`, `"cause": "lead-ended"`, and the reason "its lead ended" (`by` already
+   holds a lead's name on lead withdraws). bw prints one line:
    `bw: closed N open ask(s) of this lead — bw inbox --all shows them; bw answer <id> still works`.
    - Any other exit status, a signal, or a bw failure path closes nothing.
    - A switch closes nothing: the handoff carries the asks to the next lead.

@@ -14,7 +14,7 @@
 
 - Python 3.9+ standard library only. Tests: `python3 -m unittest discover -s tests -v`.
 - Commits: lowercase summary with `feat:`/`fix:`/`test:`/`docs:`.
-- Same-commit rules: CHANGELOG `[Unreleased]` for a new command, output, or config key; regenerate the usage map (`python3 docs/usage-map/generate.py`) for a `bw` command or module change; `docs/leads.md` date line when its text changes.
+- Same-commit rules: CHANGELOG `[Unreleased]` for a new command, output, or config key; regenerate the usage map (`python3 docs/usage-map/generate.py`) for a `bw` command or module change; `docs/leads.md` date line when its text changes. Each task commits its own CHANGELOG line, map, and doc text (Task 5 only checks and fills gaps).
 - Privacy check clean: `python3 tests/privacy_check.py`.
 - Lead-written text printed by bw goes through `lead.guard.review.safe`.
 - Do not weaken any existing test.
@@ -118,3 +118,37 @@
 - [ ] Update the docs.
 - [ ] Run `python3 docs/usage-map/generate.py`, `python3 tests/privacy_check.py`, and `python3 -m unittest discover -s tests`; expect OK and a clean privacy check.
 - [ ] Commit `docs: inbox close, clean-exit close, and task worktrees without origin`.
+
+## Revisions after the plan panel (binding; they override the task text above)
+
+Panel: astra, opus, flash, neon (standing in for kimi, capped). Every item below was checked against the code.
+
+**Task 1**
+- Tests go in `tests/test_config_v3.py`. Its two exact-match lines at :481-482 change on purpose to include `"close_on_exit": True` (a new default, not a weaker test).
+- Validate `inbox` as an object first (`inbox: must be an object` for `null`, `[]`), then the bool, then the int keys. `tests/test_fuzz_config.py` must stay green.
+- Add `"close_on_exit": true` to `balancewheel.example.json`. CHANGELOG line in this commit.
+
+**Task 2**
+- `withdraw_many` and `withdraw` get `cause=None`; the record holds `cause` only when given; the fold copies `cause` into `withdrawn`.
+- CLI output is looked up by `ask_id` (the withdraw record's `id` is the event's). A mixed call (one open id, one unknown) closes the open one, prints a line for each, and exits 0. `--stale` with `stale_hours` 0 prints `bw: stale_hours is 0: no ask counts as stale` and exits 0. The stale hours come from `config["inbox"]["stale_hours"]`.
+- `bw inbox close` does not run the global `expire()` before it closes.
+- The hint in `cmd_answer` checks `item.get("withdrawn")` (the status is already `answered` when it looks).
+- Race tests, both orders, deterministic: withdraw then answer gives status `answered`, the view holds the answer, and the hint prints; answer then close gives `[]` and the answer stands.
+- Usage map: add `"inbox"` to the subcommand parents in `docs/usage-map/generate.py`, give `bw inbox close` its own usage line with a description, update the `inbox` node's `usage` text in `docs/usage-map/infra.js`, and regenerate. README's everyday commands get `bw inbox close`. CHANGELOG line.
+
+**Task 3**
+- The close runs after the fallible exit steps (session end log, `lock.write({})`, `refresh()`, the rotation read), while bw still holds the worktree lock: just before `os.close(lock.fd)`. Wrap it in `except Exception` (as `taskworktree.on_exit`): a failure prints `bw: could not close this lead's asks (<Type>)` and changes nothing else.
+- Read the key as `(config.get("inbox") or {}).get("close_on_exit", True)`.
+- Print only when at least one ask closed: `bw: closed N open ask(s) of this lead — bw inbox --all shows them; bw answer <id> still works` with `ask`/`asks` by count and the literal `<id>`.
+- `tests/fixtures/fake_lead.py` gets an optional exit-status env var (`FAKE_EXIT_<n>`, default 0). The signal test uses `sleep` mode plus an ask file published by the test (as `tests/test_runner.py:864-872`), then kills the lead with SIGTERM's default action. Also test: a failure in the step before the close (patched) leaves the ask open; an ask already answered is not touched.
+- `docs/leads.md` says the close relies on the runtime exiting nonzero when it is killed. CHANGELOG line.
+
+**Task 4**
+- One reason channel: a new internal `_default(worktree, run) -> (ref | None, why | None)` where `why` is one of `COULD_NOT_CHECK` (git failed or timed out), `NO_DEFAULT` (an `origin` remote with no `origin/HEAD`), `NO_DEFAULT_DETACHED` ("no default branch: the main checkout has a detached HEAD"), `NO_DEFAULT_UNBORN` ("no default branch: the main checkout's branch has no commit"), `NO_DEFAULT_TASK` ("no default branch: the main checkout is on a bw task branch"). `_default_ref` keeps its `(ref, failed)` shape for existing callers. `make`, `start._default_short`, the sweep's `decide`, and `_actionable` use the reason.
+- "No `origin` remote" means `git remote` (via `_git`) succeeded and its lines do not include `origin`. A failed `git remote` is `COULD_NOT_CHECK`, never the fallback.
+- The local default must not be under `refs/heads/bw/` (`NO_DEFAULT_TASK`). Parse git's output by removing the final newline only (not `.strip()`).
+- `make` stores the local default ref in the entry as `base_ref` (optional key; validation accepts it only as a `refs/heads/` string). For an entry with `base_ref`, the sweep's merge target is that ref, not the main checkout's current branch. Test: make from `trunk`, switch the main checkout to `release` holding the task tip, sweep keeps the task.
+- `bw start`: with a local default, a **free** main checkout keeps today's flow (no question, the lead starts there). Only the held-lock menu offers `[Enter] start a second task in a new worktree (from <branch>)`. Every existing `StartCase` test stays as it is.
+- `no_local` gets a local-ref message: `no commit on <branch>`.
+- The GitHub-skip test uses an unmerged task branch and asserts `_origin_slug`/`_gh` are not called.
+- `docs/leads.md` "Where a lead works" and the start-menu reference change in this commit. CHANGELOG line.
