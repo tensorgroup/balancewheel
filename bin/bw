@@ -80,7 +80,8 @@
   bw guard review --remark <decision-id>          mark a marked decision again (correct a wrong mark)
   bw guard eval [--runtime pi] [--json]           replay a synthetic set of calls through the rules and the judge;
                                                   exit 0 pass, 1 fail, 75 incomplete
-  bw guard learned --candidates                   read-only: the exact calls marks would suggest as learned rules
+  bw guard learned [--candidates]                 the learned rules and their state (shadow n/3, acting, revoked,
+                                                  forgotten); --candidates: the exact calls marks would suggest
   bw guard forget <rule-id>                       remove a learned rule (shadow or acting)
 """
 import argparse
@@ -580,12 +581,12 @@ def cmd_guard_verify(a, config, state):
 
 
 def cmd_guard_learned(a, config, state):
-    if not a.candidates:
-        print("bw: learned rules arrive in a later version; use --candidates", file=sys.stderr)
-        return 2
     loaded = guard_record.load(state)
     for w in loaded["warnings"]:
         print(safe(f"bw: guard log: {w}"), file=sys.stderr)
+    if not a.candidates:
+        guard_learn.print_rules(guard_learn.rules_by_key(config, loaded, guard_gate.current_key), sys.stdout)
+        return 0
     # the key a session of each logged profile and runtime would write now; a profile no longer configured has none
     pairs = {(d.get("profile"), d.get("runtime")) for d in loaded["decisions"]
              if isinstance(d.get("profile"), str) and isinstance(d.get("runtime"), str)}

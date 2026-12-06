@@ -427,6 +427,10 @@ def status_lines(config, state_dir, now):
             elif entry.get("reason"):
                 head += f": {entry['reason']}"
             lines.append(safe(head))
+    from lead.guard import learn  # lazy: learn imports this module
+    for pname, c in sorted(learn.counts(learn.rules_by_key(config, record.load(state_dir), gate.current_key)).items()):
+        order = ("acting", "shadow", "revoked", "forgotten")
+        lines.append(safe(f"  learned rules for profile {pname}: " + ", ".join(f"{c[k]} {k}" for k in order if c.get(k))))
     pinned = any(m in ("auto", "acting") for m in ((config.get("guard") or {}).get("mode") or {}).values())
     if (lines or pinned) and not any_judge(config):
         lines.append("  no judge: gray calls are recorded as asks, nothing is stopped; the guard stays shadow "

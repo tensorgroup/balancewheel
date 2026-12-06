@@ -443,6 +443,42 @@ def forget(state, rid, now):
     return ev, (why[0] if why else None)
 
 
+def rules_by_key(config, loaded, current_key):
+    """[(key, [RuleState])] for each configured (profile, runtime) with an accept event, under the key a
+    session of it would write now (`current_key(config, profile, runtime)`)."""
+    pairs = sorted({tuple(r["key"]) for r in _as_loaded(loaded)["rules"] if r["action"] == "accept"})
+    out = []
+    for p, rt in pairs:
+        if p in (config.get("profiles") or {}):
+            key = current_key(config, p, rt)
+            out.append((key, sorted(fold(loaded, key).values(), key=lambda st: st.accept_seq)))
+    return out
+
+
+def print_rules(by_key, out):
+    if not by_key:
+        print("no learned rules (accept one in `bw guard review`; `bw guard learned --candidates` shows the "
+              "calls that marks would suggest)", file=out)
+        return
+    for key, states in by_key:
+        print(review.safe(f"{key[0]}/{key[1]}:"), file=out)
+        for st in states:
+            state = (f"shadow {st.own}/{OWN_MARKS} own marks, {st.sessions}/{OWN_SESSIONS} sessions"
+                     if st.state == "shadow" else st.state)
+            print(f"  {st.id}  {state}  {_argv_text(st.argv)}", file=out)
+            print(review.safe(f"      worktree {st.project}, cwd {st.cwd_rel}"), file=out)
+
+
+def counts(by_key):
+    """{profile: {state: n}} for `bw status`."""
+    out = {}
+    for key, states in by_key:
+        c = out.setdefault(key[0], {})
+        for st in states:
+            c[st.state] = c.get(st.state, 0) + 1
+    return out
+
+
 def _argv_text(argv):
     return review.safe(" ".join(shlex.quote(a) for a in argv))
 

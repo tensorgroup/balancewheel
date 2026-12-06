@@ -356,7 +356,9 @@ class CliTests(unittest.TestCase):
         r = self.bw("guard", "learned", "--candidates")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("no evidence yet", r.stdout)
-        self.assertEqual(self.bw("guard", "learned").returncode, 2)
+        r = self.bw("guard", "learned")  # part 2: no flag lists the rules (part 1 refused with exit 2)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no learned rules", r.stdout)
         from tests import test_guard_learn as tl
         from lead.guard import gate
         from lead.paths import load_config
@@ -373,6 +375,22 @@ class CliTests(unittest.TestCase):
         self.assertIn("\\u202elint", r.stdout)
         self.assertIn("cwd=a\\x1bb", r.stdout)
         self.assertNotIn("\x1b", r.stdout)
+
+    def test_guard_learned_lists_rules_and_status_counts_them(self):
+        from lead.paths import load_config
+        loaded = load_config(self.env["BALANCEWHEEL_CONFIG"])
+        prof = next(iter(loaded["profiles"]))
+        for rid, argv in (("0123456789ab", ["swiftlint", "lint"]), ("222222222222", ["frob"])):
+            record.append(self.state, {"type": "rule", "v": 1, "id": rid, "action": "accept", "argv": argv,
+                                       "project": "app", "cwd_rel": ".", "key": [prof, "pi"], "evidence": [], "ts": 1})
+        record.append(self.state, {"type": "rule", "v": 1, "id": "222222222222", "action": "forget", "argv": ["frob"],
+                                   "project": "app", "cwd_rel": ".", "key": [prof, "pi"], "evidence": [], "ts": 2})
+        r = self.bw("guard", "learned")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{prof}/pi:", r.stdout)
+        self.assertIn("0123456789ab  shadow 0/3 own marks, 0/2 sessions  swiftlint lint", r.stdout)
+        self.assertIn("222222222222  forgotten  frob", r.stdout)
+        self.assertIn(f"learned rules for profile {prof}: 1 shadow, 1 forgotten", self.bw("status").stdout)
 
     def test_guard_forget_and_review_list_never_suggest(self):
         r = self.bw("guard", "forget", "ffffffffffff")
