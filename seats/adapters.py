@@ -47,7 +47,14 @@ SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda 
 TOP_EFFORT = {"codex": "max", "pi": "xhigh", "kimi": "max"}
 # Seat-only code lists (R17): names under a runtime's config dir that load as code. A seat's grants
 # deny writes to them inside the seat home (R14); the seat key manifests them.
-CLAUDE_CODE = ["settings.json", "settings.local.json", "CLAUDE.md", "hooks", "agents", "commands", "plugins", "skills", ".mcp.json"]
+# `rules` load as instructions at the next session start, and `--safe-mode` does not name them, so a
+# planted rule would persist. `output-styles`, `workflows` (scripts that run as commands), and
+# `agent-memory` are off under `--safe-mode`; they are denied too, so a later flag change cannot open them.
+# Auto memory (`projects/<p>/memory/`) shares a dir with the session store, which must stay writable;
+# CLAUDE_HOME_ENV turns it off.
+CLAUDE_CODE = ["settings.json", "settings.local.json", "CLAUDE.md", "hooks", "agents", "commands", "plugins", "skills",
+               "rules", "output-styles", "workflows", "agent-memory", ".mcp.json"]
+CLAUDE_HOME_ENV = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 CODEX_CODE = ["config.toml", "AGENTS.md", "AGENTS.override.md", "prompts", "hooks.json", "skills", "rules"]
 # agy's names are relative to the seat's own gemini dir (see the agy section below). The last three of
 # the CLI dir are persistent memory that later sessions read as prompt text. `bin`, `builtin`, and
@@ -131,7 +138,8 @@ def _resume(new_argv, resume_argv):
 # are dirs, and the parent of each denied code file that the CLI would make at start. A CLI that tries
 # to create a missing one at start would fail on the deny (a parent node is write-denied as a literal).
 CODE_DIRS = {"codex": ["prompts", "skills", "rules"],
-             "claude-code": [".claude/hooks", ".claude/agents", ".claude/commands", ".claude/plugins", ".claude/skills"],
+             "claude-code": [".claude/hooks", ".claude/agents", ".claude/commands", ".claude/plugins", ".claude/skills",
+                             ".claude/rules", ".claude/output-styles", ".claude/workflows", ".claude/agent-memory"],
              "pi": ["extensions", "skills", "prompts", "themes"],
              "kimi": ["bin", "skills", "plugins", "hooks", "agents"],
              "agy": ["gemini/config", "gemini/skills", "gemini/policies", "gemini/antigravity-cli/extensions",
@@ -505,7 +513,7 @@ CLAUDE = SeatAdapter(
     answer=_claude_answer,
     errors=_claude_errors,
     grants=lambda seat, seat_home: _grants(seat_home, os.path.join(seat_home, ".claude"), CLAUDE_CODE, {}),
-    home_env=lambda seat_home: {},
+    home_env=lambda seat_home: dict(CLAUDE_HOME_ENV),
     credentials=lambda: [],
     hook_files=lambda seat_home: [os.path.join(seat_home, ".claude", n) for n in CLAUDE_CODE],
     project_code=_claude_project_code,

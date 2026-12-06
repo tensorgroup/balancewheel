@@ -39,6 +39,9 @@ RUNTIME_FILES = {
 # a file that a runtime reads in place of its target: the block there would not be read
 OVERRIDES = {"codex": "AGENTS.override.md", "pi": "AGENTS.override.md"}
 SIZE_WARN = 32 * 1024  # Codex stops reading instructions past 32 KiB (project_doc_max_bytes)
+# Anthropic's Claude Code memory docs: "target under 200 lines per CLAUDE.md file. Longer files consume
+# more context and reduce adherence." Every lead reads the whole block in every session.
+LINES_WARN = 200
 PREFIX = "bw setup instructions: "
 MARK = re.compile(r"^<!-- bw:instructions (begin|end)\b.*?$", re.M)
 BEGIN = re.compile(r"<!-- bw:instructions begin sha256=([0-9a-f]{64}) -->\r?$", re.M)
@@ -233,9 +236,14 @@ def sync(config, state, check=False, force=False, add=True, env=os.environ, now=
             say(f"{PREFIX}the source {source} holds a bw:instructions marker (it was a target); remove "
                 f"the block from it first, then run bw setup instructions")
             return 1
-        if not sized and len(text.encode("utf-8")) > SIZE_WARN:
+        if not sized:
             sized = True
-            say(f"{PREFIX}{source} is over 32 KiB; Codex reads only the first 32 KiB of its instructions")
+            if len(text.encode("utf-8")) > SIZE_WARN:
+                say(f"{PREFIX}{source} is over 32 KiB; Codex reads only the first 32 KiB of its instructions")
+            lines = len(text.splitlines())
+            if add and lines > LINES_WARN:
+                say(f"{PREFIX}{source} has {lines} lines; Anthropic suggests under {LINES_WARN}, because every "
+                    f"lead reads all of it in every session. Move procedures into skills.")
         over = OVERRIDES.get(rt)
         if over and os.path.exists(os.path.join(os.path.dirname(path), over)):
             say(f"{PREFIX}{rt}: {over} is next to {path}; {rt} reads it instead, so the block is not read")

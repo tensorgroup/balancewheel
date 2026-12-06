@@ -176,6 +176,29 @@ class Sync(Base):
         self.src.write_text("x" * (40 * 1024))
         self.assertEqual(ins.refresh(self.config, self.state, env=self.env, now=NOW), [])
 
+    def test_a_long_source_is_named_at_setup_and_not_at_start(self):
+        self.src.write_text("- a rule\n" * 201)
+        self.assertEqual(self.sync(), 0)
+        self.assertEqual(sum("201 lines" in s for s in self.said), 1, self.said)  # once, not per target
+        self.said.clear()
+        self.src.write_text("- a rule\n" * 202)
+        self.assertEqual(self.sync(add=False), 0)  # bw start refreshes quietly
+        self.assertFalse(any("lines;" in s for s in self.said), self.said)
+        self.said.clear()
+        self.src.write_text("- a rule\n" * 200)
+        self.sync()
+        self.assertFalse(any("lines;" in s for s in self.said), self.said)
+        self.said.clear()
+        self.src.write_text("- a rule\n" * 200 + "- no final newline")  # 201 lines
+        self.sync()
+        self.assertTrue(any("201 lines" in s for s in self.said), self.said)
+
+    def test_a_big_long_source_gets_both_warnings(self):
+        self.src.write_text(("x" * 200 + "\n") * 201)
+        self.sync()
+        self.assertTrue(any("32 KiB" in s for s in self.said), self.said)
+        self.assertTrue(any("201 lines" in s for s in self.said), self.said)
+
     def test_a_target_that_cannot_be_read_is_one_line(self):
         self.codex().mkdir(parents=True)  # a directory where the file should be
         self.assertEqual(self.sync(), 1)

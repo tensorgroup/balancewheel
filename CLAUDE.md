@@ -20,42 +20,15 @@ Python 3.9+ standard library only; no packages to install. Run the tests from th
 
 The suite includes seeded randomized tests (`tests/test_fuzz_*.py`). `BW_FUZZ_SEED=<n>` replays a
 run and `BW_FUZZ_ITERATIONS=<n>` sets its length (default 300). CI pins the seed to 20261127 on
-pull requests and runs a weekly job with a new seed and 5000 iterations. Run
-`python3 tests/privacy_check.py` before a commit; it keeps private terms only as SHA-256 digests
-(`--hash TERM` makes one). Maintainer skills for the docs, the privacy check, and the tests are in
+pull requests and runs a weekly job with a new seed and 5000 iterations.
+`python3 tests/privacy_check.py` keeps private terms only as SHA-256 digests (`--hash TERM` makes
+one). `python3 tests/hooks/install.py` installs a pre-commit hook that runs an installed copy of it on
+the index (`--index`: the committed blobs); CI runs it again. Maintainer skills for the docs, the privacy check, and the tests are in
 `.claude/skills/`; `skills/` holds the user skills.
 
-`metrics/` holds the config loader, the JSONL store (the only reader/appender), the roster
-watches, the logger CLI, the dashboard generator, and `summary.py` (the pure seat and lead
-numbers the dashboard and the cockpit share). `lead/` holds leads and rotation:
-project resolution, the pure rotation decision, per-plan quota (one snapshot per source, an
-arbiter that picks the windows and the pools apart) and caps, `bw sandbox`
-profiles and containment records, handoffs, task worktrees (`lead/taskworktree.py`: make, resume, sweep), the private homes of contained
-Codex and agy leads (`codexhome.py`, `agyhome.py`: one agy home per worktree, rebuilt at each start),
-runtime adapters, and the runner behind
-`bin/bw` (`bin/bw-statusline` records Claude quota). `cockpit/` is `bw cockpit`: a loopback-only,
-read-only server (`server.py`), its JSON views (`views.py`), and one vanilla-JS page (`page.html`). The starter is spread over `start.py`
-(`bw start`), `bgchecks.py` (the lead checks it does not wait for), `startview.py` (its summary for the lead, `start.md`), `updates.py` (tool versions and parallel updates), `locks.py` (per-runtime
-locks), `verify.py` (re-verification on a pool), `orca.py` and `sqlite_ro.py` (Orca presence,
-sealed-copy settings, and its quota snapshot), `probes.py` (OpenRouter's key endpoint and the
-refresh that runs the probes with one Orca read; agy awaits its shape), `improve.py` (`bw improve`, suggestions from how the user works), `inbox.py` (leads' asks
-as files, bw-owned `inbox.jsonl`, the answers-only view), `ccswitch.py` (`bw setup cc-switch` and the sealed-copy usage reader), `registry.py` (`bw registry`, the derived graph), `checks.py`, and `proc.py`
-(the one shell-out helper modules take as `run=`). `tests/attack/lead_containment.sh`
-attack-tests a lead runtime (spends model quota; not part of `unittest discover`).
-`lead/guard/` holds `bw guard`: the broker, the lexer and rules, the thin clients (`pi_guard.ts`;
-`hook.py` for agy and Kimi, run through `hook.sh`, which fails closed when `hook.py` dies), the evidence record, review, and verification; `tests/attack/guard_attack.sh` attacks it
-(also spends model quota). `seats/` holds `bw seat`: the adapters (`adapters.py`), the brief
-(`brief.py`), sessions and caps (`sessions.py`, `caps.py`), one run (`run.py`), verification
-state and the attack judge (`verify.py`, `judge.py`), a kimi seat's generated config (`kimiconf.py`),
-seeded files in a seat home (`seed.py`), a seat's own login (`login.py`), and the command line (`cli.py`);
-`tests/attack/seat_readonly.sh` attacks it (also spends model quota). `panel/` holds `bw panel`:
-the seat briefs (`templates/`, `render.py`), the worker that runs round 1 (`run.py`), merging
-and counts (`merge.py`), the record (`record.py`), state and the lead's view (`state.py`), request
-files (`channel.py`), the service with its watchdog (`service.py`), and the command line (`cli.py`);
-`packs/` holds `bw pack export` (`export.py`). `bin/bw-panel-wait` is the wait helper a lead runs, and `lead/protocol/panel.md` is the lead's
-instruction text. `bw` must run from a checkout no lead edits. `tests/fixtures/` are synthetic — keep
-them that way (privacy firewall). Commits use a lowercase summary with a `feat:`/`fix:`/
-`test:`/`docs:` prefix.
+`AGENTS.md` holds the module map (what each file in `metrics/`, `lead/`, `cockpit/`, `seats/`,
+`panel/`, `packs/`, `bin/`, and `claude/` owns). Read it before you change code. `bw` must run from a checkout
+no lead edits. Commits use a lowercase summary with a `feat:`/`fix:`/`test:`/`docs:` prefix.
 
 Sibling project: [OpenEscapement](https://github.com/tensorgroup/openescapement)
 (esc). Division of labor: balancewheel is the collaboration pattern that *generates and
@@ -81,16 +54,15 @@ OpenEscapement" section owns the install order and the reconcile rule.
   Quick start and the everyday commands, and links here.
 - `docs/start/` — the public, interactive guide linked from the README (GitHub Pages): a panel
   you can step through, the Quick start with real `bw` output, rotation, and the scoreboard.
-  Hand-written and self-contained. **Its terminal output is copied from real runs; update it
-  (and the README's Quick start) in the same commit as any change to what those commands print.**
-  `preview.png` is a screenshot of its panel section.
+  Hand-written and self-contained; its terminal output is copied from real runs
+  (`.claude/rules/quick-start-output.md`).
 - `docs/architecture.md` — the design write-up: problem, three-peers/one-moderator
   topology, the panel protocol, the metrics loop, the knowledge layer, lessons learned.
 - `docs/reference-implementation.md` — the working example with tools, versions, and
   models named. It is a *rebuild guide* (the settings that took debugging, the traps,
   a verification checklist), deliberately **not** a dump of the private setup.
-- `docs/stack.md` — every tool used, planned, retired, or evaluated, and why; update it in
-  the same commit as any change of tool.
+- `docs/stack.md` — every tool used, planned, retired, or evaluated, and why
+  (`.claude/rules/stack.md`).
 - `docs/orca.md` — Orca, an optional canvas: what it does versus what
   balancewheel does, what we stopped building because of it, the spike's findings, and the
   integration rules `bw` and setup enforce.
@@ -98,23 +70,24 @@ OpenEscapement" section owns the install order and the reconcile rule.
   directory shape (`seats/`, `panel/`, `metrics/`, `packs/`), and non-goals.
 - `docs/usage-map/` — the public, interactive usage map linked from the README (served by
   GitHub Pages from `/docs`): who takes part, their journeys, and the parts each step
-  touches. `infra.js` is hand-written; `data.generated.js` is generated and committed.
-  **Regenerate it in the same commit as any change to a `bw` command, a module (`lead/`,
-  `lead/guard/`, `metrics/`, `cockpit/`), a runtime adapter, `balancewheel.example.json`,
-  the config keys, or `setup/paths.txt`:** run `python3 docs/usage-map/generate.py` and
-  commit the result. Update `infra.js` in the same commit when a journey or a planned item
-  changes or ships.
+  touches. `infra.js` is hand-written; `data.generated.js` is generated and committed
+  (`.claude/rules/usage-map.md` says when).
 - `CHANGELOG.md` — what each tagged version pins and what moved between versions. A version
   here is a contract (config and log schemas, `setup/paths.txt`, the user skills), not a
   download: there is nothing to install, so semver applies to those interfaces, not to the
-  prose. Add to `[Unreleased]` in the same commit as any change that moves one of them.
+  prose (`.claude/rules/changelog.md`).
 - `docs/handoffs/YYYY-MM-DD-topic.md` — a session record: what changed and why, the
   issues that cost time, what was deliberately left alone, and where to pick up. Point-in-time
   by nature, so it is never the source of truth — when a handoff and an owning doc disagree,
   the owning doc wins.
 
-Docs are dated in their preamble ("Written 2026-08-26 …") and reference specific
-tool versions; when updating one, update the date and note what changed since.
+## Same-commit rules
+
+The rules that say "update X in the same commit as Y" are in `.claude/rules/`. Each one has a
+`paths:` list, and Claude Code loads it when it reads or edits a matching file. They cover the usage
+map, the real output in the Quick start, the CHANGELOG, doc dates, `docs/stack.md`, synthetic
+fixtures, and containment attacks. Other agents read them by hand: `AGENTS.md` says so.
+Before a commit, check each rule whose paths match a file you changed.
 
 ## The design in one paragraph
 

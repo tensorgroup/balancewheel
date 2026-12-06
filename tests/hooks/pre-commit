@@ -1,0 +1,23 @@
+#!/bin/sh
+# pre-commit (and pre-merge-commit): run the privacy check on the index, the bytes the commit records.
+#
+# Install once per clone (linked worktrees share it), from a checkout you have reviewed:
+#   python3 tests/hooks/install.py
+# The installer copies this hook and tests/privacy_check.py into the git dir's hooks/ folder. A
+# contained lead cannot write that folder (lead/sandbox.py), so the hook runs the reviewed copy of the
+# checker and reads the staged files only as data. Run the installer again after either file changes.
+set -eu
+checker="$(cd "$(dirname "$0")" && pwd)/bw-privacy-check.py"
+if [ ! -f "$checker" ] || [ -L "$checker" ]; then
+    echo "pre-commit: $checker is missing; run python3 tests/hooks/install.py. Refusing the commit." >&2
+    exit 1
+fi
+staged=$(git rev-parse -q --verify ":tests/privacy_check.py" 2>/dev/null || true)
+if [ -n "$staged" ] && [ "$staged" != "$(git hash-object "$checker")" ]; then
+    echo "pre-commit: the staged tests/privacy_check.py differs from the installed copy. The hook runs the installed copy. Review the change, then run python3 tests/hooks/install.py." >&2
+fi
+if python3 -I "$checker" --index; then
+    exit 0
+fi
+echo "pre-commit: the privacy check failed on the staged files. Fix each hit (the bw-privacy-check skill), then commit again." >&2
+exit 1

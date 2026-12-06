@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard.
+*Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard; `bw setup instructions` names a source over 200 lines ("One set of instructions
+for every lead").
 Updated 2026-12-01 (latest): `bw start` updates bw from the last background fetch and reads tool
 versions at the same time, so it no longer waits for the network or for each version in turn.
 Updated 2026-12-01 (later): Codex bypass leads under `bw sandbox` ("Codex bypass leads").
@@ -853,7 +854,9 @@ After that, `bw start` refreshes a block whose source changed, and adds no new b
 edited by hand is reported and left alone; edit the source instead, or run `--force` (it backs up the file
 first). A broken or repeated marker is never written, with `--force` either. `--check` writes nothing and
 exits 1 on drift. A runtime whose file has no block is not mentioned at `bw start`. Codex and pi read an `AGENTS.override.md` instead of `AGENTS.md` when it is there; bw names
-it. Codex reads only the first 32 KiB of its instructions; bw warns above that.
+it. Codex reads only the first 32 KiB of its instructions; bw warns above that. `bw setup instructions`
+also names a source over 200 lines, the size Anthropic's Claude Code docs suggest for a `CLAUDE.md`:
+every lead reads the whole block in every session, so a procedure belongs in a skill.
 
 Config (schema 3, optional):
 
