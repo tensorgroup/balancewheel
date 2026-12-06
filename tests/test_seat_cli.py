@@ -87,6 +87,19 @@ class Cli(unittest.TestCase):
         self.assertEqual(rs.call_args.args[2:4], ("astra", "p"))
         self.assertEqual(code, RESULT.exit_code)
 
+    def test_read_expands_a_bare_dir_and_keeps_a_pair(self):  # code panel 2026-12-05
+        real = os.path.realpath(self.state)
+        link = os.path.join(os.path.dirname(real), "read-link")
+        os.symlink(real, link)
+        self.addCleanup(os.unlink, link)
+        with mock.patch("seats.run.run_seat", return_value=RESULT) as rs, \
+                mock.patch.object(os, "getcwd", return_value=os.path.dirname(real)):
+            cli.main(["astra", "--read", link, "--read", "/a=/a/.git", "p"], self.config, self.state,
+                     out=io.StringIO(), err=io.StringIO())
+        self.assertEqual(rs.call_args.kwargs["reads"], [(real, None), ("/a", "/a/.git")])
+        code, _, err = self.main(["astra", "--read", "", "p"])
+        self.assertEqual((code, err), (2, "bw seat: --read takes a directory\n"))  # one prefix
+
     def test_resume_and_session_flags(self):
         with mock.patch("seats.run.run_seat", return_value=RESULT) as rs:
             cli.main(["astra", "-r", "p"], self.config, self.state, out=io.StringIO(), err=io.StringIO())

@@ -247,6 +247,7 @@ def _normalise_panel(e):
         "disputes": list(e.get("disputes") or []),
         "notes": e.get("notes", ""),
         "moderator": e.get("moderator") if isinstance(e.get("moderator"), dict) else None,
+        "reads": [p for p in e["reads"] if isinstance(p, str)] if isinstance(e.get("reads"), list) else [],
         "amendments": [],
     }
 

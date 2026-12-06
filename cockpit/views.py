@@ -9,6 +9,7 @@ from datetime import datetime
 
 from lead import paths  # noqa: F401  (puts metrics/ on sys.path)
 from lead import ccswitch, inbox, proc, registry, status
+from panel import progress
 import store  # noqa: E402
 import summary  # noqa: E402
 
@@ -120,7 +121,8 @@ def build(config, state, now_fn=time.time, run=proc.run) -> dict:
         data = _load(config)
         f = status.worktree_facts(state)  # local reads only: no Orca or cc-switch check per request
         return {"generated_at": t, "plans": _plans(config, state, t), "worktrees": _worktrees(f),
-                "inbox_readable": f["inbox"] is not None, "watches": summary.watches(data)}
+                "inbox_readable": f["inbox"] is not None, "watches": summary.watches(data),
+                "panels": progress.escaped(progress.rows(state, t))}
 
     def graph():
         try:

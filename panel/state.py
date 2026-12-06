@@ -34,7 +34,7 @@ MAX_PANEL_BYTES = 4 * 1024 * 1024
 LOGGED_MARK = "logged"  # an empty file in a logged panel's work dir
 # The panel.json fields a caller may set at create; the others are bw's and start empty.
 INPUT_KEYS = ("worktree", "profile", "checkpoint", "target", "focus", "stakes", "paths", "tier", "roster",
-              "originals", "fallbacks", "created", "session_id", "lead", "seats")
+              "originals", "fallbacks", "created", "session_id", "lead", "seats", "reads", "reads_from_lead")
 
 
 def check_key(key) -> str:

@@ -221,6 +221,9 @@ def validate_panel(rec, config, force, panel_id=None):
     for extra in (force_note, mismatch_note):
         if extra:
             notes = (notes + " | " if notes else "") + extra
+    rd = rec.get("reads")
+    if rd is not None and (not isinstance(rd, list) or not all(isinstance(p, str) for p in rd)):
+        _fail("reads must be a list of paths")
     mod = rec.get("moderator")
     if mod is not None:
         if not isinstance(mod, dict) or not all(isinstance(mod.get(k), str) and mod.get(k) for k in ("lead", "runtime", "model")) \

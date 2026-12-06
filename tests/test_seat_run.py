@@ -252,7 +252,7 @@ class SeatRun(unittest.TestCase):
         with mock.patch("seats.brief.build", wraps=brief.build) as b:
             r = self.seat(target=sub, brief=True)
         self.assertTrue(r.ok)
-        b.assert_called_once_with(self.state, self.wt)
+        b.assert_called_once_with(self.state, self.wt, reads=[])
         self.assertEqual((self.fake.cwd, r.dir), (self.wt, self.wt))
 
     def test_brief_never_on_argv(self):
@@ -803,6 +803,33 @@ class SeatRun(unittest.TestCase):
         os.makedirs(d)
         r = self.seat(target=d)
         self.assertEqual((r.exit_code, r.reason), (75, "refused: not a git worktree"))
+
+    def read_repo(self):
+        d = os.path.join(os.path.realpath(self.tmp.name), "code", "other")
+        os.makedirs(d)
+        for a in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"]):
+            subprocess.run(["git", "-C", d, *a], check=True, capture_output=True)
+        return d
+
+    def test_a_read_dir_reaches_the_grant_read_only(self):
+        d = self.read_repo()
+        seen = []
+        real = grants.seat_grants
+
+        def spy(*a, **kw):
+            seen.append(kw.get("reads"))
+            return real(*a, **kw)
+        with mock.patch.object(grants, "seat_grants", spy):
+            r = self.seat(reads=[(d, os.path.join(d, ".git"))])
+        self.assertTrue(r.ok, r.reason)
+        self.assertEqual(seen, [[{"worktree": d, "common_dir": os.path.join(d, ".git")}]])
+
+    def test_a_read_dir_that_changed_is_refused_before_the_run(self):
+        d = self.read_repo()
+        r = self.seat(reads=[(d, os.path.join(self.tmp.name, "elsewhere"))])
+        self.assertEqual(r.exit_code, 75)
+        self.assertIn("refused: a read dir changed since it was checked", r.reason)
+        self.assertIsNone(self.fake.argv)  # the seat CLI never ran
 
     def test_timeout(self):
         self.fake.queue("codex", Result(124, "", "", True))

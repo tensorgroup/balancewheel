@@ -26,9 +26,10 @@ from lead.paths import ConfigError, load_config, read_json
 from lead.runs import LEAD_SESSION
 from metrics.config import SEAT_NAME
 from panel import merge, render, roster
+from panel import reads as preads
 from panel import state as pstate
 from seats import brief as seat_brief
-from seats import verify
+from seats import readdirs, verify
 
 ROOT = paths.ROOT
 POLL_S = 0.5
@@ -70,7 +71,7 @@ def seat_cmd() -> list:
 
 
 def seat_argv(seat, prompt, *, worktree, out, result, brief_file=None, session=None, deep=False, panel_id=None,
-              lead_session=None, label=None, stand_in_for=None) -> list:
+              lead_session=None, label=None, stand_in_for=None, reads=()) -> list:
     """One `bw seat` run. The prompt comes last, after `--`, so a prompt that starts with `-` is no option.
     The run-row fields (`--panel`, `--lead-session`, `--label`, `--stand-in-for`) go in only when valid."""
     argv = seat_cmd() + [seat, "--no-fallback", "-d", worktree, "--out", out, "--result", result]
@@ -85,6 +86,8 @@ def seat_argv(seat, prompt, *, worktree, out, result, brief_file=None, session=N
                                ("--label", label, str.strip), ("--stand-in-for", stand_in_for, SEAT_NAME.fullmatch)):
         if isinstance(value, str) and valid(value):
             argv += [flag, value]
+    for r in reads or ():  # each checked read dir with its common dir: `bw seat` checks the pair again
+        argv += ["--read", readdirs.arg(r)]
     return argv + ["--", prompt]
 
 
@@ -208,7 +211,11 @@ class _Worker:
             stop = self.stop_reason()
         except BaseException:
             stop = _stop["why"]
-        return stop or ("stopped" if isinstance(exc, Stopped) else type(exc).__name__)
+        if stop:
+            return stop
+        if isinstance(exc, ReadsRefused):  # its text is bw's own, escaped (panel.reads.recheck)
+            return str(exc)[:REASON_CHARS]
+        return "stopped" if isinstance(exc, Stopped) else type(exc).__name__
 
     def check_stop(self) -> None:
         if _stop["why"]:
@@ -394,12 +401,14 @@ def _round(w, runs, seats, brief_path, worktree, tier, panel) -> list:
         w.check_stop()
         launched = False
         while queue and len(w.live) < max_parallel:
+            _reads_ok(w.state, panel)  # at each launch: a dir taken off the list or changed stops the round
             name = queue.pop(0)
             out, result = os.path.join(seat_dir, f"{name}.md.part"), os.path.join(results, f"{name}-1.json")
             w.launch(name, seat_argv(name, render.ROUND1_PROMPT, worktree=worktree, out=out, result=result,
                                      brief_file=brief_path, deep=tier == "deep", panel_id=w.pid,
                                      lead_session=panel.get("session_id"), label=f"{panel['checkpoint']} round 1",
-                                     stand_in_for=seats[name].get("stand_in_for")), out, result)
+                                     stand_in_for=seats[name].get("stand_in_for"), reads=panel.get("reads") or []),
+                     out, result)
             seats[name]["status"] = "running"
             launched = True
         if launched:
@@ -504,6 +513,17 @@ def _mark_failed(w, seats, why) -> dict:
     return _bare_doc({"id": w.pid}, seats, absent, True, [], why)
 
 
+class ReadsRefused(ValueError):
+    """A stored read dir no longer passes: the round stops with this reason."""
+
+
+def _reads_ok(state, panel) -> None:
+    """Raise ReadsRefused when a stored read dir no longer passes (panel.reads.recheck)."""
+    why = preads.recheck(state, panel)
+    if why:
+        raise ReadsRefused(f"read dir: {why}")
+
+
 def round1(config, state, key, pid, now=time.time) -> dict:
     """Run round 1 of this panel and return its findings.json document (Task 8, steps 1-6)."""
     w = _Worker(config, state, key, pid, now)
@@ -523,7 +543,9 @@ def round1(config, state, key, pid, now=time.time) -> dict:
         try:
             tier, worktree = panel.get("tier"), panel["worktree"]
             pstate.ensure_dir(state, w.work)
-            with open(seat_brief.build(state, worktree, panel.get("paths") or []), encoding="utf-8") as f:
+            _reads_ok(state, panel)  # before any git runs in a read dir (the brief's)
+            with open(seat_brief.build(state, worktree, panel.get("paths") or [], reads=panel.get("reads") or []),
+                      encoding="utf-8") as f:
                 seat_text = f.read()
             brief_path = os.path.join(w.work, "brief.md")
             _write_text(brief_path, render.brief(panel["checkpoint"], panel["target"], panel.get("focus"), seat_text))
@@ -589,12 +611,16 @@ def ask(config, state, key, pid, ask_id, now=time.time) -> dict:
             if not session or not isinstance(seat, str):
                 return _set_ask(w, ask_id, state="failed", reason="error: no round-1 session")
             # The answer streams to a .part file, published only when the ask is done (g18).
+            why = preads.recheck(state, panel)
+            if why:
+                return _set_ask(w, ask_id, state="failed", reason=f"error: read dir: {why}")
             answer = os.path.join(pstate.ensure_dir(state, os.path.join(w.view, "asks")), f"{ask_id}.md")
             out = answer + ".part"
             result = os.path.join(pstate.ensure_dir(state, os.path.join(w.work, "results")), f"ask-{ask_id}.json")
             w.launch(seat, seat_argv(seat, render.ASK_FRAME.format(claim=claim), worktree=panel["worktree"], out=out,
                                      result=result, session=session, deep=panel.get("tier") == "deep", panel_id=pid,
-                                     lead_session=panel.get("session_id"), label=f"ask {ask_id}"), out, result)
+                                     lead_session=panel.get("session_id"), label=f"ask {ask_id}",
+                                     reads=panel.get("reads") or []), out, result)
             w.sync()
             proc = w.live[seat][0]
             while proc.poll() is None:

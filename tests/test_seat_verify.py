@@ -95,7 +95,7 @@ class SeatVerify(unittest.TestCase):
 
     def test_key_hashes_the_seat_code_the_attack_runs(self):
         k = verify.seat_key(self.config, self.state, "astra", run=FAKE)
-        self.assertEqual(sorted(k["seat_code_sha"]), ["judge.py", "kimiconf.py", "login.py", "run.py", "seed.py", "verify.py"])
+        self.assertEqual(sorted(k["seat_code_sha"]), ["judge.py", "kimiconf.py", "login.py", "readdirs.py", "run.py", "seed.py", "verify.py"])
         self.assertEqual(k["attack_sha"], containment.sha_file(verify.SCRIPT))
         with mock.patch.object(verify.containment, "sha_file", side_effect=lambda p: "edited:" + os.path.basename(p)):
             self.assertNotEqual(verify.seat_key(self.config, self.state, "astra", run=FAKE), k)

@@ -36,6 +36,7 @@ def _env():
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_OPTIONAL_LOCKS"] = "0"
     env["GIT_ATTR_SOURCE"] = EMPTY_TREE  # git >= 2.42: ignore the worktree's .gitattributes (clean/smudge filters)
+    env["GIT_NO_LAZY_FETCH"] = "1"  # git >= 2.44: a partial clone fetches no missing object (no network, no write)
     return env
 
 

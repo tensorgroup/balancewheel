@@ -1,10 +1,12 @@
 """cli.py — `bw panel`: the user's own path to a panel (a contained lead uses request files instead).
 
-    bw panel <checkpoint> [target] [--deep] [--focus TEXT] [--stakes normal|high] [--path P]... [--background]
+    bw panel <checkpoint> [target] [--deep] [--focus TEXT] [--stakes normal|high] [--path P]... [--read DIR]...
+             [--background]
     bw panel ask <panel-id> <seat> <claim> [--dispute ID]
     bw panel log <panel-id> < verdicts.json
     bw panel amend <panel-id> < patch.json
     bw panel status [<panel-id>]
+    bw panel reads [add <dir> | rm <dir>]
 
 Output goes to the given streams only. Exit 0; 1 when a foreground run failed; 2 on a usage error
 or a refused request (the message on stderr, prefixed `bw panel:`).
@@ -19,7 +21,7 @@ import time
 
 from lead.guard.review import safe
 from lead.projects import resolve_project
-from panel import channel, run, service
+from panel import channel, reads, run, service
 from panel import state as pstate
 
 SUBCOMMANDS = ("ask", "log", "amend", "status")
@@ -62,6 +64,7 @@ def _parsers():
     top.add_argument("--focus", default="")
     top.add_argument("--stakes", choices=["normal", "high"], default="normal")
     top.add_argument("--path", action="append", default=[])
+    top.add_argument("--read", action="append", default=[])
     top.add_argument("--background", action="store_true")
     ask = _Parser(prog="bw panel ask", add_help=False)
     ask.add_argument("panel")
@@ -185,8 +188,8 @@ def _convene(a, config, state, project, out, err, jobs) -> int:
         if not lead_here:  # before open_panel: a refusal leaves no panel behind
             return _refuse(err, NO_LEAD)
     req = {"checkpoint": a.checkpoint, "target": a.target, "focus": a.focus, "stakes": a.stakes,
-           "paths": a.path, "deep": a.deep}
-    panel = service.open_panel(config, state, project, req)
+           "paths": a.path, "deep": a.deep, "reads": a.read}
+    panel = service.open_panel(config, state, project, req, from_lead=False)
     pid, now = panel["id"], time.time()
     if a.background:
         if lead_here:
@@ -259,6 +262,30 @@ def _status(a, state, project, out, err) -> int:
     return 0
 
 
+def _reads(argv, state, out, err) -> int:
+    """`bw panel reads`: list; `add <dir>`: check it fully, then list it; `rm <dir>`: take it off."""
+    try:
+        if not argv:
+            listed = reads.worktrees(state)
+            _say(out, "\n".join(safe(d) for d in listed) if listed else
+                 "bw: no repo is on the panel reads list (bw panel reads add <dir>)")
+            return 0
+        if len(argv) != 2 or argv[0] not in ("add", "rm"):
+            return _refuse(err, "usage error: bw panel reads [add <dir> | rm <dir>]")
+        if argv[0] == "add":
+            w = reads.add(state, argv[1])
+            common = next((d["common_dir"] for d in reads.load(state) if d["worktree"] == w), "")
+            extra = "" if common == os.path.join(w, ".git") else f" (and its repository, {safe(common)})"
+            _say(out, f"bw: seats may read {safe(w)}{extra} when a panel names it")
+            return 0
+        if reads.remove(state, argv[1]):
+            _say(out, f"bw: removed {safe(argv[1])} from the panel reads list")
+            return 0
+        return _refuse(err, f"{safe(argv[1])} is not on the panel reads list")
+    except (ValueError, OSError) as e:
+        return _refuse(err, safe(str(e)))
+
+
 def main(argv, config, state, out=None, err=None, jobs=None, stdin=None) -> int:
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
@@ -266,6 +293,8 @@ def main(argv, config, state, out=None, err=None, jobs=None, stdin=None) -> int:
     if wants_help(argv):
         out.write(USAGE)
         return 0
+    if argv and argv[0] == "reads":  # the user's list: no project needed
+        return _reads(argv[1:], state, out, err)
     top, ask, one, status = _parsers()
     try:
         sub = argv[0] if argv and argv[0] in SUBCOMMANDS else None

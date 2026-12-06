@@ -390,7 +390,7 @@ window.USAGE_MAP_INFRA = {
         { node: 'p-dispute', text: 'Only disputed claims are cross-examined, the claim relayed alone.', command: 'bw panel ask <panel-id> <seat> "<claim>"' },
         { node: 'p-bar', text: 'Challenges below the substance bar are dropped.' },
         { node: 'p-verify', text: 'The lead checks every surviving finding against the code.' },
-        { node: 'p-log', text: 'One panel record is appended to the log.', command: 'bw panel log <panel-id> < verdicts.json\nbw panel amend <panel-id> < patch.json\nbw panel status [<panel-id>]' },
+        { node: 'p-log', text: 'One panel record is appended to the log.', command: 'bw panel log <panel-id> < verdicts.json\nbw panel amend <panel-id> < patch.json\nbw panel status [<panel-id>]\nbw panel reads [add <dir> | rm <dir>]' },
       ],
     },
     {

@@ -333,6 +333,16 @@ function renderNow(d, root) {
     {h: "open asks", v: r => r.asks, num: true, src: () => "inbox.jsonl, unanswered asks"},
     {h: "open notices", v: r => r.notices, num: true, src: () => "inbox.jsonl, unanswered notices"},
   ], d.worktrees, "no worktree has a lead or a pin"));
+  root.appendChild(el("h2", {}, "Open panels"));
+  root.appendChild(table([
+    {h: "panel", v: r => r.id, f: v => v || "—"},
+    {h: "worktree", v: r => r.worktree || r.key},
+    {h: "checkpoint", v: r => r.checkpoint, f: v => v || "—"},
+    {h: "state", v: r => r.state, src: () => "the panel's panel.json"},
+    {h: "elapsed", v: r => r.elapsed_s, f: age, num: true},
+    {h: "seats", v: r => list(r.seats).map(s => s[0] + ": " + s[1]).join(", "), f: v => v || "—",
+     src: () => "each seat's status; answering = a cross-examination ask is in flight"},
+  ], d.panels, "no open panel"));
   root.appendChild(el("h2", {}, "Open watches"));
   root.appendChild(table([
     {h: "when", v: r => r.ts},

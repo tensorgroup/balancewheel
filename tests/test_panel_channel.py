@@ -272,7 +272,7 @@ class Parse(unittest.TestCase):
     def test_panel_request_drops_unknown_keys(self):
         req = channel.parse(enc({"v": 1, "type": "panel", "checkpoint": "design", "target": "t", "nonce": "n",
                                  "transcript": "x", "roster": ["a"]}))
-        self.assertEqual(set(req), {"v", "type", "nonce", "checkpoint", "target", "focus", "stakes", "paths"})
+        self.assertEqual(set(req), {"v", "type", "nonce", "checkpoint", "target", "focus", "stakes", "paths", "reads"})
 
     def test_seat_and_checkpoint_capped(self):
         self.assertRaises(ValueError, channel.check_ask, "s" * 65, "c", "d1")

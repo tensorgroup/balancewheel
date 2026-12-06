@@ -92,6 +92,74 @@ class Brief(unittest.TestCase):
         git(self.wt, "checkout", "-q", "feat"); git(self.wt, "merge", "-q", "--no-edit", "main")
         self.assertNotEqual(brief.build(str(self.state), str(self.wt)), a)
 
+    def test_other_repos_section_and_its_cache_key(self):  # 2026-12-05
+        up = self.root / "up"
+        up.mkdir()
+        git(up, "init", "-q", "--bare")
+        other = self.root / "other"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        (other / "lib.py").write_text("x\n")
+        commit_all(other, "init")
+        git(other, "remote", "add", "origin", str(up))
+        git(other, "push", "-q", "origin", "main")
+        git(other, "remote", "set-head", "origin", "main")
+        git(other, "checkout", "-q", "-b", "topic")
+        (other / "lib.py").write_text("y\n")
+        commit_all(other, "change")
+        reads = [{"worktree": str(other), "common_dir": str(other / ".git")}]
+        plain = brief.build(str(self.state), str(self.wt))
+        a = brief.build(str(self.state), str(self.wt), reads=reads)
+        self.assertNotEqual(a, plain)
+        text = Path(a).read_text()
+        self.assertIn("## Other repos (read only; open files there only to check a claim)", text)
+        self.assertIn("branch topic", text)
+        self.assertIn("lib.py", text)
+        self.assertNotIn("Other repos", Path(plain).read_text())
+        (other / "lib.py").write_text("z\n")  # a work-tree edit is not shown: same brief
+        self.assertEqual(brief.build(str(self.state), str(self.wt), reads=reads), a)
+        commit_all(other, "again")  # a new commit is: a new brief
+        self.assertNotEqual(brief.build(str(self.state), str(self.wt), reads=reads), a)
+
+    def test_an_option_in_a_hand_written_origin_head_reaches_no_git_call(self):  # code review 2026-12-05
+        other = self.root / "other"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        (other / "f").write_text("x\n")
+        commit_all(other, "init")
+        (other / ".git/refs/remotes/origin").mkdir(parents=True)
+        out = self.root / "pwned"
+        (other / ".git/refs/remotes/origin/HEAD").write_text(f"ref: --output={out}\n")
+        body, _ = brief.other_repo(str(other), [])
+        self.assertIn("(no base to compare)", body[0])
+        brief.resolve_base(str(other), [])
+        self.assertEqual([p for p in self.root.iterdir() if p.name.startswith("pwned")], [])
+        self.assertFalse(brief._a_ref("--output=x"))
+        self.assertFalse(brief._a_ref("refs/a b"))
+        self.assertTrue(brief._a_ref("refs/remotes/origin/main"))
+
+    def test_other_repo_labels_and_real_path(self):  # code panel 2026-12-05
+        up = self.root / "up2"
+        up.mkdir()
+        git(up, "init", "-q", "--bare")
+        other = self.root / "o2"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        (other / "f").write_text("x\n")
+        commit_all(other, "init")
+        git(other, "remote", "add", "origin", str(up))
+        git(other, "push", "-q", "origin", "main")
+        git(other, "remote", "set-head", "origin", "main")
+        with mock.patch.dict(os.environ, {"HOME": str(self.root)}):
+            body, _ = brief.other_repo(str(other), [])
+        self.assertTrue(body[0].startswith(f"- {other} — branch main"), body[0])
+        self.assertIn("no committed changes against main", body[0])
+        (other / ".git/refs/remotes/origin/main").unlink()  # stale origin/HEAD: no base, nothing failed
+        failed = []
+        body, _ = brief.other_repo(str(other), failed)
+        self.assertIn("(no base to compare)", body[0])
+        self.assertEqual(failed, [])
+
     def test_no_base(self):
         trunk = self.root / "trunk"; trunk.mkdir()
         git(trunk, "init", "-q", "-b", "trunk"); (trunk / "a").write_text("1"); commit_all(trunk)

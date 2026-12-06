@@ -263,7 +263,7 @@ def ipc_denies(user_home, keychain=False):
 
 
 def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_files=(), credentials=(), installs=(),
-                keychain=False, tool_dirs=(), deny_read=(), attack_run=None):
+                keychain=False, tool_dirs=(), deny_read=(), attack_run=None, reads=()):
     """Ordered write rules and read grants for a review seat on `target` (a lead.projects.Project).
     The seat writes only its own home (minus the runtime's code-loading names) and the credential
     files it refreshes. It reads the target, its git dir, and the user's global git config, and nothing
@@ -277,6 +277,8 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
     `_install_reads` refuses because it also holds a login or sessions (pi's managed install).
     `keychain`: the runtime's login lives in the keychain (agy), so the keychain stays reachable.
     `deny_read`: more paths the seat never reads (the attack passes the production state dir).
+    `reads`: checked read dirs (`seats.readdirs.bind`), each {"worktree", "common_dir"}: both are read
+    grants and never write grants, and neither overlaps bw's state, the seat home, its scratch, or a write.
     `attack_run`: the attack run dir whose token this run holds (`seats.run` checks the token), or
     None. The attack root is denied whole for every other seat run. An attack run's profile instead
     denies everything under the attack root except this run's state dir and its exact target paths:
@@ -320,8 +322,20 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
             raise ValueError(f"refusing a seat credential in bw state, the target, a code path, or seat scratch: {real}")
         rules.append(("allow", "literal", real))
         creds.append(real)
+    other = []
+    for r in reads:
+        for p in (r["worktree"], r["common_dir"]):
+            rp = _real(p)
+            if rp != os.path.normpath(p):
+                raise ValueError(f"refusing a read dir that is not its own real path: {p}")
+            refuse_overlap(rp, [state, home, own_scratch, scratch_root] + writes + code)
+            for secret in secret_paths(user_home):
+                if _inside(secret, [rp]) or _inside(rp, [secret]):
+                    raise ValueError(f"refusing a read dir that overlaps the secret path {secret}")
+            if rp not in other:
+                other.append(rp)
     reads = ([_real(target.worktree), _real(target.common_dir)] + [_real(p) for p in runtime_grants.read]
-             + seat_git_config_reads())  # a review seat runs git log and git diff
+             + seat_git_config_reads() + other)  # a review seat runs git log and git diff
     # Denied whether or not a store exists yet: a lead may create it while the seat runs.
     stores = [check_path(p) for p in lead_store_paths(user_home) if not _inside(p, [home] + writes)]
     # The seat attack's run dirs hold a copy of a seat's login while an attack runs: no seat reads them.
@@ -334,7 +348,7 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
         run = _real(attack_run)
         if os.path.dirname(run) != attack_root or not _inside(state, [run]) or not _inside(home, [state]):
             raise ValueError(f"refusing an attack run that does not hold this seat's state and home: {run}")
-        in_attack = [p for p in dict.fromkeys(targets) if _inside(p, [run])]  # exact target paths only
+        in_attack = [p for p in dict.fromkeys(targets + other) if _inside(p, [run])]  # exact target and read paths only
         keep = [state] + in_attack
         attack_rules = ['(deny file-read* (require-all (subpath "{}") {}))'.format(
             check_path(attack_root), " ".join(f'(require-not (subpath "{check_path(k)}"))' for k in keep))]

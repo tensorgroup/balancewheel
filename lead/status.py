@@ -13,6 +13,7 @@ from lead.guard import review as guard_review
 from lead.guard.review import safe
 from lead.paths import read_json
 from lead.runtimes import ADAPTERS
+from panel import progress
 
 
 def _num(v):
@@ -126,7 +127,8 @@ def facts(config, state, now, run=proc.run):
             "guard": guard_review.status_lines(config, state, now),
             "checks": {**({"orca": orca_checks(state, run)} if orca.in_use(config) else {}),
                        "cc-switch": ccswitch.check_settings()},
-            "last_start": read_json(os.path.join(state, "start.json"), None)}
+            "last_start": read_json(os.path.join(state, "start.json"), None),
+            "panels": progress.rows(state, now)}
 
 
 def _shown_ok(c):
@@ -163,6 +165,9 @@ def render(f):
             lines.append(f"    [{safe(i.get('id'))}] ask from {safe(i.get('from'))}: {inbox.first_line(i.get('text', ''))}")
         for i in w["notices"]:
             lines.append(f"    [{safe(i.get('id'))}] {safe(i.get('kind'))}: {inbox.first_line(i.get('text', ''))}")
+    if f.get("panels"):
+        lines.append("panels:")
+        lines.extend(progress.lines(f["panels"]))
     if f["guard"]:
         lines.append("guard:")
         lines.extend(f["guard"])

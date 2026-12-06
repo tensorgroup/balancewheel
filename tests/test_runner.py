@@ -1860,7 +1860,8 @@ class PanelRunner(RunnerCase):
             config = load_config(str(self.cfg))
         project = resolve_project(str(self.repo), config)
         from panel import state as pstate
-        pid = service.open_panel(config, str(self.state), project, {"checkpoint": "design", "target": "the widget"})["id"]
+        pid = service.open_panel(config, str(self.state), project, {"checkpoint": "design", "target": "the widget"},
+                                 from_lead=False)["id"]
         # Failed mid-round, as the watchdog fails it: the seats were running.
         pstate.update(str(self.state), self.key, pid, lambda p: p.update(
             state="running", seats={s: {"status": "running"} for s in ("a", "o", "g")}))

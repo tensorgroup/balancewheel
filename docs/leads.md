@@ -1,6 +1,8 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05 (latest; the learned-rules update below came earlier the same day): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
+*Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
+show open panels ("bw status"). Updated 2026-12-05
+(earlier): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
 worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (earlier): learned rules, part 1 ("Learned rules: the data"): new row fields, the
 guard state files are write-denied, `bw guard learned --candidates`.
 Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard; `bw setup instructions` names a source over 200 lines ("One set of instructions
@@ -49,7 +51,8 @@ outside a git worktree it shows `bw status`.
     bw start <lead> [path]   # the same, with the lead you name, for this start only (bw start neon, bw start codex)
     bw lead                  # start the profile's lead for this worktree (what plain bw does in one)
     bw lead --use <lead>     # pin a lead for this worktree; bw lead --auto unpins (--once: this session only)
-    bw status                # plans (quota, caps), worktrees, leads, how each is contained, open inbox items
+    bw status                # plans (quota, caps), worktrees, leads, how each is contained, open inbox items,
+                             # open panels with each seat's state
     bw probe [plan...]       # read quota now (OpenRouter key, Orca when mapped), one line per plan
     bw inbox [--project] [--all]   # open asks from leads and notices from bw (--all: answered and withdrawn too)
     bw improve [note "…"|done <key>] # changes worth making, from how you work; add a note; mark one dealt with
@@ -65,8 +68,10 @@ outside a git worktree it shows `bw status`.
     bw guard install kimi    # add the guard's hook block to Kimi's config.toml (uninstall: bw guard uninstall kimi)
     bw panel <checkpoint> [target]  # convene a review panel (your lead does this for you; see below)
     bw panel status [<panel-id>]    # open panels of this worktree (also: ask, log, amend)
+    bw panel reads [add|rm <dir>]   # the repos a lead's panel may let seats read (yours; contained leads cannot change it)
     bw seat list             # seats, their verification, and caps (the panel runs seats; you rarely run one)
     bw seat <id> "prompt"    # run one read-only seat by hand
+    bw seat <id> --read DIR "prompt"  # the seat may also read another repo (never write it; at most 4)
     bw seat verify [<id>...] # attack-test each seat, fresh and resumed, and record a pass per seat id
     bw setup cc-switch       # write cc-switch's settings before its first launch (optional usage view)
     bw setup commands [--check] # link bw and bw-statusline from this clone into ~/.local/bin
@@ -93,6 +98,45 @@ which `bw` copies into the lead's view. A lead that `bw` contains (pi, kimi) can
 panel work dirs: its sandbox denies the reads. A lead in its vendor's own sandbox (Claude Code,
 Codex, agy) gets no such deny. After you deploy this version, run `bw sandbox verify <runtime>`
 once for each bw-contained lead runtime.
+
+**Seats that read another repo (since 2026-12-05).** A review can need a sibling repo: a client
+of the API under review, or a shared library. Seats read only the lead's worktree unless a dir is
+granted. You grant one in two ways:
+
+- `bw panel review --read ~/code/other` (your own panel) or `bw seat <id> --read ~/code/other`
+  (one seat). No list entry is needed: you typed the path yourself.
+- `bw panel reads add ~/code/other` puts a dir on your panel reads list, with the git repository
+  it belongs to now. A lead's panel request may then name it in `"reads"`. A lead request for a dir
+  that is not on the list, or that now belongs to another repository, is refused with the exact
+  `bw panel reads add` line to give you. `bw panel reads rm <dir>` takes a dir off; a running panel
+  then stops at its next seat launch (a seat that is starting at that moment still starts).
+
+The list binds a lead that bw contains (pi, kimi): its sandbox denies writes to the list, its lock,
+and `state_dir/panels`, and it cannot run `bw` itself. A lead in its vendor's own sandbox (Claude
+Code, Codex, agy) gets no such deny. If its shell can run `bw`, it can run `bw panel --read` or
+`bw panel reads add` as you can, just as it can read that repo itself.
+
+A read dir is a git worktree's top level. bw grants it and its git common dir, read-only. bw
+refuses the home folder, a secret path, the state dir, the seat scratch dir, a lead session store,
+a dir that holds or lies inside the lead's own worktree, and a path with `=`, a quote, or a
+backslash. Another worktree of the lead's own repository may be read. Before any git runs there, bw checks the path; git then
+runs the safe way (no hooks, filters, or fsmonitor). bw checks each dir again before the brief and
+at each seat launch, and `bw seat` checks the pair once more, so a changed `.git` file cannot move
+the grant to another repository. The brief lists each dir with its branch, HEAD, and its committed
+changes against `origin/HEAD`; seats open files there only to check a claim. The panel record
+lists the dirs (`"reads"`, the home as `~`).
+
+- **On nono**, the grant is what lets a seat open the dir. **On sandbox-exec**, a seat already
+  reads every path that no rule denies, so there the list limits what seats are told about, not
+  what they can open. On either backend, a path that the seat's base grants already cover (its
+  toolchain dirs) stays readable, whether or not a lead names it in a focus line. The seat attack
+  checks both: a granted dir is readable and never writable, and on nono an ungranted sibling
+  under the home is denied by the OS.
+- **A contained lead** (pi, kimi) cannot run `bw seat` or `bw panel` itself; it convenes through a
+  request file. So `--read` is yours alone, and a lead reaches another repo only through the list.
+- After you deploy this version, run `bw seat verify --changed`, `bw sandbox verify <runtime>` for
+  each contained lead, and `bw guard verify <runtime>` for each guarded runtime: the seat key, the
+  lead keys, and the guard keys all changed.
 
 - **Switching.** When the current lead's plan is capped, bw stops the lead (its whole
   process group, confirmed gone), writes a handoff from git facts and the lead's last
