@@ -46,6 +46,9 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(all(d.get("sampled") for d in got if d["decision"] == "allow"))
         self.assertEqual(len(review.pick(self.loaded(), KEY, 1, 1, random.Random(1))), 2)
 
+    def test_safe_escapes_format_characters(self):
+        self.assertEqual(review.safe("a\u202eb\u200bc\u2066d"), "a\\u202eb\\u200bc\\u2066d")
+
     def test_safe_distinguishes_typed_escape_from_real_one(self):
         self.assertEqual(review.safe("\\x1b"), "\\\\x1b")
         self.assertEqual(review.safe("\x1b"), "\\x1b")
@@ -331,6 +334,28 @@ class CliTests(unittest.TestCase):
 
     def bw(self, *args, inp=None):
         return subprocess.run([sys.executable, BW, *args], env=self.env, capture_output=True, text=True, input=inp)
+
+    def test_guard_learned_candidates(self):
+        r = self.bw("guard", "learned", "--candidates")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no evidence yet", r.stdout)
+        self.assertEqual(self.bw("guard", "learned").returncode, 2)
+        from tests import test_guard_learn as tl
+        from lead.guard import gate
+        from lead.paths import load_config
+        loaded = load_config(self.env["BALANCEWHEEL_CONFIG"])
+        key = gate.current_key(loaded, next(iter(loaded["profiles"])), "pi")
+        rows = tl.three(key=key, call="swiftlint \u202elint", cwd_rel="a\x1bb")
+        for d in rows:
+            mark = d.pop("mark")
+            record.append(self.state, d)
+            record.append(self.state, {"type": "mark", "decision_id": d["id"], **mark})
+        r = self.bw("guard", "learned", "--candidates")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("would suggest 1 rule(s)", r.stdout)
+        self.assertIn("\\u202elint", r.stdout)
+        self.assertIn("cwd=a\\x1bb", r.stdout)
+        self.assertNotIn("\x1b", r.stdout)
 
     def test_status_guard_lines_only_with_decisions(self):
         first = self.bw("status").stdout  # the example is auto with no judge: only the note, no evidence line

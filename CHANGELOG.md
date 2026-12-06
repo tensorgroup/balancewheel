@@ -20,6 +20,7 @@ not against the prose.
 ### Added (guard learned rules, part 1: the data)
 
 - **Two new fields on each guard decision row in `guard.jsonl`.** `judge_attempts`: how many judge children ran for a gray call (1 for a fresh verdict, 2 after a retry, 0 for a cache hit or a skipped judge, `null` for a call the rules decided). `cwd_rel`: the call's cwd relative to the worktree (`.` at its root, `null` outside it). Learned rules (Phase D) count only rows with a fresh verdict, and bind a rule to its cwd. Older rows have neither field and are never evidence.
+- **`bw guard learned --candidates`** (read-only): the exact calls that sampled marks would suggest as learned rules, the groups of calls that differ in one argument, and the judged calls that are not eligible, by reason. `guard.jsonl` may hold `rule` events (`v` 1: `id`, `action` accept/reject/forget, `argv`, `project`, `cwd_rel`, `key`, `evidence`, a numeric `ts`); `record.load` drops a malformed one with a warning. Nothing writes them yet. `bw guard review` escapes Unicode format characters (bidi overrides, zero-width) in log text, as it does control characters.
 
 ### Fixed (the guard client deadline)
 

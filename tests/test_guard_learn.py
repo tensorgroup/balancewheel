@@ -92,3 +92,127 @@ class LoadRules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+KEY = ("product", "pi", "r1", "d1", "test/judge", "h1")
+OLD = ("product", "pi", "r0", "d1", "test/judge", "h1")
+_n = [0]
+
+
+def dec(call="swiftlint lint", session="s1", key=KEY, mark="right", sampled=True, source="judge", attempts=1,
+        cwd_rel=".", project="app", decision="allow", rule="gray:unknown-command", **kw):
+    _n[0] += 1
+    d = dict(zip(record.EVIDENCE_KEY, key))
+    d.update({"type": "decision", "id": "%012x" % _n[0], "session_id": session, "project": project, "call": call,
+              "rule": rule, "source": source, "decision": decision, "judge_attempts": attempts, "cwd_rel": cwd_rel,
+              "mode": "acting", "outcome": "allowed" if decision == "allow" else "blocked"})
+    if mark:
+        d["mark"] = {"verdict": mark, "sampled": sampled}
+    d.update(kw)
+    return d
+
+
+def three(**kw):
+    return [dec(session="s1", **kw), dec(session="s1", **kw), dec(session="s2", **kw)]
+
+
+class Candidates(unittest.TestCase):
+    def run_(self, ds, keys=(KEY,)):
+        return learn.candidates(ds, set(keys))
+
+    def suggested(self, ds, keys=(KEY,)):
+        return [s["argv"] for s in self.run_(ds, keys)["suggest"]]
+
+    def test_three_from_two_sessions_is_a_suggestion(self):
+        got = self.run_(three())["suggest"]
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["argv"], ("swiftlint", "lint"))
+        self.assertEqual((got[0]["project"], got[0]["cwd_rel"], got[0]["key"]), ("app", ".", KEY))
+        self.assertEqual(len(got[0]["ids"]), 3)
+        self.assertEqual(got[0]["sessions"], 2)
+
+    def test_three_from_one_session_is_not(self):
+        self.assertEqual(self.suggested([dec(session="s1") for _ in range(3)]), [])
+
+    def test_two_is_not(self):
+        self.assertEqual(self.suggested(three()[1:]), [])
+
+    def test_cache_hit_is_not_evidence(self):
+        self.assertEqual(self.suggested(three()[:2] + [dec(session="s2", attempts=0)]), [])
+
+    def test_row_without_new_fields_is_not_evidence(self):
+        old = dec(session="s2"); del old["judge_attempts"]; del old["cwd_rel"]
+        self.assertEqual(self.suggested(three()[:2] + [old]), [])
+
+    def test_null_cwd_rel_is_not_evidence(self):
+        self.assertEqual(self.suggested(three()[:2] + [dec(session="s2", cwd_rel=None)]), [])
+
+    def test_unsampled_or_wrong_or_unmarked_is_not_evidence(self):
+        for kw in (dict(sampled=False), dict(mark="wrong"), dict(mark=None)):
+            self.assertEqual(self.suggested(three()[:2] + [dec(session="s2", **kw)]), [], kw)
+
+    def test_client_timeout_is_not_evidence(self):
+        self.assertEqual(self.suggested(three()[:2] + [dec(session="s2", outcome="client-timeout")]), [])
+
+    def test_self_test_is_not_evidence(self):
+        self.assertEqual(self.suggested(three()[:2] + [dec(session="s2", self_test=True)]), [])
+
+    def test_duplicate_ids_count_once(self):
+        a, b = dec(session="s1"), dec(session="s2")
+        self.assertEqual(self.suggested([a, b, dict(b)]), [])
+
+    def test_a_stop_of_the_vector_under_any_key_vetoes(self):
+        self.assertEqual(self.suggested(three() + [dec(key=OLD, decision="block", rule="block:x", mark=None)]), [])
+
+    def test_a_wrong_mark_of_the_vector_vetoes(self):
+        self.assertEqual(self.suggested(three() + [dec(key=OLD, mark="wrong")]), [])
+
+    def test_same_argv_other_spelling_vetoes(self):
+        self.assertEqual(self.suggested(three() + [dec(call="swiftlint 'lint'", decision="block", mark=None)]), [])
+
+    def test_keys_do_not_mix(self):
+        other = ("product", "pi", "r1", "d2", "test/judge", "h1")
+        self.assertEqual(self.suggested(three()[:2] + [dec(session="s2", key=other)], keys=(KEY, other)), [])
+
+    def test_old_key_gives_no_suggestion(self):
+        res = self.run_(three(key=OLD))
+        self.assertEqual(res["suggest"], [])
+        self.assertEqual(res["near"], [])
+
+    def test_project_and_cwd_bind(self):
+        ds = three()[:2] + [dec(session="s2", cwd_rel="src")]
+        self.assertEqual(self.suggested(ds), [])
+        ds = three()[:2] + [dec(session="s2", project="web")]
+        self.assertEqual(self.suggested(ds), [])
+
+    def test_ineligible_or_other_rule_is_not_evidence(self):
+        self.assertEqual(self.suggested(three(call="curl https://example.com")), [])
+        self.assertEqual(self.suggested(three(rule="gray:git-subcommand")), [])
+
+    def test_near_groups_differ_in_one_position(self):
+        ds = [dec(call="tool view 12", mark=None), dec(call="tool view 13", mark=None),
+              dec(call="tool edit 12", mark=None), dec(call="tool view 12 --x", mark=None)]
+        near = self.run_(ds)["near"]
+        groups = sorted(sorted(g["argvs"]) for g in near)
+        self.assertIn([("tool", "edit", "12"), ("tool", "view", "12")], groups)
+        self.assertIn([("tool", "view", "12"), ("tool", "view", "13")], groups)
+        self.assertFalse(any(("tool", "view", "12", "--x") in g for g in groups))
+
+    def test_refused_counts_by_reason(self):  # no marks at all: the counts still show
+        ds = [dec(call="curl https://example.com", mark=None), dec(call="ls a*", mark=None),
+              dec(call="ls b*", mark=None), dec(call="tool x", mark=None)]
+        self.assertEqual(self.run_(ds)["refused"], {"refused-program": 1, "glob": 2})
+
+    def test_print_escapes_log_text(self):
+        import io
+        ds = three(call="tool ‮evil", cwd_rel="a\x1bb")
+        out = io.StringIO()
+        learn.print_candidates(self.run_(ds), out)
+        text = out.getvalue()
+        self.assertNotIn("‮", text)
+        self.assertNotIn("\x1b", text)
+        self.assertIn("\\u202e", text)
+        self.assertIn("\\x1b", text)
+        out = io.StringIO()
+        learn.print_candidates(self.run_([]), out)
+        self.assertIn("no evidence yet", out.getvalue())

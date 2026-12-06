@@ -72,6 +72,7 @@
   bw guard review --remark <decision-id>          mark a marked decision again (correct a wrong mark)
   bw guard eval [--runtime pi] [--json]           replay a synthetic set of calls through the rules and the judge;
                                                   exit 0 pass, 1 fail, 75 incomplete
+  bw guard learned --candidates                   read-only: the exact calls marks would suggest as learned rules
 """
 import argparse
 import errno
@@ -84,7 +85,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from cockpit import server as cockpit_server, views as cockpit_views  # noqa: E402
 from lead import ccswitch, claude_pane, inbox, instructions, probes, quota, registry, runner, sandbox, setuplinks, start, status, verify  # noqa: E402
-from lead.guard import evaluate as guard_eval, install as guard_install, review as guard_review  # noqa: E402
+from lead.guard import evaluate as guard_eval, gate as guard_gate, install as guard_install, learn as guard_learn  # noqa: E402
+from lead.guard import record as guard_record, review as guard_review  # noqa: E402
 from lead.guard.review import safe  # noqa: E402
 from lead import improve, live, run_cli, triage_install  # noqa: E402
 from seats import cli as seat_cli  # noqa: E402
@@ -510,6 +512,19 @@ def cmd_guard_verify(a, config, state):
     return _report(*verify.guard_verify(config, state, a.runtime, a.lead, interactive_check=a.interactive))
 
 
+def cmd_guard_learned(a, config, state):
+    if not a.candidates:
+        print("bw: learned rules arrive in a later version; use --candidates", file=sys.stderr)
+        return 2
+    loaded = guard_record.load(state)
+    for w in loaded["warnings"]:
+        print(safe(f"bw: guard log: {w}"), file=sys.stderr)
+    pairs = {(d.get("profile"), d.get("runtime")) for d in loaded["decisions"]}
+    current = {guard_gate.current_key(config, p, r) for p, r in pairs if isinstance(p, str) and isinstance(r, str)}
+    guard_learn.print_candidates(guard_learn.candidates(loaded["decisions"], current), sys.stdout)
+    return 0
+
+
 def cmd_guard(a, config, state):
     if a.sub == "verify":
         return cmd_guard_verify(a, config, state)
@@ -519,6 +534,8 @@ def cmd_guard(a, config, state):
         return guard_review.run(state, profile=a.profile, recent=a.recent, sample=a.sample, list_only=a.list)
     if a.sub == "eval":
         return guard_eval.cli(config, state, a.runtime, as_json=a.json)
+    if a.sub == "learned":
+        return cmd_guard_learned(a, config, state)
     if a.runtime == "kimi":
         try:
             if a.sub == "install":
@@ -667,6 +684,7 @@ def main(argv=None):
     rv.add_argument("--list", action="store_true"); rv.add_argument("--remark", default=None, metavar="DECISION_ID")
     ev = gds.add_parser("eval"); ev.add_argument("--runtime", choices=["pi", "agy", "kimi"], default="pi")
     ev.add_argument("--json", action="store_true")
+    lr = gds.add_parser("learned"); lr.add_argument("--candidates", action="store_true")
     tr = sub.add_parser("triage"); trs = tr.add_subparsers(dest="sub", required=True)
     for name in ("install", "uninstall"):
         trs.add_parser(name).add_argument("runtime", choices=["claude"])
@@ -707,7 +725,7 @@ def _dispatch(a):
         return cmd_setup(a)
     if a.cmd == "triage":  # touches only Claude Code's settings file, so it needs no config
         return cmd_triage(a)
-    if a.cmd == "guard" and a.sub not in ("review", "verify", "eval"):  # touches only the hooks file, so it needs no config
+    if a.cmd == "guard" and a.sub not in ("review", "verify", "eval", "learned"):  # touches only the hooks file, so it needs no config
         return cmd_guard(a, None, None)
     try:
         config = load_config()

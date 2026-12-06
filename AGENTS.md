@@ -20,7 +20,7 @@ as files, bw-owned `inbox.jsonl`, the answers-only view), `ccswitch.py` (`bw set
 (the one shell-out helper modules take as `run=`). `tests/attack/lead_containment.sh`
 attack-tests a lead runtime (spends model quota; not part of `unittest discover`).
 `lead/guard/` holds `bw guard`: the broker, the lexer and rules, the thin clients (`pi_guard.ts`; `hook.py` for agy and Kimi, run through `hook.sh`, which fails closed when `hook.py` dies),
-the evidence record, review, and verification; `tests/attack/guard_attack.sh` attacks it
+the evidence record, review, learned-rule eligibility and candidates (`learn.py`), and verification; `tests/attack/guard_attack.sh` attacks it
 (also spends model quota). `seats/` holds `bw seat`: the adapters (`adapters.py`), the brief
 (`brief.py`), sessions and caps (`sessions.py`, `caps.py`), one run (`run.py`), verification
 state and the attack judge (`verify.py`, `judge.py`), a kimi seat's generated config (`kimiconf.py`),

@@ -6,8 +6,10 @@ today) decides nothing: it says which calls are eligible and which vectors marks
 The design is docs/superpowers/specs/2026-12-05-guard-learned-rules-design.md.
 """
 import re
+import shlex
+from collections import Counter, defaultdict
 
-from . import lexer
+from . import lexer, record, review
 
 LEARNABLE = ("gray:unknown-command",)
 MAX_ARGS = 12
@@ -60,3 +62,91 @@ def eligible(text):
     if len(argv) - 1 > MAX_ARGS:
         return None, "too-many-args"
     return argv, None
+
+
+MIN_DECISIONS = 3
+MIN_SESSIONS = 2
+
+
+def _unique(decisions):
+    seen, out = set(), []
+    for d in review.real(decisions):
+        if d.get("id") not in seen:
+            seen.add(d.get("id"))
+            out.append(d)
+    return out
+
+
+def _judged(d):
+    """A gray call that a fresh judge verdict decided."""
+    n = d.get("judge_attempts")
+    return d.get("source") == "judge" and type(n) is int and n >= 1
+
+
+def _evidence(d, argv, current_keys):
+    m = d.get("mark") or {}
+    return (argv is not None and record.evidence_key(d) in current_keys and d.get("rule") in LEARNABLE
+            and _judged(d) and review.allowed(d) and m.get("sampled") is True and m.get("verdict") == "right"
+            and isinstance(d.get("cwd_rel"), str) and isinstance(d.get("project"), str))
+
+
+def candidates(decisions, current_keys):
+    """What marks would suggest, read-only (the design's "When a suggestion appears"):
+    suggest: vectors with MIN_DECISIONS evidence decisions from MIN_SESSIONS sessions under one current key,
+             project, and cwd, never stopped or marked wrong under any key;
+    near:    groups of 2+ vectors of one length that differ in exactly one position, over the judged
+             learnable calls under a current key (marked or not): the data for any slot later;
+    refused: reason -> count over the same calls, for the ones that are not eligible.
+    Rejections and the redacted-row veto belong to part 2."""
+    ds = _unique(decisions)
+    argvs = {d.get("id"): eligible(d.get("call") or "") for d in ds}
+    veto = {argvs[d.get("id")][0] for d in ds
+            if not review.allowed(d) or (d.get("mark") or {}).get("verdict") == "wrong"}
+    groups = defaultdict(lambda: {"ids": [], "sessions": set()})
+    observed, refused = defaultdict(set), Counter()
+    for d in ds:
+        argv, why = argvs[d.get("id")]
+        key = record.evidence_key(d)
+        if key in current_keys and d.get("rule") in LEARNABLE and _judged(d):
+            if why:
+                refused[why] += 1
+            elif isinstance(d.get("cwd_rel"), str):
+                observed[(key, d.get("project"), d.get("cwd_rel"))].add(argv)
+        if _evidence(d, argv, current_keys):
+            g = groups[(key, d.get("project"), d.get("cwd_rel"), argv)]
+            g["ids"].append(d.get("id"))
+            g["sessions"].add(d.get("session_id"))
+    suggest = [{"key": k, "project": p, "cwd_rel": c, "argv": a, "ids": g["ids"], "sessions": len(g["sessions"])}
+               for (k, p, c, a), g in groups.items()
+               if len(g["ids"]) >= MIN_DECISIONS and len(g["sessions"]) >= MIN_SESSIONS and a not in veto]
+    near = []
+    for (k, p, c), vecs in observed.items():
+        clusters = defaultdict(set)
+        for a in vecs:
+            for i in range(len(a)):
+                clusters[(len(a), i, a[:i] + a[i + 1:])].add(a)
+        near += [{"key": k, "project": p, "cwd_rel": c, "argvs": sorted(v)} for v in clusters.values() if len(v) >= 2]
+    return {"suggest": suggest, "near": near, "refused": dict(refused)}
+
+
+def _argv_text(argv):
+    return review.safe(" ".join(shlex.quote(a) for a in argv))
+
+
+def print_candidates(result, out):
+    if not (result["suggest"] or result["near"] or result["refused"]):
+        print("no evidence yet: learned rules need judged calls with sampled marks (bw guard review)", file=out)
+        return
+    print(f"would suggest {len(result['suggest'])} rule(s)", file=out)
+    for s in result["suggest"]:
+        print(f"  {_argv_text(s['argv'])}", file=out)
+        print(f"    {review.safe(review.key_label(s['key']))} project={review.safe(s['project'])} "
+              f"cwd={review.safe(s['cwd_rel'])}: {len(s['ids'])} sampled judge allows marked right, "
+              f"{s['sessions']} sessions", file=out)
+    if result["near"]:
+        print(f"near groups (differ in one argument): {len(result['near'])}", file=out)
+        for g in result["near"]:
+            print(f"  project={review.safe(g['project'])} cwd={review.safe(g['cwd_rel'])}: "
+                  + "  |  ".join(_argv_text(a) for a in g["argvs"]), file=out)
+    if result["refused"]:
+        print("not eligible: " + ", ".join(f"{r} {n}" for r, n in sorted(result["refused"].items())), file=out)
