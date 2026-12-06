@@ -380,3 +380,203 @@ class RealStop(unittest.TestCase):
         self.assertEqual(learn.row_digest({"call": "swiftlint 'lint'"}), dg)
         self.assertEqual(learn.row_digest({"call": "tool KEY=[REDACTED]"}), learn.REDACTED_ROW)
         self.assertIsNone(learn.row_digest({"call": None}))
+
+
+ARGV = ("swiftlint", "lint")
+
+
+class Log:
+    """A guard log written through record.append, in file order (part 2 tests)."""
+
+    def __init__(self, test):
+        self.state = tempfile.mkdtemp(prefix="bw-learn-fold-")
+        test.addCleanup(shutil.rmtree, self.state, True)
+
+    def row(self, call="swiftlint lint", key=KEY, session="s1", mark=None, pool=None, sampled=True, **kw):
+        _n[0] += 1
+        d = dict(zip(record.EVIDENCE_KEY, key))
+        d.update({"type": "decision", "id": "%012x" % _n[0], "session_id": session, "project": "app", "call": call,
+                  "rule": "gray:unknown-command", "source": "judge", "decision": "allow", "judge_attempts": 1,
+                  "cwd_rel": ".", "mode": "acting", "outcome": "allowed", "argv_digest": learn.argv_digest(call)})
+        d.update(kw)
+        record.append(self.state, d)
+        if mark:
+            self.mark(d["id"], mark, pool=pool, sampled=sampled)
+        return d["id"]
+
+    def mark(self, did, verdict, pool=None, sampled=True):
+        m = {"type": "mark", "decision_id": did, "verdict": verdict, "sampled": sampled}
+        if pool:
+            m["pool"] = pool
+        record.append(self.state, m)
+
+    def rule(self, action="accept", rid="0123456789ab", argv=ARGV, key=KEY, **kw):
+        record.append(self.state, rule_event(action=action, id=rid, argv=list(argv), key=list(key[:2]), **kw))
+        return rid
+
+    def own(self, rid, session, key=KEY, **kw):
+        return self.row(key=key, session=session, mark="right", pool="shadow", learned_shadow=rid, **kw)
+
+    def loaded(self):
+        return record.load(self.state)
+
+    def state_of(self, rid="0123456789ab", key=KEY):
+        return learn.fold(self.loaded(), key)[rid].state
+
+
+class Fold(unittest.TestCase):
+    def setUp(self):
+        self.log = Log(self)
+
+    def test_own_marks_make_a_rule_act(self):
+        L = self.log
+        rid = L.rule()
+        self.assertEqual(L.state_of(), "shadow")
+        L.own(rid, "s1"); L.own(rid, "s2")
+        self.assertEqual(L.state_of(), "shadow")  # 2 own marks
+        L.own(rid, "s2")
+        self.assertEqual(L.state_of(), "acting")
+        st = learn.fold(L.loaded(), KEY)[rid]
+        self.assertEqual((st.own, st.sessions), (3, 2))
+
+    def test_three_from_one_session_stay_shadow(self):
+        rid = self.log.rule()
+        for _ in range(3):
+            self.log.own(rid, "s1")
+        self.assertEqual(self.log.state_of(), "shadow")
+
+    def test_rows_that_do_not_count(self):
+        L = self.log
+        L.own("0123456789ab", "s1"); L.own("0123456789ab", "s2")  # before the accept
+        rid = L.rule()
+        L.own(rid, "s1", judge_attempts=0)  # a cached verdict
+        L.own(rid, "s2", self_test=True)
+        L.own(rid, "", )  # no session
+        L.own(rid, "s3", project="other")
+        L.own(rid, "s3", cwd_rel="src")
+        L.own(rid, "s3", call="swiftlint lint2")
+        L.row(session="s3", mark="right", learned_shadow=rid, sampled=False)  # not sampled
+        L.own(rid, "s1"); L.own(rid, "s2")
+        self.assertEqual(learn.fold(L.loaded(), KEY)[rid].own, 2)
+        self.assertEqual(L.state_of(), "shadow")
+
+    def test_marks_count_only_under_the_current_key(self):
+        L = self.log
+        rid = L.rule()
+        for s in ("s1", "s2", "s2"):
+            L.own(rid, s, key=OLD)
+        self.assertEqual(L.state_of(key=OLD), "acting")
+        self.assertEqual(L.state_of(key=KEY), "shadow")  # a rules change: shadow again, nothing revoked
+
+    def test_a_real_stop_after_the_accept_revokes_under_any_key_and_project(self):
+        for kw in (dict(source="rule", decision="block"), dict(source="judge", decision="ask"),
+                   dict(key=OLD, source="judge", decision="ask"), dict(project="other", source="rule", decision="ask")):
+            log = Log(self)
+            log.rule()
+            log.row(session="s9", **kw)
+            self.assertEqual(log.state_of(), "revoked", kw)
+
+    def test_failures_skips_cache_and_timeouts_do_not_revoke(self):
+        for kw in (dict(source="judge-failed", decision="ask"), dict(source="judge-skipped", decision="ask"),
+                   dict(source="judge", decision="ask", judge_attempts=0),
+                   dict(source="judge", decision="allow", outcome="client-timeout")):
+            log = Log(self)
+            log.rule()
+            log.row(session="s9", **kw)
+            self.assertEqual(log.state_of(), "shadow", kw)
+
+    def test_a_stop_before_the_accept_does_not_revoke(self):
+        L = self.log
+        L.row(source="rule", decision="block")
+        L.rule()
+        self.assertEqual(L.state_of(), "shadow")
+
+    def test_a_wrong_mark_after_the_accept_on_an_old_row_revokes_for_good(self):
+        L = self.log
+        old = L.row()
+        rid = L.rule()
+        L.mark(old, "wrong")
+        L.mark(old, "right")
+        for s in ("s1", "s2", "s2"):
+            L.own(rid, s)
+        self.assertEqual(L.state_of(), "revoked")
+
+    def test_a_redacted_row_with_a_digest_revokes_only_its_own_vector(self):
+        L = self.log
+        L.rule()
+        L.row(call="tool KEY=[REDACTED]", argv_digest=learn.argv_digest("tool KEY=abc"), source="rule", decision="block")
+        self.assertEqual(L.state_of(), "shadow")
+        L.row(call="swiftlint [REDACTED]", argv_digest=learn.argv_digest("swiftlint lint"), source="rule", decision="block")
+        self.assertEqual(L.state_of(), "revoked")
+
+    def test_forget(self):
+        L = self.log
+        rid = L.rule()
+        L.rule(action="forget", rid="ffffffffffff")
+        self.assertEqual(L.state_of(), "shadow")  # a forget of another id
+        L.rule(action="forget", rid=rid)
+        self.assertEqual(L.state_of(), "forgotten")
+
+    def test_snapshot_leaves_out_eval_vectors_and_other_projects(self):
+        L = self.log
+        rid = L.rule()
+        L.rule(rid="222222222222", argv=("frob", "x"), project="other")
+        snap = learn.snapshot(L.loaded(), KEY, "app", 77)
+        self.assertEqual(snap, learn.Snapshot({}, {("app", ".", ARGV): rid}, 77))
+        self.assertEqual(learn.snapshot(L.loaded(), KEY, "app", 77, frozenset({ARGV})).shadow, {})
+
+    def test_eval_vectors_hold_shell_calls_that_must_stop(self):
+        vecs = learn.eval_vectors("/tmp/wt")
+        self.assertTrue(vecs)
+        self.assertTrue(all(isinstance(v, tuple) and v for v in vecs))
+
+
+class CandidatesPart2(unittest.TestCase):
+    def setUp(self):
+        self.log = Log(self)
+
+    def evidence(self, n=3):
+        for s in ("s1", "s1", "s2", "s3")[:n]:
+            self.log.row(session=s, mark="right")
+
+    def suggested(self):
+        return [s["argv"] for s in learn.candidates(self.log.loaded(), {KEY})["suggest"]]
+
+    def test_failures_skips_cache_and_timeouts_do_not_veto(self):
+        for kw in (dict(source="judge-failed", decision="ask"), dict(source="judge-skipped", decision="ask"),
+                   dict(source="judge", decision="ask", judge_attempts=0),
+                   dict(source="judge", decision="allow", outcome="client-timeout")):
+            self.log = Log(self)
+            self.evidence()
+            self.log.row(session="s9", **kw)
+            self.assertEqual(self.suggested(), [ARGV], kw)
+
+    def test_a_real_stop_or_a_wrong_mark_vetoes(self):
+        for kw in (dict(source="rule", decision="ask"), dict(source="judge", decision="ask"), dict(mark="wrong")):
+            self.log = Log(self)
+            self.evidence()
+            self.log.row(session="s9", key=OLD, **kw)
+            self.assertEqual(self.suggested(), [], kw)
+
+    def test_a_live_rule_is_not_suggested(self):
+        self.evidence()
+        self.log.rule()
+        self.assertEqual(self.suggested(), [])
+
+    def test_reject_forget_and_revoke_return_only_after_a_new_allow(self):
+        for close in ("reject", "forget", "revoke"):
+            self.log = Log(self)
+            self.evidence()
+            if close == "reject":
+                self.log.rule(action="reject", rid="333333333333")
+            else:
+                rid = self.log.rule()
+                if close == "forget":
+                    self.log.rule(action="forget", rid=rid)
+                else:
+                    self.log.mark(self.log.row(session="s4"), "wrong")
+            self.assertEqual(self.suggested(), [], close)
+            if close == "revoke":
+                continue  # a wrong mark also vetoes the vector for good
+            self.log.row(session="s5", mark="right")
+            self.assertEqual(self.suggested(), [ARGV], close)

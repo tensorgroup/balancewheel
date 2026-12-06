@@ -589,7 +589,7 @@ def cmd_guard_learned(a, config, state):
              if isinstance(d.get("profile"), str) and isinstance(d.get("runtime"), str)}
     current = {guard_gate.current_key(config, p, r) for p, r in pairs
                if isinstance(p, str) and isinstance(r, str) and p in (config.get("profiles") or {})}
-    guard_learn.print_candidates(guard_learn.candidates(loaded["decisions"], current), sys.stdout)
+    guard_learn.print_candidates(guard_learn.candidates(loaded, current), sys.stdout)
     return 0
 
 

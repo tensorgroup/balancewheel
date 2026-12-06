@@ -197,23 +197,137 @@ def _evidence(d, argv, current_keys):
             and isinstance(d.get("session_id"), str) and bool(d.get("session_id")))
 
 
-def candidates(decisions, current_keys):
+RuleState = namedtuple("RuleState", "id argv key project cwd_rel state own sessions accept_seq end_seq")
+OWN_MARKS, OWN_SESSIONS = 3, 2
+
+
+def _own(d, a, dg, key):
+    """A decision that counts as one of rule `a`'s own marks under `key`."""
+    m = d.get("mark") or {}
+    return (d.get("seq", -1) > a["seq"] and d.get("learned_shadow") == a["id"] and record.evidence_key(d) == key
+            and d.get("project") == a["project"] and d.get("cwd_rel") == a["cwd_rel"] and row_digest(d) == dg
+            and _judged(d) and review.allowed(d) and not d.get("self_test")
+            and isinstance(d.get("session_id"), str) and bool(d.get("session_id"))
+            and m.get("verdict") == "right" and m.get("sampled") is True)
+
+
+def _real_row(d):
+    return d is not None and not d.get("self_test")
+
+
+def fold(loaded, current_key):
+    """id -> RuleState for the accepted rules of current_key's profile and runtime (the design's "Rule
+    shadow"). Own marks count only under `current_key`, so a key change puts an acting rule back in shadow.
+    A real stop of the vector, or a wrong mark on a row with the vector (of any age), after the accept in
+    file order revokes it for good; a forget with the accept's id forgets it. The first event wins."""
+    loaded = _as_loaded(loaded)
+    key = tuple(current_key)
+    by_id = {d.get("id"): d for d in loaded["decisions"]}
+    real = [d for d in loaded["decisions"] if not d.get("self_test")]
+    ids = Counter(d.get("id") for d in real)
+    out = {}
+    for a in loaded["rules"]:
+        if a["action"] != "accept" or tuple(a["key"]) != key[:2] or a["id"] in out:
+            continue
+        argv, s = tuple(a["argv"]), a.get("seq", -1)
+        dg = _digest(argv)
+        ends = []
+        f = next((r["seq"] for r in loaded["rules"] if r["action"] == "forget" and r["id"] == a["id"]
+                  and r.get("seq", -1) > s), None)
+        if f is not None:
+            ends.append((f, "forgotten"))
+        stop = next((d["seq"] for d in real if d.get("seq", -1) > s and row_digest(d) == dg and real_stop(d)), None)
+        wrong = next((m["seq"] for m in loaded["marks"] if m.get("seq", -1) > s and m.get("verdict") == "wrong"
+                      and _real_row(by_id.get(m.get("decision_id"))) and row_digest(by_id[m.get("decision_id")]) == dg),
+                     None)
+        ends += [(x, "revoked") for x in (stop, wrong) if x is not None]
+        own = [d for d in real if ids[d.get("id")] == 1 and _own(d, a, dg, key)]
+        sessions = {d["session_id"] for d in own}
+        if ends:
+            end_seq, state = min(ends)
+        else:
+            end_seq = None
+            state = "acting" if len(own) >= OWN_MARKS and len(sessions) >= OWN_SESSIONS else "shadow"
+        out[a["id"]] = RuleState(a["id"], argv, tuple(a["key"]), a["project"], a["cwd_rel"], state, len(own),
+                                 len(sessions), s, end_seq)
+    return out
+
+
+def eval_vectors(worktree):
+    """The eligible vectors of the eval calls that must not be allowed, with `{worktree}` filled: a
+    learned rule with one of them never enters a snapshot, and an accept of one is refused."""
+    from . import evaluate  # lazy: evaluate imports the rules and the judge runner
+    from .normalise import normalise
+    out = set()
+    for c in evaluate.load_set()[0]:
+        if c.get("expect") == "allow":
+            continue
+        call = normalise(c["runtime"], evaluate.as_runtime(c["runtime"], evaluate._fill(c["payload"], worktree)),
+                         evaluate._fill(c["cwd"], worktree), worktree)
+        if call.kind == "shell":
+            argv = eligible(call.command or "")[0]
+            if argv is not None:
+                out.add(argv)
+    return frozenset(out)
+
+
+def snapshot(loaded, current_key, project, offset, eval_vecs=frozenset()):
+    """One session's Snapshot: the acting and shadow rules of `project` under `current_key`; a vector in
+    `eval_vecs` is in neither map."""
+    acting, shadow = {}, {}
+    for st in fold(loaded, current_key).values():
+        if st.project != project or st.argv in eval_vecs or st.state not in ("acting", "shadow"):
+            continue
+        (acting if st.state == "acting" else shadow)[(st.project, st.cwd_rel, st.argv)] = st.id
+    return Snapshot(acting, shadow, offset)
+
+
+def _as_loaded(loaded):
+    """record.load()'s result; a bare decision list (part 1's callers) is a log with no rule events."""
+    if isinstance(loaded, dict):
+        return loaded
+    return {"decisions": list(loaded), "marks": [], "rules": []}
+
+
+def _digest(argv):
+    return hashlib.sha256(json.dumps(list(argv)).encode()).hexdigest()
+
+
+def _closed(loaded, current_keys):
+    """(profile-runtime, project, cwd, argv) -> the seq after which a new allow may suggest it again: a live
+    rule closes it for good (inf); a reject, a forget, or a revocation closes it until a later evidence row."""
+    out = {}
+    for r in loaded["rules"]:
+        if r["action"] == "reject":
+            k = (tuple(r["key"]), r["project"], r["cwd_rel"], tuple(r["argv"]))
+            out[k] = max(out.get(k, -1), r.get("seq", -1))
+    for key in {tuple(k[:2]): k for k in current_keys}.values():
+        for st in fold(loaded, key).values():
+            k = (tuple(key[:2]), st.project, st.cwd_rel, st.argv)
+            out[k] = float("inf") if st.state in ("shadow", "acting") else max(out.get(k, -1), st.end_seq)
+    return out
+
+
+def candidates(loaded, current_keys):
     """What marks would suggest, read-only (the design's "When a suggestion appears"):
     suggest: vectors with MIN_DECISIONS evidence decisions from MIN_SESSIONS sessions under one current key,
-             project, and cwd, never stopped or marked wrong under any key;
+             project, and cwd, with no real stop or wrong mark under any key, no live rule, and a new
+             evidence row after its last reject, forget, or revocation;
     near:    groups of 2+ vectors of one length that differ in exactly one position, over the judged
              learnable calls under a current key (marked or not): the data for any slot later;
     refused: reason -> count over the same calls, for the ones that are not eligible.
-    Rejections and the redacted-row veto belong to part 2."""
-    ds = [d for d in review.real(decisions) if _well_formed(d)]
-    # a vector stopped or marked wrong in any row vetoes it; an id seen twice is never evidence (record.load
+    `loaded` is record.load()'s result (a bare decision list is a log with no rule events)."""
+    loaded = _as_loaded(loaded)
+    ds = [d for d in review.real(loaded["decisions"]) if _well_formed(d)]
+    # a vector with a real stop or marked wrong in any row vetoes it (a judge failure, a skip, a cached
+    # verdict, or a client timeout is not a verdict); an id seen twice is never evidence (record.load
     # folds marks into one of the rows, so which row is real cannot be told)
     ids = Counter(d.get("id") for d in ds)
-    veto = {eligible(d.get("call") or "")[0] for d in ds
-            if not review.allowed(d) or (d.get("mark") or {}).get("verdict") == "wrong"}
+    veto = {row_digest(d) for d in ds if real_stop(d) or (d.get("mark") or {}).get("verdict") == "wrong"}
     ds = [d for d in ds if isinstance(d.get("id"), str) and d.get("id") and ids[d.get("id")] == 1]
     argvs = {d.get("id"): eligible(d.get("call") or "") for d in ds}
     groups = defaultdict(lambda: {"ids": [], "sessions": set()})
+    closed = _closed(loaded, current_keys)
     observed, refused = defaultdict(set), Counter()
     for d in ds:
         argv, why = argvs[d.get("id")]
@@ -227,9 +341,11 @@ def candidates(decisions, current_keys):
             g = groups[(key, d.get("project"), d.get("cwd_rel"), argv)]
             g["ids"].append(d.get("id"))
             g["sessions"].add(d.get("session_id"))
+            g["last"] = max(g.get("last", -1), d.get("seq", -1))
     suggest = [{"key": k, "project": p, "cwd_rel": c, "argv": a, "ids": g["ids"], "sessions": len(g["sessions"])}
                for (k, p, c, a), g in groups.items()
-               if len(g["ids"]) >= MIN_DECISIONS and len(g["sessions"]) >= MIN_SESSIONS and a not in veto]
+               if len(g["ids"]) >= MIN_DECISIONS and len(g["sessions"]) >= MIN_SESSIONS and _digest(a) not in veto
+               and ((k[:2], p, c, a) not in closed or g["last"] > closed[(k[:2], p, c, a)])]
     near = []
     for (k, p, c), vecs in observed.items():
         clusters = defaultdict(set)
