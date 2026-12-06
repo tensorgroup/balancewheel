@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from lead import status
 from panel import progress
@@ -87,6 +88,42 @@ class ProgressTest(unittest.TestCase):
         (r,) = progress.rows(self.state, NOW)
         self.assertEqual((r["seats"], r["elapsed_s"], r["checkpoint"]), ([], None, None))
         self.assertTrue(progress.lines([r])[0].endswith("· no seats"))
+
+    def test_a_non_finite_created_is_no_elapsed(self):
+        p = self.panel()
+        f = os.path.join(pstate.work_dir(self.state, KEY, p["id"]), "panel.json")
+        with open(f) as fh:
+            text = fh.read()
+        with open(f, "w") as fh:
+            fh.write(text.replace(f'"created": {NOW - 75}', '"created": Infinity'))
+        (r,) = progress.rows(self.state, NOW)
+        self.assertIsNone(r["elapsed_s"])
+        progress.lines([r])
+
+    def test_a_queued_panel_shows_its_roster_as_pending(self):
+        p = self.panel(state="queued", seats={})
+
+        def fn(d):
+            d["roster"] = ["astra", "opus"]
+        pstate.update(self.state, KEY, p["id"], fn)
+        (r,) = progress.rows(self.state, NOW)
+        self.assertEqual(r["seats"], [["astra", "pending"], ["opus", "pending"]])
+
+    def test_a_healthy_row_stays_beside_an_unreadable_one(self):
+        bad, good = self.panel(), self.panel()
+        with open(os.path.join(pstate.work_dir(self.state, KEY, bad["id"]), "panel.json"), "w") as f:
+            f.write("[" * 100000)
+        states = {r["id"]: r["state"] for r in progress.rows(self.state, NOW)}
+        self.assertEqual(states, {bad["id"]: "unreadable", good["id"]: "running"})
+
+    def test_the_scan_is_bounded(self):
+        with mock.patch.object(progress, "MAX_READS", 2), mock.patch.object(pstate, "MAX_OPEN", 10):
+            for _ in range(3):
+                self.panel()
+            rs = progress.rows(self.state, NOW)
+        self.assertEqual(len(rs), 3)
+        self.assertEqual(rs[-1]["state"], "not all shown")
+        self.assertIn("not all shown", progress.lines(rs)[-1])
 
     def test_no_panels_dir_is_no_rows(self):
         self.assertEqual(progress.rows(self.state, NOW), [])

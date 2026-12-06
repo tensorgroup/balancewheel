@@ -5,6 +5,7 @@ panel, and a panel whose lead has ended, are still shown. Read-only: nothing her
 A panel that cannot be read is a row with the state `unreadable`, never an exception. Every panel field
 is lead-influenced text, so `lines` escapes it with `safe()`; the cockpit renders rows as text nodes.
 """
+import math
 import os
 import stat
 
@@ -12,8 +13,15 @@ from lead.guard.review import safe
 from panel import state as pstate
 
 MAX_KEYS = 200  # worktree keys scanned per call
+MAX_IDS = 20  # panel ids read per worktree key: the newest by id order is not knowable, so the last 20 names
+MAX_READS = 400  # panel.json files read per call in all
 MAX_SEATS = 12  # seats shown per panel
+NAME_CHARS = 64
 DONE = ("ok",)
+
+
+def _finite(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def _keys(state) -> list:
@@ -37,41 +45,49 @@ def seat_status(name, entry, asks) -> str:
         return "answering"
     entry = entry if isinstance(entry, dict) else {}
     status = entry.get("status")
+    if not isinstance(status, str):
+        return "pending"
     if status == "running":
         return "running"
     if status in DONE:
         return "done"
     if status == "absent":
         reason = entry.get("reason")
-        return f"absent ({reason})" if isinstance(reason, str) and reason else "absent"
+        return f"absent ({reason[:80]})" if isinstance(reason, str) and reason else "absent"
     return "pending"
 
 
 def _row(key, pid, panel, now) -> dict:
     seats = panel.get("seats") if isinstance(panel.get("seats"), dict) else {}
+    if not seats and isinstance(panel.get("roster"), list):  # a queued panel: its seats are not set up yet
+        seats = {n: {} for n in panel["roster"] if isinstance(n, str)}
     asks = [a for a in panel.get("asks") or [] if isinstance(a, dict)] if isinstance(panel.get("asks"), list) else []
     created = panel.get("created")
-    elapsed = max(0.0, now - created) if isinstance(created, (int, float)) and not isinstance(created, bool) else None
+    elapsed = max(0.0, now - created) if _finite(created) and _finite(now - created) else None
     worktree = panel.get("worktree")
     return {"key": key, "id": pid, "worktree": worktree if isinstance(worktree, str) else None,
             "checkpoint": panel.get("checkpoint") if isinstance(panel.get("checkpoint"), str) else None,
             "state": panel.get("state"), "elapsed_s": elapsed,
-            "seats": [[str(n), seat_status(n, e, asks)] for n, e in list(seats.items())[:MAX_SEATS]]}
+            "seats": [[str(n)[:NAME_CHARS], seat_status(n, e, asks)] for n, e in list(seats.items())[:MAX_SEATS]]}
 
 
 def rows(state, now) -> list:
     """The open panels (queued, running, ready) of every worktree, oldest key first, and a row with the state
     `unreadable` for a panel or a worktree's panel dir that cannot be read."""
-    out = []
+    out, reads = [], 0
     for key in _keys(state):
         ids = pstate.panel_ids(state, key)
         if ids is None:
             out.append({"key": key, "id": None, "state": "unreadable"})
             continue
-        for pid in ids:
+        for pid in ids[-MAX_IDS:]:
+            if reads >= MAX_READS:
+                out.append({"key": None, "id": None, "state": "not all shown"})
+                return out
+            reads += 1
             try:
                 panel = pstate.load(state, key, pid)
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 panel = None
             if not isinstance(panel, dict):
                 out.append({"key": key, "id": pid, "state": "unreadable"})
@@ -107,6 +123,9 @@ def lines(rs) -> list:
     """`bw status` lines: one per row, every panel field escaped."""
     out = []
     for r in rs:
+        if r["state"] == "not all shown":
+            out.append("  (more panel state than bw status reads; not all shown)")
+            continue
         if r["state"] == "unreadable":
             what = f"panel {safe(r['id'])}" if r.get("id") else "panels"
             out.append(f"  {what} of worktree {safe(r['key'])}: unreadable")
