@@ -13,6 +13,7 @@ import random
 import sys
 import textwrap
 import time
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 from lead.guard import any_judge, judge_model, record  # noqa: E402
@@ -24,7 +25,7 @@ VERDICTS = {"r": "r", "right": "r", "w": "w", "wrong": "w", "s": "s", "skip": "s
 
 
 def safe(value):
-    """A lead-originated string with every control character shown as an escape (a lead must not
+    """A lead-originated string with every control and format character (bidi overrides, zero-width) shown as an escape (a lead must not
     be able to repaint the terminal the user marks decisions on). A backslash is doubled, so an escape
     the lead typed never prints like a real control character. Other printable text is unchanged."""
     out = []
@@ -32,7 +33,7 @@ def safe(value):
         o = ord(ch)
         if ch == "\\":
             out.append("\\\\")  # a typed backslash-x-1-b must never print like a real ESC
-        elif o < 0x20 or o == 0x7f or 0x80 <= o < 0xa0 or ch in "\u2028\u2029":
+        elif o < 0x20 or o == 0x7f or 0x80 <= o < 0xa0 or ch in "\u2028\u2029" or unicodedata.category(ch) == "Cf":
             out.append({9: "\\t", 13: "\\r"}.get(o) or (f"\\x{o:02x}" if o < 0x100 else f"\\u{o:04x}"))
         else:
             out.append(ch)
@@ -243,9 +244,9 @@ def run(state_dir, profile=None, recent=20, sample=5, list_only=False, stdin=Non
     rng = rng or random.SystemRandom()
     loaded = record.load(state_dir)
     for m in loaded["orphan_marks"]:
-        print(f"bw: ignoring an orphan mark (no decision {m.get('decision_id')})", file=sys.stderr)
+        print(safe(f"bw: ignoring an orphan mark (no decision {m.get('decision_id')})"), file=sys.stderr)
     for w in loaded["warnings"]:
-        print(f"bw: guard log: {w}", file=sys.stderr)
+        print(safe(f"bw: guard log: {w}"), file=sys.stderr)
     if items is None:
         key = select_key(loaded["decisions"], profile)
     if key is None:

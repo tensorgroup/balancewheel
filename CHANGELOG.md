@@ -13,6 +13,16 @@ not against the prose.
 
 ## [Unreleased]
 
+### Fixed (guard state files)
+
+- **No lead can write bw's guard state files or their locks, also when the state dir lies inside a write grant** (a custom `state_dir` in a git common dir). `lead_grants` adds a last literal write deny on each guard file and its `.lock`. Before, only the read was denied there, so a lead could append a decision or a mark to `guard.jsonl`, or put a FIFO where bw takes a lock. bw's atomic JSON writer now makes its temp file with `mkstemp` (a random name, created exclusively), so a link planted at the old guessable name `<file>.<pid>.tmp` is never followed. This changes every lead's sandbox key: containment passes reset.
+- **A guarded lead does not start (exit 7) when the state dir lies inside the project's git common dir, or when a guard state file is a symlink or has another hard link.** The git common dir is a write grant, so in that layout a lead could change the guard clients that agy and Kimi run on every call, or bw's temp and lock files. A link may have been planted before this version denied writes there. The guard lock files are also read-denied now, so a lead cannot hold one.
+
+### Added (guard learned rules, part 1: the data)
+
+- **Two new fields on each guard decision row in `guard.jsonl`.** `judge_attempts`: how many judge children ran for a gray call (1 for a fresh verdict, 2 after a retry, 0 for a cache hit or a skipped judge, `null` for a call the rules decided). `cwd_rel`: the call's cwd relative to the worktree (`.` at its root, `null` outside it). Learned rules (Phase D) count only rows with a fresh verdict, and bind a rule to its cwd. Older rows have neither field and are never evidence.
+- **`bw guard learned --candidates`** (read-only): the exact calls that sampled marks would suggest as learned rules, the groups of calls that differ in one argument, and the judged calls that are not eligible, by reason. `guard.jsonl` may hold `rule` events (`v` 1: `id`, `action` accept/reject/forget, `argv`, `project`, `cwd_rel`, `key`, `evidence`, a numeric `ts`); `record.load` drops a malformed one with a warning. Nothing writes them yet. `bw guard review` escapes Unicode format characters (bidi overrides, zero-width) in log text and in its warnings, as it does control characters. A malformed `cwd` (a NUL) logs `cwd_rel` as `null` and keeps the decision.
+
 ### Fixed (the guard client deadline)
 
 - **A stalled agy or Kimi guard client is denied again.** The 20 s watchdog in `hook.sh` could not kill the client under a guarded lead's strict signal rule (the two are siblings), so a stalled client reached the runtime's 60 s timeout, which runs the call. The client (`hook.py`) now ends itself with `SIGALRM` at 20 s, and `hook.sh` answers a deny. It arms the timer before its imports, with the default action and the signal unblocked, so a disposition the runtime passes down cannot outlast it; only the interpreter's own start runs before the timer. The test runs it under the sandbox with the strict rule, also with `SIGALRM` ignored and blocked at the start, and checks that the client ended on the alarm (exit 142).

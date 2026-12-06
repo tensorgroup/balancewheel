@@ -30,6 +30,7 @@ BW_PANEL_VIEW (lead/protocol/panel.md, rendered with literal paths). Every drain
 schedules the worker; workers run in their own sessions and outlive a lead switch and `bw lead`
 itself. bw prints nothing about panels: a problem is one `panel` notice in the inbox.
 """
+import contextlib
 import fcntl
 import json
 import math
@@ -299,10 +300,17 @@ class Session:
         try:
             os.makedirs(gdir, mode=0o700, exist_ok=True)
             for name in ("hook.py", "hook.sh", "pi_guard.ts"):
-                tmp = os.path.join(gdir, f".{name}.{os.getpid()}.tmp")
-                shutil.copyfile(os.path.join(launch.HERE, name), tmp)
-                os.chmod(tmp, 0o444)
-                os.replace(tmp, os.path.join(gdir, name))
+                # a random, exclusive temp name: a link planted at a guessable one is never followed
+                fd, tmp = tempfile.mkstemp(dir=gdir, prefix=f".{name}.", suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "wb") as out, open(os.path.join(launch.HERE, name), "rb") as src:
+                        shutil.copyfileobj(src, out)
+                    os.chmod(tmp, 0o444)
+                    os.replace(tmp, os.path.join(gdir, name))
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp)
+                    raise
         except OSError as e:
             raise GuardUnavailable(f"guard cannot start: the guard clients could not be installed ({e})")
         stale = launch.read_markers(self.markers_path)
@@ -770,6 +778,18 @@ def _guard_ready(ctx, lead_name):
         sandbox.refuse_overlap(ctx.state, [ctx.project.worktree])
     except ValueError as e:
         return f"the guard state dir must be outside the worktree: {e}"
+    # The git common dir is a write grant too. With the state dir inside it, the lead could change the guard
+    # clients it runs on every call, a temp file before bw renames it, or a lock (the sandbox denies only
+    # named files there). So a guarded lead does not start in that layout.
+    common = getattr(ctx.project, "common_dir", None)
+    try:
+        sandbox.refuse_overlap(ctx.state, [common] if isinstance(common, str) and common else [])
+    except ValueError as e:
+        return f"the guard state dir must be outside the git common dir, a lead write grant: {e}"
+    linked = sandbox.linked_guard_files(ctx.state)
+    if linked:
+        return ("a guard state file has another name (a hard or symbolic link), so a lead may have written it: "
+                + ", ".join(linked))
     if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # unreachable today: agy guard is bw-contained
         return "a guarded agy lead runs under bw sandbox with its own gemini dir; this lead does not"
     if lead["runtime"] == "kimi" and not guard_install.kimi_installed():

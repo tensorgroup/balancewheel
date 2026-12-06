@@ -1,7 +1,9 @@
 """paths.py — where lead state lives, and how lead code finds the config loader."""
+import contextlib
 import json
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "metrics"))
@@ -20,14 +22,28 @@ def state_dir(config=None):
     return (config or load_config())["state_dir"]
 
 
+def _umask():
+    m = os.umask(0)
+    os.umask(m)
+    return m
+
+
 def write_json_atomic(path, obj):
-    """Temp file in the same directory, then rename: readers never see a partial file."""
+    """Temp file in the same directory, then rename: readers never see a partial file. The temp file has a
+    random name and is created exclusively (mkstemp), so a link or FIFO planted at a guessable name is never
+    followed (a state dir can lie inside a lead's write grant)."""
     d = os.path.dirname(path) or "."
     os.makedirs(d, exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(obj, f)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o666 & ~_umask())  # the mode open() gave before: a user-chosen output stays readable
+        with os.fdopen(fd, "w") as f:
+            json.dump(obj, f)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 class locked_dir:

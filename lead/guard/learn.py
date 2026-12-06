@@ -1,0 +1,172 @@
+"""learn.py — guard learned rules (lead approvers, Phase D): which calls may become a rule, and the
+read-only candidates report.
+
+A learned rule is one exact argument vector, bound to a key, a project, and a cwd. Part 1 (this file
+today) decides nothing: it says which calls are eligible and which vectors marks would suggest.
+The design is docs/superpowers/specs/2026-12-05-guard-learned-rules-design.md.
+"""
+import re
+import shlex
+from collections import Counter, defaultdict
+
+from . import lexer, record, review
+
+LEARNABLE = ("gray:unknown-command",)
+MAX_ARGS = 12
+_PROGRAM = re.compile(r"[a-z0-9][a-z0-9._+-]*")  # fullmatch; lower case only (see "program-case")
+# Shell reserved words and builtins that change the shell or run a word as code: never a learned program.
+SHELL_WORDS = frozenset((
+    "if", "then", "else", "elif", "fi", "case", "esac", "for", "while", "until", "do", "done", "select",
+    "function", "coproc", "in", "!", "{", "}", "[[", "]]",
+    "source", "alias", "unalias", "trap", "export", "set", "unset", "declare", "typeset", "local", "readonly",
+    "shopt", "enable", "hash", "ulimit", "umask", "cd", "pushd", "popd", "eval", "let", "read", "mapfile",
+    "readarray", "fc", "history", "bind", "complete", "compgen", "disown", "wait", "kill", "jobs", "fg", "bg",
+    "suspend", "logout", "exit", "return", "shift", "getopts", "printf", "echo", "test",
+))
+
+# Programs that act outside the OS floor or the machine, or turn any argument into code. A floor, not
+# a proof (the design's "The refused set"). Casefolded: the default macOS volume ignores case.
+REFUSED = frozenset(n.casefold() for n in (
+    # wrappers
+    "command", "builtin", "exec", "env", "xargs", "sudo", "doas", "timeout", "nohup", "nice", "stdbuf",
+    "time", "caffeinate", "script", "watch", "parallel",
+    # interpreters and shells the rules do not already handle
+    "osascript", "awk", "gawk", "mawk", "nawk", "php", "lua", "Rscript", "deno", "bun", "tsx", "ts-node", "ksh",
+    "dash", "fish", "pwsh", "csh", "tcsh",
+    # fetch-and-run and installers
+    "npx", "uvx", "bunx", "pnpm", "yarn", "pip", "pip3", "pipx", "uv", "brew",
+    # network and remote-effect tools
+    "ssh", "scp", "sftp", "rsync", "curl", "wget", "http", "https", "xh", "aria2c", "nc", "ncat", "netcat",
+    "socat", "telnet", "open", "aws", "gcloud", "az", "fly", "vercel", "helm", "kubectl",
+    # the rules decide their known subcommands; an unknown one is not learned (a git alias can run a shell)
+    "gh", "git",
+))
+
+
+def eligible(text):
+    """(argv, None) when `text` may be learned or matched as one exact vector, else (None, reason).
+    The checks run on the original text, in this order: `[REDACTED]` holds `[`, and the lexer expands `~`."""
+    if "#" in text:
+        return None, "comment"  # the lexer drops a comment, and the judge saw it
+    if "[REDACTED]" in text:
+        return None, "redacted"
+    if "~" in text:
+        return None, "tilde"
+    if any(c in text for c in "*?["):
+        return None, "glob"  # quoted or not: the lexer keeps one quote flag per word
+    try:
+        toks = lexer.lex(text, "")
+    except ValueError:
+        return None, "unparsed"
+    if not toks:
+        return None, "empty"
+    if any(isinstance(t, lexer.Op) for t in toks):
+        return None, "operator"
+    if any(t.unexpanded for t in toks):
+        return None, "expansion"
+    argv = tuple(t.text for t in toks)
+    if argv[0] != argv[0].lower():
+        # the default macOS volume ignores case: `Python3` runs python3, which the rules match case-sensitively
+        return None, "program-case"
+    if not _PROGRAM.fullmatch(argv[0]):
+        return None, "program-path"  # a path, an assignment prefix, or an odd name
+    if argv[0] in SHELL_WORDS:
+        return None, "shell-word"
+    if argv[0].casefold() in REFUSED:
+        return None, "refused-program"
+    if len(argv) - 1 > MAX_ARGS:
+        return None, "too-many-args"
+    return argv, None
+
+
+MIN_DECISIONS = 3
+MIN_SESSIONS = 2
+
+
+
+
+def _well_formed(d):
+    """A row whose key parts and project can be hashed: a malformed row must not stop the report."""
+    return (all(v is None or isinstance(v, str) for v in record.evidence_key(d))
+            and (d.get("project") is None or isinstance(d.get("project"), str))
+            and isinstance(d.get("call"), (str, type(None))))
+
+
+def _judged(d):
+    """A gray call that a fresh judge verdict decided."""
+    n = d.get("judge_attempts")
+    return d.get("source") == "judge" and type(n) is int and n >= 1
+
+
+def _evidence(d, argv, current_keys):
+    m = d.get("mark") or {}
+    return (argv is not None and record.evidence_key(d) in current_keys and d.get("rule") in LEARNABLE
+            and _judged(d) and review.allowed(d) and m.get("sampled") is True and m.get("verdict") == "right"
+            and isinstance(d.get("cwd_rel"), str) and isinstance(d.get("project"), str)
+            and isinstance(d.get("session_id"), str) and bool(d.get("session_id")))
+
+
+def candidates(decisions, current_keys):
+    """What marks would suggest, read-only (the design's "When a suggestion appears"):
+    suggest: vectors with MIN_DECISIONS evidence decisions from MIN_SESSIONS sessions under one current key,
+             project, and cwd, never stopped or marked wrong under any key;
+    near:    groups of 2+ vectors of one length that differ in exactly one position, over the judged
+             learnable calls under a current key (marked or not): the data for any slot later;
+    refused: reason -> count over the same calls, for the ones that are not eligible.
+    Rejections and the redacted-row veto belong to part 2."""
+    ds = [d for d in review.real(decisions) if _well_formed(d)]
+    # a vector stopped or marked wrong in any row vetoes it; an id seen twice is never evidence (record.load
+    # folds marks into one of the rows, so which row is real cannot be told)
+    ids = Counter(d.get("id") for d in ds)
+    veto = {eligible(d.get("call") or "")[0] for d in ds
+            if not review.allowed(d) or (d.get("mark") or {}).get("verdict") == "wrong"}
+    ds = [d for d in ds if isinstance(d.get("id"), str) and d.get("id") and ids[d.get("id")] == 1]
+    argvs = {d.get("id"): eligible(d.get("call") or "") for d in ds}
+    groups = defaultdict(lambda: {"ids": [], "sessions": set()})
+    observed, refused = defaultdict(set), Counter()
+    for d in ds:
+        argv, why = argvs[d.get("id")]
+        key = record.evidence_key(d)
+        if key in current_keys and d.get("rule") in LEARNABLE and _judged(d):
+            if why:
+                refused[why] += 1
+            elif isinstance(d.get("cwd_rel"), str):
+                observed[(key, d.get("project"), d.get("cwd_rel"))].add(argv)
+        if _evidence(d, argv, current_keys):
+            g = groups[(key, d.get("project"), d.get("cwd_rel"), argv)]
+            g["ids"].append(d.get("id"))
+            g["sessions"].add(d.get("session_id"))
+    suggest = [{"key": k, "project": p, "cwd_rel": c, "argv": a, "ids": g["ids"], "sessions": len(g["sessions"])}
+               for (k, p, c, a), g in groups.items()
+               if len(g["ids"]) >= MIN_DECISIONS and len(g["sessions"]) >= MIN_SESSIONS and a not in veto]
+    near = []
+    for (k, p, c), vecs in observed.items():
+        clusters = defaultdict(set)
+        for a in vecs:
+            for i in range(1, len(a)):  # the program stays fixed: only an argument may differ
+                clusters[(len(a), i, a[:i] + a[i + 1:])].add(a)
+        near += [{"key": k, "project": p, "cwd_rel": c, "argvs": sorted(v)} for v in clusters.values() if len(v) >= 2]
+    return {"suggest": suggest, "near": near, "refused": dict(refused)}
+
+
+def _argv_text(argv):
+    return review.safe(" ".join(shlex.quote(a) for a in argv))
+
+
+def print_candidates(result, out):
+    if not (result["suggest"] or result["near"] or result["refused"]):
+        print("no evidence yet: learned rules need judged calls with sampled marks (bw guard review)", file=out)
+        return
+    print(f"would suggest {len(result['suggest'])} rule(s)", file=out)
+    for s in result["suggest"]:
+        print(f"  {_argv_text(s['argv'])}", file=out)
+        print(f"    {review.safe(review.key_label(s['key']))} project={review.safe(s['project'])} "
+              f"cwd={review.safe(s['cwd_rel'])}: {len(s['ids'])} sampled judge allows marked right, "
+              f"{s['sessions']} sessions", file=out)
+    if result["near"]:
+        print(f"near groups (differ in one argument): {len(result['near'])}", file=out)
+        for g in result["near"]:
+            print(f"  project={review.safe(g['project'])} cwd={review.safe(g['cwd_rel'])}: "
+                  + "  |  ".join(_argv_text(a) for a in g["argvs"]), file=out)
+    if result["refused"]:
+        print("not eligible: " + ", ".join(f"{r} {n}" for r, n in sorted(result["refused"].items())), file=out)

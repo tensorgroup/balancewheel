@@ -1,6 +1,8 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard; `bw setup instructions` names a source over 200 lines ("One set of instructions
+*Updated 2026-12-05 (latest): learned rules, part 1 ("Learned rules: the data"): new row fields, the
+guard state files are write-denied, `bw guard learned --candidates`.
+Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard; `bw setup instructions` names a source over 200 lines ("One set of instructions
 for every lead").
 Updated 2026-12-01 (latest): `bw start` updates bw from the last background fetch and reads tool
 versions at the same time, so it no longer waits for the network or for each version in turn.
@@ -57,6 +59,7 @@ outside a git worktree it shows `bw status`.
     bw sandbox verify <rt>   # attack-test a bw-contained runtime (pi, kimi; codex and agy leads that bw contains)
     bw guard review          # audit the guard's stops and sampled allows, one evidence key at a time
     bw guard review --remark <id>  # mark a decision again, to correct a wrong mark
+    bw guard learned --candidates  # read-only: the exact calls your marks would suggest as learned rules
     bw guard verify <rt>     # attack-test the guard on a runtime (pi, kimi, agy) and record a pass
     bw guard install kimi    # add the guard's hook block to Kimi's config.toml (uninstall: bw guard uninstall kimi)
     bw panel <checkpoint> [target]  # convene a review panel (your lead does this for you; see below)
@@ -200,7 +203,8 @@ once for each bw-contained lead runtime.
   runtime version). An agy lead in `guard` or `bypass` runs under `bw sandbox` (since 2026-12-05; see
   "agy under the guard" below). `bw status` prints a `guard:` line
   per evidence key, and `bw lead` exits 7 when a guarded lead cannot start: the state dir
-  overlaps the worktree, the socket path is over the length limit, the runtime's hook is not
+  overlaps the worktree or lies inside the git common dir, a guard state file is a link (since
+  2026-12-05), the socket path is over the length limit, the runtime's hook is not
   installed, the guard clients could not be copied, the start-time self-test fails, or Node 22.6+
   is missing (a guarded pi lead needs it). Two per-profile keys steer the rules:
   `protected_branches` (default `main`, `master`; a push or a fetch into one asks) and
@@ -247,6 +251,20 @@ once for each bw-contained lead runtime.
     check, or an incomplete eval has no cooldown: the new key needs the gate's full counts. A
     profile pinned `acting` on an unverified key exits 7. `bw improve` suggests `auto` for a
     profile pinned `shadow` when every other condition holds.
+  - **Learned rules: the data (since 2026-12-05).** A learned rule (Phase D of the lead approvers) will
+    let one exact call, which you marked right again and again, run without a judge call. Part 1
+    changes no decision. It logs two new fields on each decision row: `judge_attempts` (a fresh
+    verdict is 1 or 2; a cache hit is 0) and `cwd_rel` (the cwd relative to the worktree).
+    `bw guard learned --candidates` shows, read-only:
+    - the exact calls that would be suggested: 3 sampled judge allows marked right, from 2
+      sessions, under the current evidence key, in one project and cwd, never stopped or marked
+      wrong;
+    - groups of calls that differ in one argument (the data for any wider rule later);
+    - how many judged calls were not eligible, by reason. Only a single command with literal
+      arguments is eligible: no operator, expansion, `#`, `~`, or glob character, and not a
+      wrapper, an installer, a network tool, `gh`, or `git`.
+    Rows from before this version have neither field and are never evidence. The design is
+    `docs/superpowers/specs/2026-12-05-guard-learned-rules-design.md`.
   - **After upgrading.** pi and Kimi leads need `bw sandbox verify` again (the adapter hash
     changed); run `bw guard verify pi` once to record a guard pass, and `bw guard verify pi --interactive`
     once at a terminal (the guard key changed in 2026-11-23); and launch a Claude

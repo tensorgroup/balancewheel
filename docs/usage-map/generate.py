@@ -115,7 +115,7 @@ def commands():
         sub = words[2] if len(words) > 2 and top in ("guard", "triage", "sandbox", "improve", "setup", "seat", "panel", "pack") and not words[2].startswith(("[", "-", "<", '"')) else ""
         cid = f"cmd:{top}" + (f".{sub}" if sub else "")
         flags = [{"name": f} for f in re.findall(r"--[a-z][a-z-]*", e["usage"])]
-        fn = {"sandbox": "verify", "guard": "guard_verify" if sub == "verify" else "guard"}.get(top, top)
+        fn = {"sandbox": "verify", "guard": {"verify": "guard_verify", "learned": "guard_learned"}.get(sub, "guard")}.get(top, top)
         item = {
             "id": cid,
             "name": f"{top} {sub}".strip(),

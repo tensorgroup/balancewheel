@@ -23,6 +23,7 @@ import glob
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -103,6 +104,21 @@ SEAT_ATTACK_ROOT = os.path.join("~", ".cache", "bw-seat-attack")
 # bw's guard log and guard state files under state_dir: a lead never reads them
 GUARD_STATE = ("guard.jsonl", "guard-mode.json", "guard-verify.json", "guard-eval.json", "guard-offer.json",
                "guard-interactive.json")
+
+
+def linked_guard_files(state):
+    """The guard state files in `state` that are a symlink or have more than one hard link: another name
+    that a lead may have made, before bw denied writes there, to write bw's evidence through."""
+    out = []
+    for n in GUARD_STATE:
+        p = os.path.join(state, n)
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode) or st.st_nlink > 1:
+            out.append(p)
+    return out
 
 
 def check_path(p):
@@ -269,6 +285,10 @@ def lead_grants(project, runtime, state_dir):
     # bw's record of task worktrees and its lock: a lead must not mark another folder for removal.
     rules += [("deny", "subpath", os.path.join(state, "worktrees")),
               ("deny", "subpath", os.path.join(state, "worktrees.lock.d"))]
+    # bw's guard log, its state files, and their locks: a lead must not plant a decision, a mark, or a rule,
+    # or a link or FIFO where bw opens next. (bw's atomic writer makes its temp file with mkstemp: a random
+    # name, O_EXCL, so no planted link is followed. A profile holds no regex rule.)
+    rules += [("deny", "literal", os.path.join(state, n + x)) for n in GUARD_STATE for x in ("", ".lock")]
     # Seatbelt checks a rename against the renamed path only, not the names inside it: a lead could move a
     # writable dir out, change a denied name inside it, and move it back (reproduced 2026-12-05 on
     # ~/.kimi-code and on a worktree). So the node of every write root, and of every dir between a root
@@ -302,7 +322,7 @@ def lead_grants(project, runtime, state_dir):
     # project's redacted calls and judge reasons): never readable by a lead, except its own view
     # (which holds its panels' view dirs and the wait helper).
     denied = [os.path.join(state, "sealed"), os.path.join(state, "inbox.jsonl"), views, os.path.join(state, "panels")]
-    denied += [os.path.join(state, n) for n in GUARD_STATE]
+    denied += [os.path.join(state, n + x) for n in GUARD_STATE for x in ("", ".lock")]  # a lock, too: no contention
     # All of bw's seat state (homes and logins hold a seat's own OAuth login; staging may hold staged
     # token bytes; a lead that opened the login lock could hold it), and the seat attack's run dirs.
     denied += [os.path.join(state, "seats"), _real(SEAT_ATTACK_ROOT)]
