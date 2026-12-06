@@ -491,7 +491,8 @@ once for each bw-contained lead runtime.
     (spaces alone, too), and end of input only run the checks (`just running the checks`). A
     linked worktree with no lead (a task worktree, or one you made) gets no question. A
     repository with no default branch, or whose default branch is local (no `origin` remote, below),
-    and no idle task worktree gets no question either; the lead starts here. When bw cannot read the default branch (a git error or a timeout), it still
+    and no idle task worktree gets no question either; the lead starts here. With a local default and an
+    idle task worktree, bw asks, Enter works here, and `n` makes a task worktree. When bw cannot read the default branch (a git error or a timeout), it still
     asks, and Enter works here. A named lead that cannot start now (`bw start <lead>`) is refused
     before the question, so no task worktree is made for it. Enter makes the worktree from the
     committed default branch: uncommitted edits stay in the checkout, so press `h` to work on

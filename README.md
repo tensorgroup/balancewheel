@@ -290,7 +290,8 @@ In a terminal, when the project has a default branch (`origin/HEAD`), `bw start`
 branch, Enter makes a task worktree (`<repo>.bw/<ID>`) and starts the lead there, and `h` works in the
 checkout (a quick, small fix, or your uncommitted edits). On another branch, Enter works in the checkout and
 `n` makes a task worktree. A new project with no remote gets no question; when a lead already runs there,
-`bw start` offers a task worktree from the checkout's own branch.
+`bw start` offers a task worktree from the checkout's own branch; with an idle task worktree and no lead, Enter
+works in the checkout and `n` makes one.
 
 Inside a project, plain `bw` also starts the lead in the terminal you are in. It does not update
 tools or run checks.
