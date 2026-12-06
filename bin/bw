@@ -24,6 +24,8 @@
   bw cap <plan> [--resets-at <epoch>]             record that a plan is capped
   bw inbox [--project] [--all]                    open asks from leads and notices from bw (--project: this
                                                   worktree only; --all: answered and withdrawn ones too)
+  bw inbox close <id>... [--reason TEXT]          close open asks you no longer need (bw answer still works)
+  bw inbox close --stale [--project]              close every open ask marked maybe stale
   bw answer <id> "<text>"                         answer an ask (or close a notice); the lead reads it from
                                                   its inbox file
   bw sandbox verify <runtime> [--lead <lead>]     attack-test a bw-contained runtime, record a pass
@@ -327,7 +329,61 @@ def _age(ts, now):
     return f"{m:.0f}m ago" if m < 120 else f"{m / 60:.0f}h ago" if m < 48 * 60 else f"{m / 1440:.0f}d ago"
 
 
+def _inbox_usage(msg):
+    print(f"bw inbox: {msg}; usage: bw inbox close <id>... [--reason TEXT] | bw inbox close --stale [--project]",
+          file=sys.stderr)
+    return 2
+
+
+def cmd_inbox_close(a, config, state):
+    """`bw inbox close`: ids or --stale, never both; it does not expire first (that would change an id's state)."""
+    ids, stale = list(getattr(a, "ids", None) or []), getattr(a, "stale", False) is True
+    if getattr(a, "all", False) is True:
+        return _inbox_usage("close takes no --all")
+    if stale == bool(ids):
+        return _inbox_usage("give ids or --stale")
+    if stale and getattr(a, "reason", None) is not None:
+        return _inbox_usage("--stale takes no --reason")
+    if not stale and getattr(a, "project", False) is True:
+        return _inbox_usage("--project goes with --stale")
+    try:
+        project = resolve_project(os.getcwd(), config).worktree_key if a.project else None
+        before = {i.get("id"): i for i in inbox.load(state)["items"]}
+        if stale:
+            hours = (config.get("inbox") or {}).get("stale_hours", 24)
+            if not hours:
+                print("bw: stale_hours is 0: no ask counts as stale")
+                return 0
+            recs = inbox.close_stale(state, hours, project=project)
+        else:
+            recs = inbox.close_by_user(state, ids, a.reason)
+    except ValueError as e:
+        print(f"bw: {e}", file=sys.stderr)
+        return 2
+    except OSError as e:  # withdraw_many appends one record per ask: some may be closed already
+        print(f"bw: the inbox could not be read or written ({type(e).__name__}): {inbox.path(state)}; some asks"
+              " may be closed — bw inbox --all shows them", file=sys.stderr)
+        return 1
+    closed = [r["ask_id"] for r in recs]
+    for item_id in closed:
+        print(f"bw: closed {safe(item_id)}: {inbox.first_line((before.get(item_id) or {}).get('text', ''))}")
+    for item_id in dict.fromkeys(ids):
+        if item_id not in closed:
+            print(f"bw: {safe(item_id)} is not an open ask")
+    if stale and not closed:
+        print("bw: no open ask is marked maybe stale")
+        return 0
+    return 0 if closed else 1
+
+
 def cmd_inbox(a, config, state):
+    what = getattr(a, "what", None)  # read by type: a caller may pass a bare namespace
+    if what == "close":
+        return cmd_inbox_close(a, config, state)
+    if isinstance(what, str):
+        return _inbox_usage(f"unknown subcommand {safe(what)}")
+    if getattr(a, "stale", False) is True or isinstance(getattr(a, "reason", None), str):
+        return _inbox_usage("--stale and --reason go with close")
     try:
         project = resolve_project(os.getcwd(), config).worktree_key if a.project else None
     except ValueError as e:
@@ -363,8 +419,9 @@ def cmd_inbox(a, config, state):
         print(f"  {safe(i.get('text', ''))}")
         if i["status"] == "withdrawn":
             w = i.get("withdrawn") or {}
-            who = "expired by bw" if w.get("from") == "bw" else "withdrawn by the lead"
-            print(f"  {who}: {safe(w.get('reason') or inbox.NO_REASON)}")
+            who = inbox.withdraw_label(w)
+            reason = w.get("reason") or inbox.NO_REASON
+            print(f"  {who}" if reason == who else f"  {who}: {safe(reason)}")
         elif i["status"] == "answered":
             ans = i.get("answer") or {}
             if ans.get("from") == "triage":
@@ -413,6 +470,9 @@ def cmd_answer(a, config, state):
               f"({type(e).__name__}); it will refresh at the next session start")
         return 0
     print(f"bw: answered {safe(a.id)}; the lead sees it in its inbox file; tell it to look")
+    if item.get("withdrawn"):
+        print("bw: this ask was closed; the next lead in that worktree sees your answer without the question"
+              " — put the context in your answer")
     if item.get("source") == "session":
         print("bw: the lead never saw this id; tell it which question you mean")
     return 0
@@ -671,6 +731,8 @@ def main(argv=None):
     for flag in ("--dry-run", "--no-update", "--no-self-update", "--no-verify", "--tab"):
         sa.add_argument(flag, action="store_true")
     ib = sub.add_parser("inbox"); ib.add_argument("--project", action="store_true"); ib.add_argument("--all", action="store_true")
+    ib.add_argument("what", nargs="?"); ib.add_argument("ids", nargs="*")
+    ib.add_argument("--stale", action="store_true"); ib.add_argument("--reason", default=None)
     an = sub.add_parser("answer"); an.add_argument("id"); an.add_argument("text")
     ck = sub.add_parser("cockpit"); ck.add_argument("--port", type=_port, default=None)
     ck.add_argument("--no-open", action="store_true")
@@ -709,6 +771,8 @@ def main(argv=None):
     a, extra = ap.parse_known_args(argv)
     if extra and a.cmd == "start" and not any(x.startswith("-") for x in extra):
         a.words += extra  # `bw start neon --tab ~/code/x`: argparse stops the words at the first flag
+    elif extra and a.cmd == "inbox" and a.what == "close" and not any(x.startswith("-") for x in extra):
+        a.ids += extra  # `bw inbox close --reason x a b`: the ids after a flag
     elif extra:
         ap.error(f"unrecognized arguments: {' '.join(extra)}")
     if outside:

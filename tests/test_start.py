@@ -1654,6 +1654,46 @@ TASK_LINE = ("This is a bw task worktree on branch bw/{id}. bw removes it after 
              "branch. Commit and push your work. Do not switch branches or detach HEAD here.")
 
 
+class LocalDefaultStartTest(StartBase):
+    """`bw start` in a repository with no `origin` remote (2026-12-05): the main checkout's branch is the
+    default. A free checkout keeps its no-question start; a held lock offers a task worktree from that branch."""
+
+    def setUp(self):
+        super().setUp()
+        self.config["metrics_log"] = str(self.root / "metrics.jsonl")
+        tgit(self.repo, "branch", "-M", "trunk")
+        self.project = resolve_project(str(self.repo), self.config, proc.run)
+
+    def test_a_held_lock_offers_a_task_worktree_from_the_local_branch(self):
+        self.hold()
+        code, out, calls = self.task_start("\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("[Enter] start a second task in a new worktree (from trunk)", out)
+        (e,) = self.entries()
+        self.assertEqual(e["base_ref"], "refs/heads/trunk")
+        self.assertEqual(calls["chdir"], [e["path"]])
+
+    def test_a_free_checkout_with_an_idle_task_enter_works_here(self):
+        e = self.make()  # an idle task worktree from trunk
+        code, out, calls = self.task_start("\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("[n]     start a new task in a new worktree (from trunk)", out)
+        self.assertEqual(len(self.entries()), 1, out)  # Enter made nothing
+        self.assertNotIn(e["path"], calls["chdir"])
+
+    def test_the_dry_run_of_a_free_checkout_offers_nothing(self):
+        code, out, _ = self.task_start("", dry_run=True)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("would offer", out)
+        self.assertNotIn("would ask", out)
+
+    def test_a_free_checkout_asks_nothing(self):
+        code, out, calls = self.task_start("")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("[Enter]", out)
+        self.assertEqual(self.entries(), [])
+
+
 class TaskWorktreeStartTest(StartBase):
     """`bw start` on a worktree that has a lead: the one prompt, the task worktree swap, and the sweep. A bare
     origin with `main` and origin/HEAD set; the main worktree is `app`. All synthetic."""
@@ -2213,6 +2253,9 @@ def runner_key(repo):
     from lead.projects import worktree_key
     return worktree_key(str(repo))
 
+
+for _name in ("hold", "make", "entries", "task_start", "holder_count"):  # TaskWorktreeStartTest helpers
+    setattr(LocalDefaultStartTest, _name, getattr(TaskWorktreeStartTest, _name))
 
 if __name__ == "__main__":
     unittest.main()

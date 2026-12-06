@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05 (latest): learned rules, part 1 ("Learned rules: the data"): new row fields, the
+*Updated 2026-12-05 (latest; the learned-rules update below came earlier the same day): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
+worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (earlier): learned rules, part 1 ("Learned rules: the data"): new row fields, the
 guard state files are write-denied, `bw guard learned --candidates`.
 Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard; `bw setup instructions` names a source over 200 lines ("One set of instructions
 for every lead").
@@ -489,8 +490,9 @@ once for each bw-contained lead runtime.
     works here too. Idle task worktrees are listed as numbers, as below. `c`, any other answer
     (spaces alone, too), and end of input only run the checks (`just running the checks`). A
     linked worktree with no lead (a task worktree, or one you made) gets no question. A
-    repository with no `origin/HEAD` and no idle task worktree gets no question either; the lead
-    starts here. When bw cannot read the default branch (a git error or a timeout), it still
+    repository with no default branch, or whose default branch is local (no `origin` remote, below),
+    and no idle task worktree gets no question either; the lead starts here. With a local default and an
+    idle task worktree, bw asks, Enter works here, and `n` makes a task worktree. When bw cannot read the default branch (a git error or a timeout), it still
     asks, and Enter works here. A named lead that cannot start now (`bw start <lead>`) is refused
     before the question, so no task worktree is made for it. Enter makes the worktree from the
     committed default branch: uncommitted edits stay in the checkout, so press `h` to work on
@@ -505,7 +507,13 @@ once for each bw-contained lead runtime.
   - **What Enter makes.** An ID `YYMMDD-HHMM-<4 hex>`, a folder `<repo>.bw/<ID>` next to the main
     worktree, and a branch `bw/<ID>` from the local default branch. The default branch is the
     target of `refs/remotes/origin/HEAD`. When it is not set, run `git remote set-head origin -a`.
-    The local branch of that name must exist. The new task worktree does not carry the first
+    The local branch of that name must exist. In a repository with no `origin` remote (since
+    2026-12-05), the default branch is the main checkout's own branch, when it has a commit and is not a
+    `bw/` task branch. bw records it in the task worktree's entry (`base_ref`), and the sweep removes the
+    task worktree after its branch is merged into that branch, even when the main checkout has moved to
+    another branch since. The GitHub check is skipped there: there is no remote. When a lead holds the
+    main checkout on a feature branch, that feature branch is the base: switch the main checkout back first
+    when you want the task worktree from your usual branch. The new task worktree does not carry the first
     task's unmerged commits. bw copies the target's lead pin to the new worktree. The lead starts
     in the new task worktree. It starts in this terminal or on the canvas, as for any worktree.
     The header keeps the path you gave. The line `task worktree: <folder> (branch bw/<ID>, from
@@ -536,7 +544,9 @@ once for each bw-contained lead runtime.
     skip-worktree, no git operation is in progress, every ignored file matches the disposable
     list, and the work is merged. The work counts as merged in two cases. `gh pr view` says
     `MERGED` for the same tip and the default branch. Or the tip is an ancestor of
-    `refs/remotes/origin/<default>`. bw gives `gh` the repository with `--repo <host/owner/repo>`,
+    `refs/remotes/origin/<default>`. A task worktree made from a local default (no `origin`) counts as
+    merged only when its tip is an ancestor of the recorded branch (`base_ref`); bw does not ask `gh`, and
+    it checks that branch again just before it removes the worktree and deletes the task branch. bw gives `gh` the repository with `--repo <host/owner/repo>`,
     from the URL of `origin`. When bw cannot read that URL, it does not ask `gh`.
     A task worktree with no commits is not merged. bw removes it after 24 hours, when the other
     checks pass and its base is on the default branch.
@@ -560,7 +570,9 @@ once for each bw-contained lead runtime.
     - `has submodules` (any submodule entry in the index, also with an empty folder);
     - `files marked assume-unchanged or skip-worktree`;
     - `git does not list it; run git worktree repair <path>`;
-    - `no default branch; run git remote set-head origin -a`;
+    - `no default branch; run git remote set-head origin -a`, or, with no `origin` remote, `no default
+      branch: the main checkout has a detached HEAD` (or `...'s branch has no commit`, `... is on a bw task
+      branch`);
     - a failed git step (`could not check: <step>`);
     - a refusal by `git worktree remove` (git's own first error line).
 
@@ -685,7 +697,8 @@ once for each bw-contained lead runtime.
   capped, a guard that could not be reached, an ingest problem); `--project` limits it to
   this worktree and `--all` adds answered and withdrawn ones. `bw answer <id> "<text>"` answers an ask or
   closes a notice, and `bw status` shows open items.
-  **Stale asks.** An ask closes without `bw answer` in two ways. (1) The lead withdraws it: it
+  **Stale asks.** An ask closes without `bw answer` in four ways: the two below, `bw inbox close`, and
+  the close when a lead ends (both after the list). (1) The lead withdraws it: it
   publishes a file the same way as an ask, with `@withdraw` and the ask's file name (or its id) on
   the first line and a short reason after. The lead protocol tells a lead to do this when it learns
   the answer another way or its task ends, at each task boundary and before its session ends. bw
@@ -702,10 +715,17 @@ once for each bw-contained lead runtime.
   marks older asks at `bw start` and `bw inbox` while their volume is mounted. The refs after
   `@withdraw` split as a shell splits them: name a file with spaces in quotes
   (`@withdraw "release plan"`).
-  bw does not expire an ask because its lead stopped: the next lead in that worktree gets the
-  open asks in its handoff. Both stay in `inbox.jsonl` as `withdraw` events, and `bw inbox --all`
+  A lead that ends with exit status 0 closes the open asks its `bw lead` run published, also those of a
+  session before a switch (since 2026-12-05; `inbox.close_on_exit`, default `true`). bw prints `bw: closed N
+  open ask(s) of this lead`. A lead that exits nonzero or is killed keeps its asks open, so this relies on
+  the runtime exiting nonzero when it is killed. At a switch, the next lead gets the open asks in its
+  handoff. Every close stays in `inbox.jsonl` as a `withdraw` event, and `bw inbox --all`
   shows each with its reason. A user answer to a withdrawn ask still counts. `bw inbox` marks an
-  open ask older than `inbox.stale_hours` (schema 3; default 24, 0 turns it off) `maybe stale`. While a lead runs, `bw lead` prints nothing
+  open ask older than `inbox.stale_hours` (schema 3; default 24, 0 turns it off) `maybe stale`.
+  `bw inbox close <id>... [--reason TEXT]` closes asks you no longer need, and `bw inbox close --stale
+  [--project]` closes every ask marked `maybe stale` (since 2026-12-05). `bw inbox --all` names who closed
+  each one: you, the lead, bw when the lead ended, or bw when the worktree was gone. An answer to a closed
+  ask still reaches the next lead, without the question, so `bw answer` says to put the context in it. While a lead runs, `bw lead` prints nothing
   into its terminal: a full-screen lead draws over the line, and your typing lands on top of it.
   It keeps its lines and prints them under `bw: while the lead ran:` when the lead exits. A new
   question also sends a desktop notification (`osascript` on macOS, `notify-send` elsewhere when
@@ -851,9 +871,9 @@ protocol tells every lead: in a linked worktree (a bw task worktree, for one; `g
 main checkout, create no branch or worktree. There, on a branch other than the default branch, work on that
 branch (you chose it at `bw start`); on the default branch, make only a quick, small fix; on a detached
 `HEAD`, ask before a commit. For any other change, the lead asks you to run `bw start` and press Enter for a
-new task worktree. In a repository with no `origin/HEAD`, bw cannot make one: the lead recommends `git
-remote set-head origin -a`, or, with no `origin` remote, a worktree under `.claude/worktrees/` that it adds
-after you agree.
+new task worktree. In a repository with an `origin` remote but no `origin/HEAD`, bw cannot make one: the
+lead recommends `git remote set-head origin -a`. With no `origin` remote, bw bases the task worktree on the
+main checkout's branch (since 2026-12-05), so the lead recommends `bw start` there too.
 Until 2026-11-30 a lead made its own worktree under `.claude/worktrees/`; then bw's lock, panels, and
 handoffs named the main checkout, not the folder with the edits. Worktrees made that way stay yours.
 

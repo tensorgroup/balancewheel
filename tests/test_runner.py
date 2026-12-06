@@ -840,7 +840,7 @@ class GuardRunner(RunnerCase):
         self.assertEqual(self.events("guards")[0]["unreachable"], 2)
 
 
-class InboxRunner(RunnerCase):
+class InboxHelpers:
     def key(self):
         import hashlib
         return hashlib.sha1(os.path.realpath(str(self.repo)).encode()).hexdigest()[:12]
@@ -851,6 +851,113 @@ class InboxRunner(RunnerCase):
 
     def session_of(self, lead):
         return [s for s in self.events("sessions") if s["lead"] == lead][0]["session_id"]
+
+
+class CloseOnExit(InboxHelpers, RunnerCase):
+    """A lead run that ends with exit status 0 closes the asks its sessions published (inbox.close_on_exit)."""
+    CLOSE = None  # None: the key is absent (default true)
+
+    def config(self, root):
+        c = super().config(root)
+        if self.CLOSE is not None:
+            c["schema_version"] = 3
+            c["inbox"] = {"close_on_exit": self.CLOSE}
+        return c
+
+    def withdrawn(self, item):
+        return item["status"] == "withdrawn" and (item.get("withdrawn") or {}).get("cause") == "lead-ended"
+
+    def test_a_clean_exit_closes_the_ask_and_says_so(self):
+        p = self.start(env={"FAKE_MODE_a": "ask_exit", "BW_PROBE_SECONDS": "60"})
+        out = p.communicate(timeout=15)[0]
+        self.assertEqual(p.returncode, 0, out)
+        (item,) = self.items()
+        self.assertTrue(self.withdrawn(item), item)
+        self.assertEqual(item["withdrawn"]["from"], "bw")
+        self.assertIn("bw: closed 1 open ask of this lead — bw inbox --all shows them; bw answer <id> still works", out)
+
+    def test_a_nonzero_exit_keeps_the_ask(self):
+        p = self.start(env={"FAKE_MODE_a": "ask_exit", "FAKE_EXIT_a": "3", "BW_PROBE_SECONDS": "60"})
+        out = p.communicate(timeout=15)[0]
+        (item,) = self.items()
+        self.assertEqual(item["status"], "open", out)
+        self.assertNotIn("open ask of this lead", out)
+
+    def test_a_lead_killed_by_a_signal_keeps_the_ask(self):
+        p = self.start(env={"FAKE_MODE_a": "sleep"})
+        self.assertTrue(wait_for(lambda: self.fake("a")))
+        asks = Path(self.fake("a")["inbox_env"]["BW_ASKS"])
+        (asks / ".tmp-q").write_text("@human ask\nkeep?")
+        os.rename(asks / ".tmp-q", asks / "q.ask")
+        self.assertTrue(wait_for(lambda: self.items(), 5))
+        os.killpg(self.fake("a")["pgid"], signal.SIGTERM)
+        out = p.communicate(timeout=15)[0]
+        (item,) = self.items()
+        self.assertEqual(item["status"], "open", out)
+
+    def test_asks_from_before_a_switch_close_at_the_final_clean_exit(self):
+        p = self.start(env={"FAKE_MODE_a": "ask", "FAKE_MODE_b": "exit"})
+        self.assertTrue(wait_for(lambda: self.fake("a")))
+        quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 3600)
+        out = p.communicate(timeout=20)[0]
+        self.assertEqual(p.returncode, 0, out)
+        (item,) = self.items()
+        self.assertEqual(item["session_id"], self.session_of("la"))
+        self.assertTrue(self.withdrawn(item), (item, out))
+
+    def test_an_answered_ask_is_left_alone(self):
+        p = self.start(env={"FAKE_MODE_a": "sleep"})
+        self.assertTrue(wait_for(lambda: self.fake("a")))
+        asks = Path(self.fake("a")["inbox_env"]["BW_ASKS"])
+        (asks / ".tmp-q").write_text("@human ask\nwhich?")
+        os.rename(asks / ".tmp-q", asks / "q.ask")
+        self.assertTrue(wait_for(lambda: self.items(), 5))
+        from lead import inbox
+        inbox.answer(str(self.state), self.items()[0]["id"], "this one")
+        Path(self.out / "a-exit").write_text("")  # sleep mode ends cleanly when this file appears
+        out = p.communicate(timeout=15)[0]
+        (item,) = self.items()
+        self.assertEqual(item["status"], "answered", out)
+        self.assertNotIn("withdrawn", item)
+
+    def test_a_failed_close_changes_nothing_else(self):
+        p = self.start(env={"FAKE_MODE_a": "ask_exit", "BW_PROBE_SECONDS": "60", "FAKE_CLOSE_RUN_FAILS": "1"})
+        out = p.communicate(timeout=15)[0]
+        self.assertEqual(p.returncode, 0, out)
+        self.assertIn("bw: could not close this lead's asks (RuntimeError)", out)
+        (item,) = self.items()
+        self.assertEqual(item["status"], "open")
+
+
+    def test_a_failed_step_before_the_close_leaves_the_ask_open(self):
+        p = self.start(env={"FAKE_MODE_a": "ask_exit", "BW_PROBE_SECONDS": "60", "FAKE_DECIDE_FAILS": "1"})
+        out = p.communicate(timeout=15)[0]
+        self.assertNotEqual(p.returncode, 0, out)
+        (item,) = self.items()
+        self.assertEqual(item["status"], "open", out)
+
+
+class CloseOnExitOff(CloseOnExit):
+    CLOSE = False
+
+    def test_a_clean_exit_closes_the_ask_and_says_so(self):
+        p = self.start(env={"FAKE_MODE_a": "ask_exit", "BW_PROBE_SECONDS": "60"})
+        out = p.communicate(timeout=15)[0]
+        (item,) = self.items()
+        self.assertEqual(item["status"], "open", out)
+        self.assertNotIn("open ask of this lead", out)
+
+    def test_asks_from_before_a_switch_close_at_the_final_clean_exit(self):
+        self.skipTest("close_on_exit is off")
+
+    def test_a_failed_close_changes_nothing_else(self):
+        self.skipTest("close_on_exit is off")
+
+    def test_a_failed_step_before_the_close_leaves_the_ask_open(self):
+        self.skipTest("close_on_exit is off")
+
+
+class InboxRunner(InboxHelpers, RunnerCase):
 
     def test_session_start_exports_asks_and_inbox_and_writes_the_view(self):
         p = self.start(env={"FAKE_MODE_a": "exit"})

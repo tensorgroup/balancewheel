@@ -103,7 +103,8 @@ def load(state):
         target = by_id.get(e.get("ask_id")) or {}
         if e["type"] == "withdraw" and target.get("type") == "ask" and target.get("status") == "open":
             by_id[e["ask_id"]].update(status="withdrawn", withdrawn={
-                "id": e.get("id"), "ts": e.get("ts"), "from": e.get("from"), "reason": e.get("reason")})
+                "id": e.get("id"), "ts": e.get("ts"), "from": e.get("from"), "reason": e.get("reason"),
+                "cause": e.get("cause")})
         if e["type"] != "answer":
             continue
         item = by_id.get(e.get("ask_id"))
@@ -243,14 +244,16 @@ def note_verdict(state, item_id, verdict, scores, now=None):
                         "verdict": verdict, "scores": scores})
 
 
-def withdraw(state, item_id, frm, reason, project=None, by=None, now=None) -> Optional[dict]:
+def withdraw(state, item_id, frm, reason, project=None, by=None, now=None, cause=None) -> Optional[dict]:
     """Close an open ask as withdrawn; None when it is not an open ask (of `project`, when given)."""
-    recs = withdraw_many(state, [item_id], frm, reason, project=project, by=by, now=now)
+    recs = withdraw_many(state, [item_id], frm, reason, project=project, by=by, now=now, cause=cause)
     return recs[0] if recs else None
 
 
-def withdraw_many(state, item_ids, frm, reason, project=None, by=None, now=None) -> list:
-    """Withdraw each id that is an open ask (of `project`, when given), under one lock and one load."""
+def withdraw_many(state, item_ids, frm, reason, project=None, by=None, now=None, cause=None) -> list:
+    """Withdraw each id that is an open ask (of `project`, when given), under one lock and one load.
+    `from` says who closed it ("lead", "bw", "user"); `by` names the lead on a lead's withdraw; `cause`
+    says why bw closed it when that is not an expiry ("lead-ended")."""
     with store.locked(path(state)):
         items = load(state)["items"]
         by_id = {i.get("id"): i for i in items if i["type"] == "ask"}
@@ -264,6 +267,8 @@ def withdraw_many(state, item_ids, frm, reason, project=None, by=None, now=None)
                    "project": item.get("project"), "reason": reason(item) if callable(reason) else reason}
             if by is not None:
                 rec["by"] = by
+            if cause is not None:
+                rec["cause"] = cause
             _append(state, rec)
             out.append(rec)
         return out
@@ -380,6 +385,44 @@ def expire(state, now=None) -> list:
     if not gone:
         return []
     return withdraw_many(state, gone, "bw", lambda i: f"its worktree {i['worktree']} no longer exists", now=now)
+
+
+USER_CLOSE_REASON = "closed by you"
+STALE_CLOSE_REASON = "closed as stale"
+LEAD_ENDED = "lead-ended"
+
+
+def close_by_user(state, item_ids, reason) -> list:
+    """The user closes open asks by id (`bw inbox close`); ids that are not open asks are skipped."""
+    return withdraw_many(state, item_ids, "user", reason or USER_CLOSE_REASON)
+
+
+def close_stale(state, hours, project=None, now=None) -> list:
+    """The user closes every open ask `bw inbox` marks maybe stale (of `project`, when given). 0 hours: none."""
+    now = time.time() if now is None else now
+    ids = [i["id"] for i in open_items(state, project) if stale(i, now, hours)]
+    return withdraw_many(state, ids, "user", STALE_CLOSE_REASON, project=project, now=now) if ids else []
+
+
+def close_run(state, worktree_key, session_ids, now=None) -> list:
+    """bw closes the open asks that the sessions of one `bw lead` run published, when the run's lead ended
+    with exit status 0 (`inbox.close_on_exit`). A user answer still counts afterwards."""
+    sids = {s for s in session_ids if isinstance(s, str) and s}
+    ids = [i["id"] for i in open_items(state, worktree_key)
+           if i["type"] == "ask" and isinstance(i.get("session_id"), str) and i["session_id"] in sids]
+    if not ids:
+        return []
+    return withdraw_many(state, ids, "bw", "its lead ended", project=worktree_key, now=now, cause=LEAD_ENDED)
+
+
+def withdraw_label(withdrawn) -> str:
+    """Who closed a withdrawn ask, for `bw inbox --all`."""
+    frm = (withdrawn or {}).get("from")
+    if frm == "user":
+        return "closed by you"
+    if frm == "bw":
+        return "closed when its lead ended" if withdrawn.get("cause") == LEAD_ENDED else "expired by bw"
+    return "withdrawn by the lead"
 
 
 def stale(item, now, hours):

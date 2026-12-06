@@ -2,6 +2,7 @@
 
 argv: fake_lead.py <name> [first prompt]
 env:  FAKE_OUT (dir for evidence), FAKE_MODE_<name> = sleep | ignore_term | exit | guard_probe | ask | ask_exit
+      (FAKE_EXIT_<name>: ask_exit's exit status; a file <name>-exit in FAKE_OUT ends sleep mode with 0)
       ask: sleeps; on SIGTERM publishes one ask in BW_ASKS (.tmp-<n>, renamed to <n>.ask), then exits.
       ask_exit: publishes one ask and exits at once. The ask's text is FAKE_ASK_TEXT (default "fake question?").
       guard_probe: sends one allowed pi-shaped call to the guard broker over BW_GUARD_SOCKET and
@@ -139,7 +140,7 @@ if mode == "ask":
     signal.signal(signal.SIGTERM, _on_term)
 if mode == "ask_exit":
     publish_ask()
-    sys.exit(0)
+    sys.exit(int(os.environ.get(f"FAKE_EXIT_{name}", "0")))  # the exit status a test asks for
 if mode == "exit":
     time.sleep(0.3)
     sys.exit(0)
@@ -226,3 +227,5 @@ if mode in ("panel", "panel_nolog", "panel_exit", "log_open"):
         log_panel(request_dir, view_root, pid)
 while True:
     time.sleep(0.1)
+    if os.path.exists(os.path.join(out, f"{name}-exit")):  # a test ends a sleeping lead cleanly
+        sys.exit(0)

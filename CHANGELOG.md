@@ -13,6 +13,13 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (inbox close; task worktrees without origin)
+
+- **Task worktrees in a repository with no `origin` remote.** bw bases the task worktree on the main checkout's own branch (with a commit, not a `bw/` branch), records it in the entry as `base_ref`, and the sweep judges a merge against that branch. A free checkout still starts with no question (with an idle task worktree, bw asks, Enter works here, and `n` makes one); a held lock offers the task worktree. The lead protocol no longer suggests a worktree under `.claude/worktrees/`. With an `origin` remote and no `origin/HEAD`, the advice stays `git remote set-head origin -a`. New refusals name a detached HEAD, a branch with no commit, or a `bw/` branch.
+- **`bw inbox close <id>... [--reason TEXT]` and `bw inbox close --stale [--project]`.** You close asks you no longer need, by id or all that are marked `maybe stale`. A closed ask is a `withdraw` event with `"from": "user"`; `bw answer` still works on it and says the next lead sees the answer without the question. Withdraw events can carry `cause` (`"lead-ended"`), and `bw inbox --all` names who closed each ask.
+- **A lead that ends cleanly closes its asks.** When `bw lead` ends and the lead exited with status 0, bw closes the open asks of every session in that run (`"from": "bw"`, `"cause": "lead-ended"`) and prints `bw: closed N open ask(s) of this lead`. A nonzero exit, a signal, a switch, or a bw failure closes nothing.
+- **`inbox.close_on_exit` (config, schema 3; default `true`).** A lead run that ends with exit status 0 closes the asks it published (the entry above). Schemas 1 and 2 get the default; the key needs schema 3. `false` keeps them open, as before.
+
 ### Fixed (pi seats on pi's own installer)
 
 - **A pi seat starts again when pi comes from pi's own installer (pi 1.7 and later).** That install links `~/.local/bin/pi` to a launcher in `~/.pi/agent/bin`, which runs a release under `~/.pi/agent/install`. bw does not let a seat read `~/.pi/agent`, because it holds pi's login and the lead's sessions. So the seat could not read the launcher, and every run failed with `Operation not permitted`. A seat adapter can now name home-relative tool dirs (`tool_dirs`). The pi adapter names `.pi/agent/bin` and `.pi/agent/install`, and bw drops a dir that holds a secret or a session store. This changes every seat key: run `bw seat verify --changed`.
