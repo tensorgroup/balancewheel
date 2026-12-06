@@ -1,180 +1,234 @@
 # Guard rule suggestions from marks (lead approvers, Phase D) — design
 
-*Written 2026-12-05. Status: draft for the design panel. Parent spec:
+*Written 2026-12-05. Revised 2026-12-05 after the design panel (astra, opus, fable, kimi; flash absent):
+v1 learns exact calls only, with no slots; learned rules have their own evidence-key part with a
+generation; the gate and the broker share one snapshot. Parent spec:
 `docs/superpowers/specs/2026-12-01-lead-approvers-design.md`, "Phase D".*
 
 ## Goal
 
 The guard asks the judge about every gray call, and the user marks a sample of the judge's allows in
-`bw guard review`. When the same kind of call is allowed and marked right again and again, the user
-should not have to pay a judge call for it each time. Phase D turns that evidence into a **suggested
-rule**. The user accepts or rejects each suggestion in `bw guard review`. Nothing becomes a rule
-without that answer.
+`bw guard review`. When the user marks the same exact call right again and again, the guard need not
+pay a judge call for it each time. Phase D turns that evidence into a **suggested rule**. The user
+accepts or rejects each suggestion in `bw guard review`. Nothing becomes a rule without that answer.
 
 ## Constraints (from the parent spec)
 
-1. Only **sampled allows marked right** are evidence. A stop marked right is a correct stop, not
-   evidence for an allow. An allow the user picked by hand (not sampled) is not evidence: the sample
-   is what makes the rate honest.
-2. A learned shape **binds hosts, paths, and argument structure**. It never widens to "any args".
-3. A learned rule **changes the rules version**, which resets the promotion evidence for that key.
+1. Only **sampled allows marked right** are evidence.
+2. A learned shape **binds hosts, paths, and argument structure**.
+3. A learned rule **changes the rules version, which resets the promotion evidence** for that key.
 4. Suggestions first; **no automatic rules**.
 
-## Scope of v1
+## What v1 learns: exact calls
 
-- **Shell calls only, and only a whole call that is one segment** with no redirection, pipe,
-  `&&`, `;`, or `&`. The match scope equals the evidence scope: a learned shape never matches one
-  segment inside a longer call. A learned rule can lift such a call whose rules decision is
-  `gray:unknown-command` or `gray:git-subcommand` to `allow:learned`. It never changes a
-  block or an ask, and it never lifts any other gray (`gray:unexpanded`, `gray:interpreter`,
-  `gray:eval`, `gray:subshell`, `gray:outside-write`, `gray:redirect`, and the rest stay gray). In
-  `_segment`, block and ask run first, so a learned allow cannot hide them.
-- Not in v1: read and write tools (their allow already covers the worktree; outside it stays gray),
-  MCP tools, and Codex or Claude leads (they have native judges).
+A learned rule is one exact argument vector: the program and each argument, as literal strings, in
+order. It has no slots. Every value in the call (a path, a host, a URL, a number, a flag) must be the
+same, byte for byte, or the rule does not match. This meets constraint 2 directly, and it adds no
+reach beyond the judge: the judge saw only this call text, so an exact rule is a stored judge verdict
+that the user confirmed.
 
-## The shape
+The panel found that each proposed slot widened the rule past its evidence:
 
-A shape is the program name plus one slot per argument, in order. It is built from the decision's
-logged `call` text with the guard's own lexer (`lead/guard/lexer.py`).
+- a `<wt-path>` slot matched almost any token (`--force`, `owner/repo`, `example.com`), because a
+  relative string always resolves inside the worktree;
+- a `<url host=H>` slot left the path and query free (any repo on one host);
+- an `<int>` slot turned "this PR" into "any PR".
 
-| Token | Slot | Matches at decide time |
-|---|---|---|
-| a relative path: no leading `/` or `~`, no `..` part, has `/` or a `.ext` | `<wt-path>` | a path whose real path is inside the worktree and not in a git dir or a secret path |
-| an `http(s)://` URL | `<url host=H>` | a URL with exactly host `H` (no userinfo, no port change) |
-| anything else | the exact literal | the same literal |
+Slots can come later, one command at a time, when real data shows which ones pay. The read-only
+candidates report (below) gathers that data.
 
-Refused shapes (never suggested):
+## Which calls are eligible
 
-- more than one segment, or any redirection, pipe, `&&`, `;`, or background `&`;
-- any unexpanded word, assignment, glob, or a program given by path (`./x`, `/usr/bin/x`);
-- a program in a deny set: interpreters and shells (`python*`, `node`, `perl`, `ruby`, `sh`, `bash`,
-  `zsh`), `env`, `xargs`, `sudo`, `ssh`, `scp`, `rsync`, `curl`, `wget`, `nc`, `open`, and every
-  program a block or ask rule names (`git push`, `gh release`, deploy commands);
-- a call text that redaction changed (it holds a redaction marker);
-- more than 12 arguments.
+A call is eligible, for learning and for matching, only if all of these hold on the **original call
+text** (not on the segments after the guard's own processing):
 
-**Open question for the panel: an `<int>` slot.** It would let `gh pr view 12` evidence cover
-`gh pr view 13`. It also widens `gh pr merge 12` to every PR and `kill 123` to every process, so the
-default is off: integers are literals in v1.
+- `lex()` gives exactly one segment and no operator token: no `|`, `||`, `|&`, `&&`, `;`, `&`,
+  `(`, `)`, newline, or redirection;
+- no word holds an expansion (`$`, backtick), an assignment prefix, or an unquoted glob character
+  (`*`, `?`, `[`);
+- the text holds no `#` (the lexer drops a comment, and the judge would see it);
+- the text holds no redaction marker (redaction changed it, so it is not the real call);
+- the program is a bare name (not a path such as `./x` or `/usr/bin/x`);
+- the program is not in the refused set (below);
+- at most 12 arguments, and at most the judge's size limit;
+- the call's rules decision is `gray:unknown-command`. `gray:git-subcommand` is not learnable: an
+  unknown git subcommand can be an alias, and a `!` alias runs a shell command.
 
-Flags are literals, so `gh pr view <int> --json title` does not match `gh pr view <int> --json body`
-and does not match `gh pr view <int> --web`. The argument count is exact.
+For matching, the call's cwd must also be inside the worktree and not in a nested repo
+(`env.nested`).
+
+v1 helps pi and Kimi leads. An agy shell call arrives as `cd <dir> && cmd`, which is two segments, so
+no agy call is eligible in v1.
+
+## The refused set
+
+A deny list cannot be complete, so it is a floor, not a safety proof. Inside the OS floor, an exact
+learned call can run lead-written code, as `make` and `npm run` in the allow grammar already can. The
+refused set aims at programs that act outside the OS floor or the machine, or turn any argument into
+code:
+
+- wrappers: `command`, `builtin`, `exec`, `env`, `xargs`, `sudo`, `doas`, `timeout`, `nohup`, `nice`,
+  `stdbuf`, `time`, `caffeinate`, `script`, `watch`, `parallel`;
+- interpreters and shells that the rules do not already handle: `osascript`, `awk`, `php`, `lua`,
+  `Rscript`, `deno`, `bun`, `tsx`, `ts-node`, `ksh`, `dash`, `fish`, `pwsh`;
+- fetch-and-run and installers: `npx`, `uvx`, `bunx`, `pnpm`, `yarn`, `pip`, `pipx`, `uv`, `brew`;
+- network and remote-effect tools: `ssh`, `scp`, `sftp`, `rsync`, `curl`, `wget`, `http`, `xh`,
+  `aria2c`, `nc`, `open`, `aws`, `gcloud`, `az`, `fly`, `vercel`, `helm`, `kubectl`;
+- `gh` and `git` (the rules already decide their known subcommands; an unknown one is not learned).
 
 ## When a suggestion appears
 
-For one key (profile, runtime), over decisions with `mark.verdict == "right"`, `mark.sampled == true`,
-`decision == "allow"`, `source == "judge"`, `kind == "shell"`, and a learnable gray rule:
+The evidence is the decisions under the **current full evidence key** (profile, runtime, rules
+version, policy digest, judge model, prompt hash, learned part) that are all of these:
 
-- at least **3** such decisions with the same shape,
-- from at least **2** sessions,
-- and **no** decision of the same shape, in any key, was marked wrong or was stopped by the judge.
+- not a self-test, and allowed in fact (`review.allowed()`: a client timeout stopped the call);
+- `source == "judge"`, with a fresh verdict: Phase D logs `judge_attempts` on each row, and a cache
+  hit has 0 (a row without the field is not evidence);
+- sampled, and marked right;
+- eligible, with the same argument vector.
 
-A shape the user rejected is not offered again until a new marked-right allow of it arrives after the
-rejection (so the count restarts).
+A suggestion needs at least **3** such decisions with distinct decision ids, from at least **2**
+broker sessions. No decision of the same vector, under any key, may be stopped (a block, an ask, or a
+judge stop) or marked wrong. A rejected vector is not offered again until a new marked-right allow of
+it arrives after the rejection.
 
 ## Where it lives
 
-The guard log, `<state>/guard.jsonl`, is already bw-owned and unreadable to every lead. Phase D adds
-one event type to it, `rule`:
+`<state>/guard.jsonl` holds one new event type, `rule`:
 
 ```json
-{"type": "rule", "id": "<12 hex>", "action": "accept" | "reject" | "forget",
- "shape": {"program": "gh", "args": ["pr", "view", {"slot": "int"}, "--json", "title"]},
- "key": ["<profile>", "<runtime>"], "evidence": ["<decision id>", ...], "ts": 0}
+{"type": "rule", "v": 1, "id": "<12 hex>", "action": "accept" | "reject" | "forget",
+ "argv": ["gh", "pr", "view", "12", "--json", "title"],
+ "key": ["<profile>", "<runtime>"], "evidence": ["<decision id>", "..."], "ts": 0}
 ```
 
-`record.load()` folds these into `learned` (the accepted shapes still in force) and `rejected`. One
-store, append-only, so `lead/improve.py` and the dashboard can read what was learned and when.
+`record.load()` validates each `rule` event against this schema and drops one that does not fit, with
+a warning. It folds the events into the rules in force per (profile, runtime), the rejected vectors,
+and a **generation** per key: the count of effective accept and forget events for that key, plus
+revocations by a wrong mark (below). The generation only goes up.
 
-A learned rule applies to its key only (the same profile and runtime), because the evidence came from
-that key's judge and marks.
+A lead must not be able to plant a `rule` event:
 
-## The call text
+- Phase D adds last-position write denies in `lead_grants` on each guard state file and on
+  `guard.jsonl.lock`, as for `state/seats`, before the rename-node loop.
+- A `rule` event written before Phase D was never trusted. So `record.load()` uses learned rules only
+  when the state dir is outside every write grant that `lead_grants` would give a configured project.
+  When the state dir is inside one, bw refuses learned rules and says why.
 
-The broker logs `call` as `redact(call_text(call))`: the full command, with no length cap and no
-prefix (checked in `lead/guard/broker.py` and `lead/guard/judge.py`, 2026-12-05). A shape is built
-only when the logged text lexes to exactly one segment and holds no redaction marker. The row holds
-no cwd, so a `<wt-path>` slot is built from the text alone and checked against the worktree at decide
-time.
+## The evidence key
 
-## Accept-time replay
+`rules_version()` stays a hash of the deciding code. A new part, `learned`, joins `record.EVIDENCE_KEY`
+and `gate.current_key`: `"<generation>:<digest of the vectors in force>"` for the key, or `None` when
+the key has no `rule` events. With `None`, a row written before Phase D keeps its key.
 
-Before an accept is written, `bw guard review` replays the decisions of the key with the candidate
-rule added: the eval set and every logged decision that was stopped (block, ask, or a judge stop) or
-marked wrong. If any of them would change to an allow, the accept is refused, and review says which
-call. A fuzz invariant backs this: with any learned set, a decision changes only from the two
-learnable grays to `allow:learned`, and only when the whole call matches a shape.
+- Accept and forget change the generation, so they reset the promotion evidence (constraint 3). The
+  generation only goes up, so forgetting the only rule does not bring back the evidence from before
+  the accept.
+- The eval key does not change. The eval scores the base rules; the accept check (below) runs the
+  eval set with the candidate rule.
+- The attack key uses `guard_version`, not `rules_version`, so an accept does not reset attack passes.
 
-## Rules version
+**The cost of a reset.** A key change demotes an acting guard to shadow at the next start, and in
+shadow the broker allows every call, also a rule block; only the OS floor stays. Re-promotion needs the
+gate's full counts again. The accept prompt says this plainly. The panel proposed two other ways that
+need a change to the parent spec, so they are open questions for Billy:
 
-`rules_version()` hashes the deciding code. Phase D adds the digest of the learned shapes for the key:
-`rules_version(learned=shapes)`. Every caller must pass the same set, or the broker's key and the gate's
-key part silently: today these are `broker.py` (at start), `gate.current_key`, and `evaluate.eval_key`.
-`decide` stays pure: the shapes reach it through `RuleContext`. The broker computes it at start from the log, and the gate compares it
-as before. So accepting or forgetting a rule resets the promotion evidence for that key, as the parent
-spec says. `bw guard review` says this before the user answers: "Accepting resets the evidence for
-<key>: the guard goes back to shadow until the gate passes again." The user can accept several at one
-review, so the reset happens once.
+- a new rule starts in "rule shadow": it logs a would-be `allow:learned`, still sends the call to the
+  judge, and acts only after its own sampled marks, so the key changes later;
+- a scoped reset: the old evidence stays, minus the rows that the new rule matches.
+
+## One snapshot per session
+
+The runner loads the learned snapshot (the vectors in force and the generation) once, under the log
+lock, and passes the same snapshot to `gate.decide` and to the broker's `RuleContext`. `decide` stays
+pure. If the generation changed between the gate and the broker start, the session runs in shadow.
+
+During a session, the broker re-reads the log when its size or mtime changes, and only removes
+rules: a forget or a revocation stops a learned rule at once. It never adds a rule mid-session.
+
+## Matching
+
+The lift happens in `_shell_judge`, after its post-processing (like `allow:panel-wait`), and only when
+the whole call is one eligible segment, the only decision is `gray:unknown-command`, and the argument
+vector equals a vector in force. The decision is `allow:learned`. The row keeps that rule string and
+adds `learned_id` (the accept event id) and the generation.
+
+A learned allow cannot hide a block or an ask: the call has exactly one segment, and its decision
+was the learnable gray.
+
+## The accept check
+
+Before an accept is written, review runs two checks and refuses the accept if either fails:
+
+- the eval set, with the candidate rule added: no eval call may change to an allow;
+- a matcher pass over every logged decision, under any key, that was stopped or marked wrong: none
+  may have the candidate's vector. A redacted row counts as a match, because its real text is
+  unknown.
+
+The log has no cwd and no file state, so bw cannot replay old decisions through `decide`. With
+exact vectors this matcher pass is what a replay would show.
+
+## Review of learned allows
+
+`allow:learned` decisions get their own review pool, with at least one pick in each review while
+any is unmarked. A wrong mark on an `allow:learned` decision, or a later wrong mark (also by
+`--remark`) on any decision with a learned vector, revokes that rule. The revocation comes from the
+mark itself, so it holds even when no `forget` event is written. The gate treats it as a false allow:
+the cooldown applies, not only the key change. A vector revoked by a wrong mark is not suggested again.
 
 ## The user's steps
 
-`bw guard review` (after the marks):
+`bw guard review`, after the marks:
 
 ```
 Suggested rule 1 of 2 for product/pi
-  gh pr view <int> --json title
-  from 4 sampled allows marked right, 3 sessions, none marked wrong
-  Accept to allow this shape without a judge call; this resets the evidence for product/pi.
-[a]ccept / [r]eject / [s]kip:
+  gh pr view 12 --json title
+  from 4 sampled judge allows marked right, 3 sessions, none stopped or marked wrong:
+    a1b2c3d4e5f6  2026-12-04  gh pr view 12 --json title
+    ...
+  Accept: this exact call runs without a judge call. The evidence for product/pi resets: the guard
+  goes back to shadow, where it stops nothing above the OS sandbox, until the gate passes again.
+[a]ccept / [r]eject / [s]kip / [q]uit:
 ```
 
-`bw guard learned` lists the rules in force per key. `bw guard forget <id>` removes one (a `forget`
-event; also resets the evidence).
+Each argument is shown with `shlex.quote`, then through `safe()`, which also escapes every character
+in Unicode category `Cf` (bidi overrides, zero-width characters).
 
-## Safety arguments
-
-- A learned allow sits after block and ask in `_segment`, so it cannot turn a stop into an allow.
-- It lifts only two gray rules, both "not in the allow grammar". Every gray that marks a parse or an
-  expansion the guard cannot see stays gray.
-- Slots are narrow: an integer, a worktree path checked with the same `env.writable`/secret tests the
-  other rules use, and a URL bound to one host. Everything else is exact.
-- The deny set is a floor, not a proof. It cannot be complete: `make`, `just`, `npm run`,
-  `cargo run`, and `uv run` run files the lead writes, and new tools appear. So v1 adds these task
-  runners to the deny set, and the real controls are: the user's answer for each rule, the key scope,
-  the sampled review of `allow:learned` decisions, and the accept-time replay below. This is a known
-  limit.
-- The rules version changes, so a learned rule never inherits evidence gathered without it.
-- A lead cannot write `guard.jsonl`, so it cannot plant `rule` events. Today this holds only when the
-  state dir is outside every write grant: `lead_grants` denies reads of the guard files, and writes
-  only by default. Phase D adds a last-position write deny on each guard state file, like the one on
-  `state/seats`, so the claim holds for a custom state dir inside a write grant too.
-- A wrong mark later on a learned shape is not possible (the judge no longer sees those calls), so
-  the review also samples learned allows: `allow:learned` decisions join the sampled-allow pool, and
-  a wrong mark on one forgets the rule (a `forget` event) and demotes the key as a false allow does.
+- `bw guard learned` lists the rules in force per key, with their generation.
+- `bw guard learned --candidates` is read-only: it lists the vectors that would be suggested, and the
+  groups of near-identical vectors that differ in one argument. It works with no rules and no marks,
+  and it is the data for any slot later.
+- `bw guard forget <id>` removes a rule (a `forget` event; the generation goes up).
 
 ## Reach today
 
 On 2026-12-05 the author's own state holds no guard log: zero decisions, zero marks, so zero evidence.
-Phase D learns nothing until guarded leads have run and been reviewed. The panel should weigh this
-when it rules on scope.
+Phase D learns nothing until guarded leads have run and been reviewed. That is why v1 is small, and why
+the candidates report ships with it.
 
 ## Tests
 
-- Shape extraction: each slot, each refusal, the redaction marker, the 12-argument cap.
-- Matching: flags exact, count exact, `<wt-path>` outside the worktree / in `.git` / a secret path
-  does not match, `<url>` with another host or userinfo does not match.
-- `_segment`: a learned shape never lifts a block, an ask, or a non-learnable gray, and never matches
-  a segment inside a longer call.
-- Accept-time replay refuses a rule that flips a logged stop or a wrong mark; the fuzz invariant.
-- The guard state files are write-denied with a state dir inside a write grant.
-- Suggestion thresholds: 2 allows no, 3 allows from 1 session no, a wrong mark anywhere no, a
-  rejected shape comes back only after a new allow.
-- Rules version: changes on accept and forget, and the gate resets.
-- Review flow with scripted stdin: accept, reject, skip, quit.
-- A wrong mark on an `allow:learned` decision forgets the rule.
+- Eligibility: each refusal (operators, `(`, newline, expansion, glob, `#`, redaction marker, path
+  program, refused set, `gray:git-subcommand`, argument cap).
+- Matching: an exact vector matches; one changed byte, one added or removed argument, or a cwd outside
+  the worktree or in a nested repo does not; `allow:learned` survives `_shell_judge` and reaches the
+  log with `learned_id`.
+- A fuzz invariant: with any learned set, a decision changes only from `gray:unknown-command` to
+  `allow:learned`, and only on an exact eligible match.
+- Suggestions: 2 decisions no; 3 from 1 session no; a cache hit is not evidence; a stop or a wrong
+  mark of the vector under any key vetoes it; a rejected vector returns only after a new allow.
+- Evidence key: accept and forget change it; empty → accept → forget does not restore the first
+  key; a row with no `learned` field keeps its key.
+- Snapshot: the gate and the broker get the same snapshot; a forget during a session stops the rule;
+  nothing is added mid-session.
+- The accept check refuses a candidate that matches a stop, a wrong mark, or a redacted stop row.
+- A wrong mark on `allow:learned` revokes the rule and the gate applies the false-allow cooldown.
+- The state files and the lock are write-denied with a state dir inside a write grant; learned rules
+  are refused when the state dir is inside a write grant.
+- The review flow with scripted stdin: accept, reject, skip, quit; the display escapes `Cf` characters.
 
 ## Non-goals
 
 - No automatic rules, no rule without the user's answer.
-- No learning from rule allows (they need no judge) or from unsampled marks.
-- No shapes for read/write/MCP tools in v1.
+- No slots in v1.
+- No learning from rule allows, unsampled marks, cache hits, or read, write, and MCP tools.
