@@ -520,7 +520,8 @@ def cmd_guard_learned(a, config, state):
     for w in loaded["warnings"]:
         print(safe(f"bw: guard log: {w}"), file=sys.stderr)
     # the key a session of each logged profile and runtime would write now; a profile no longer configured has none
-    pairs = {(d.get("profile"), d.get("runtime")) for d in loaded["decisions"]}
+    pairs = {(d.get("profile"), d.get("runtime")) for d in loaded["decisions"]
+             if isinstance(d.get("profile"), str) and isinstance(d.get("runtime"), str)}
     current = {guard_gate.current_key(config, p, r) for p, r in pairs
                if isinstance(p, str) and isinstance(r, str) and p in (config.get("profiles") or {})}
     guard_learn.print_candidates(guard_learn.candidates(loaded["decisions"], current), sys.stdout)

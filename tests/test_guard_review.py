@@ -49,6 +49,16 @@ class ReviewTests(unittest.TestCase):
     def test_safe_escapes_format_characters(self):
         self.assertEqual(review.safe("a\u202eb\u200bc\u2066d"), "a\\u202eb\\u200bc\\u2066d")
 
+    def test_run_escapes_log_warnings_and_orphan_mark_ids(self):
+        state = tempfile.mkdtemp(); self.addCleanup(lambda: __import__("shutil").rmtree(state, ignore_errors=True))
+        record.append(state, {"type": "mark", "decision_id": "x\u202ey", "verdict": "right", "sampled": True})
+        record.append(state, {"type": "rule", "id": "bad\u202eid"})
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            review.run(state, stdin=io.StringIO(""), out=io.StringIO())
+        self.assertNotIn("\u202e", err.getvalue())
+        self.assertIn("\\u202e", err.getvalue())
+
     def test_safe_distinguishes_typed_escape_from_real_one(self):
         self.assertEqual(review.safe("\\x1b"), "\\\\x1b")
         self.assertEqual(review.safe("\x1b"), "\\x1b")

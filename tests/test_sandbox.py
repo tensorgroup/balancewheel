@@ -679,8 +679,8 @@ class EscapesUnderSeatbelt(unittest.TestCase):
             self.assertFalse(os.path.lexists(self.state / planted), planted)
         self.assertEqual(log.read_text(), '{"type": "decision"}\n')
         self.assertEqual((self.wt / "inside").read_text(), "ok\n")
-        # A hard link from the worktree to the log is refused too: Seatbelt checks the link's source path
-        # (measured 2026-12-05 on sandbox-exec and nono).
+        # A hard link from the worktree to the log is refused too (measured 2026-12-05 on sandbox-exec and nono).
+        # An older rule already refuses it, so this pins the outcome, not the new deny.
         self.sh(self.wt, f"ln {log} {self.wt}/l && echo x >> {self.wt}/l")
         self.assertFalse(os.path.lexists(self.wt / "l"))
         self.assertEqual(log.read_text(), '{"type": "decision"}\n')

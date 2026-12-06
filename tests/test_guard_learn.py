@@ -200,6 +200,17 @@ class Candidates(unittest.TestCase):
         self.assertEqual(self.suggested(three(call="curl https://example.com")), [])
         self.assertEqual(self.suggested(three(rule="gray:git-subcommand")), [])
 
+    def test_a_malformed_row_does_not_stop_the_report(self):
+        bad = [dec(project=["x"]), dec(profile={"a": 1}), dec(call=["ls"])]
+        self.assertEqual(len(self.run_(three() + bad)["suggest"]), 1)
+
+    def test_a_non_string_project_is_not_evidence(self):
+        self.assertEqual(self.suggested(three()[:2] + [dec(session="s2", project=None)]), [])
+
+    def test_near_groups_never_differ_in_the_program(self):
+        ds = [dec(call="foo x", mark=None), dec(call="bar x", mark=None)]
+        self.assertEqual(self.run_(ds)["near"], [])
+
     def test_near_groups_differ_in_one_position(self):
         ds = [dec(call="tool view 12", mark=None), dec(call="tool view 13", mark=None),
               dec(call="tool edit 12", mark=None), dec(call="tool view 12 --x", mark=None)]

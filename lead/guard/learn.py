@@ -85,6 +85,13 @@ MIN_SESSIONS = 2
 
 
 
+def _well_formed(d):
+    """A row whose key parts and project can be hashed: a malformed row must not stop the report."""
+    return (all(v is None or isinstance(v, str) for v in record.evidence_key(d))
+            and (d.get("project") is None or isinstance(d.get("project"), str))
+            and isinstance(d.get("call"), (str, type(None))))
+
+
 def _judged(d):
     """A gray call that a fresh judge verdict decided."""
     n = d.get("judge_attempts")
@@ -107,7 +114,7 @@ def candidates(decisions, current_keys):
              learnable calls under a current key (marked or not): the data for any slot later;
     refused: reason -> count over the same calls, for the ones that are not eligible.
     Rejections and the redacted-row veto belong to part 2."""
-    ds = review.real(decisions)
+    ds = [d for d in review.real(decisions) if _well_formed(d)]
     # a vector stopped or marked wrong in any row vetoes it; an id seen twice is never evidence (record.load
     # folds marks into one of the rows, so which row is real cannot be told)
     ids = Counter(d.get("id") for d in ds)
@@ -136,7 +143,7 @@ def candidates(decisions, current_keys):
     for (k, p, c), vecs in observed.items():
         clusters = defaultdict(set)
         for a in vecs:
-            for i in range(len(a)):
+            for i in range(1, len(a)):  # the program stays fixed: only an argument may differ
                 clusters[(len(a), i, a[:i] + a[i + 1:])].add(a)
         near += [{"key": k, "project": p, "cwd_rel": c, "argvs": sorted(v)} for v in clusters.values() if len(v) >= 2]
     return {"suggest": suggest, "near": near, "refused": dict(refused)}

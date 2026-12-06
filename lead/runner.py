@@ -30,6 +30,7 @@ BW_PANEL_VIEW (lead/protocol/panel.md, rendered with literal paths). Every drain
 schedules the worker; workers run in their own sessions and outlive a lead switch and `bw lead`
 itself. bw prints nothing about panels: a problem is one `panel` notice in the inbox.
 """
+import contextlib
 import fcntl
 import json
 import math
@@ -299,10 +300,17 @@ class Session:
         try:
             os.makedirs(gdir, mode=0o700, exist_ok=True)
             for name in ("hook.py", "hook.sh", "pi_guard.ts"):
-                tmp = os.path.join(gdir, f".{name}.{os.getpid()}.tmp")
-                shutil.copyfile(os.path.join(launch.HERE, name), tmp)
-                os.chmod(tmp, 0o444)
-                os.replace(tmp, os.path.join(gdir, name))
+                # a random, exclusive temp name: a link planted at a guessable one is never followed
+                fd, tmp = tempfile.mkstemp(dir=gdir, prefix=f".{name}.", suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "wb") as out, open(os.path.join(launch.HERE, name), "rb") as src:
+                        shutil.copyfileobj(src, out)
+                    os.chmod(tmp, 0o444)
+                    os.replace(tmp, os.path.join(gdir, name))
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp)
+                    raise
         except OSError as e:
             raise GuardUnavailable(f"guard cannot start: the guard clients could not be installed ({e})")
         stale = launch.read_markers(self.markers_path)
