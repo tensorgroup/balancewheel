@@ -929,6 +929,14 @@ class CloseOnExit(InboxHelpers, RunnerCase):
         self.assertEqual(item["status"], "open")
 
 
+    def test_a_failed_step_before_the_close_leaves_the_ask_open(self):
+        p = self.start(env={"FAKE_MODE_a": "ask_exit", "BW_PROBE_SECONDS": "60", "FAKE_DECIDE_FAILS": "1"})
+        out = p.communicate(timeout=15)[0]
+        self.assertNotEqual(p.returncode, 0, out)
+        (item,) = self.items()
+        self.assertEqual(item["status"], "open", out)
+
+
 class CloseOnExitOff(CloseOnExit):
     CLOSE = False
 
@@ -943,6 +951,9 @@ class CloseOnExitOff(CloseOnExit):
         self.skipTest("close_on_exit is off")
 
     def test_a_failed_close_changes_nothing_else(self):
+        self.skipTest("close_on_exit is off")
+
+    def test_a_failed_step_before_the_close_leaves_the_ask_open(self):
         self.skipTest("close_on_exit is off")
 
 

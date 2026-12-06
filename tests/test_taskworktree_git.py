@@ -240,6 +240,87 @@ class LocalDefault(GitCase):
             self.make()
         self.assertEqual(str(cm.exception), tw.NO_DEFAULT)
 
+    def test_an_origin_added_later_never_lets_gh_remove_a_local_task(self):
+        e = self.make()
+        commit(e["path"], "a")
+        git(self.main, "remote", "add", "origin", os.path.join(self.root, "origin.git"))
+        merged = proc.Result(0, json.dumps([{"state": "MERGED", "headRefOid": git(e["path"], "rev-parse", "HEAD"),
+                                             "baseRefName": "trunk"}]), "", False)
+        run = FakeRun(gh=merged)  # an origin URL that gh could answer for
+        self.sweep(run=run)
+        self.assertTrue(os.path.isdir(e["path"]))
+        self.assertEqual(run.gh_calls(), [])
+
+    def test_an_entry_made_from_origin_head_never_falls_back_to_the_local_branch(self):
+        git(self.main, "checkout", "-q", "main")
+        git(self.main, "remote", "add", "origin", os.path.join(self.root, "origin.git"))
+        git(self.main, "fetch", "-q", "origin")
+        git(self.main, "remote", "set-head", "origin", "-a")
+        e = self.make()
+        self.assertNotIn("base_ref", e)
+        tip = commit(e["path"], "a")
+        git(self.main, "remote", "remove", "origin")
+        git(self.main, "checkout", "-q", "-b", "release", tip)  # holds the task tip; main does not
+        self.sweep()
+        self.assertTrue(os.path.isdir(e["path"]))
+        f = tw.facts(self.state, e, self.project, FakeRun(remote=None), NOW + 60, True)
+        self.assertEqual(f.reason if hasattr(f, "reason") else tw.decide(f, ())[1], tw.NO_DEFAULT)
+
+    def test_a_stale_origin_head_is_ignored_with_no_origin_remote(self):
+        git(self.main, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        self.assertEqual(tw._default(self.main, proc.run), ("refs/heads/trunk", None))
+
+    def test_make_records_the_branch_that_gave_the_commit(self):
+        moved = {"done": False}
+
+        def hook(a):  # the main checkout moves to another branch after the first read
+            if a[0] == "git" and a[-3:] == ["symbolic-ref", "-q", "HEAD"] and not moved["done"]:
+                moved["done"] = True
+                r = proc.run(a, 10, cwd=None)
+                git(self.main, "checkout", "-q", "-b", "other")
+                commit(self.main, "o")
+                return r
+            return None
+        e = tw.make(self.state, self.project, FakeRun(remote=None, hook=hook), NOW, self.config)
+        self.assertEqual(e["base_ref"], "refs/heads/trunk")
+        self.assertEqual(e["base"], self.trunk_sha)
+
+    def merged_task(self):
+        e = self.make()
+        commit(e["path"], "a")
+        git(self.main, "merge", "-q", "--ff-only", e["branch"])
+        return e
+
+    def undo_merge(self):
+        git(self.main, "reset", "-q", "--hard", self.trunk_sha)
+
+    def test_an_undone_merge_before_the_removal_keeps_the_task(self):
+        e = self.merged_task()
+        seen = []
+
+        def hook(a):  # the facts' ancestry check passes; the user undoes the merge before the next one
+            if a[0] == "git" and "--is-ancestor" in a:
+                seen.append(a)
+                if len(seen) == 2:
+                    self.undo_merge()
+            return None
+        self.sweep(run=FakeRun(remote=None, hook=hook))
+        self.assertTrue(os.path.isdir(e["path"]))
+        self.assertTrue(git(self.main, "rev-parse", "-q", "--verify", "refs/heads/" + e["branch"]))
+
+    def test_an_undone_merge_during_the_removal_keeps_the_branch(self):
+        e = self.merged_task()
+
+        def hook(a):  # the user undoes the merge while git removes the folder
+            if a[0] == "git" and "worktree" in a and "remove" in a:
+                self.undo_merge()
+            return None
+        self.sweep(run=FakeRun(remote=None, hook=hook))
+        self.assertFalse(os.path.isdir(e["path"]))
+        self.assertTrue(git(self.main, "rev-parse", "-q", "--verify", "refs/heads/" + e["branch"]))
+        self.sweep()  # a later sweep still keeps the branch while trunk lacks its tip
+        self.assertTrue(git(self.main, "rev-parse", "-q", "--verify", "refs/heads/" + e["branch"]))
+
     def test_a_base_ref_must_be_a_local_branch_that_is_not_a_task(self):
         e = self.make()
         for bad in ("refs/remotes/origin/x", "refs/heads/bw/261129-1447-abcd", 3, ""):

@@ -784,6 +784,10 @@ class UserClose(InboxCase):
         for other in (other_session, elsewhere, n):
             self.assertEqual(by[other["id"]]["status"], "open")
         self.assertEqual(inbox.close_run(self.state, KEY, []), [])
+        bad = inbox.ask(self.state, KEY, "/w", "la", ["s1"], "odd?", "dddd0004")  # a malformed record
+        good = self.ask("dddd0005", session="s2")
+        self.assertEqual([r["ask_id"] for r in inbox.close_run(self.state, KEY, ["s2"])], [good["id"]])
+        self.assertEqual(self.by_id()[bad["id"]]["status"], "open")
 
     def test_withdraw_labels(self):
         self.assertEqual(inbox.withdraw_label({"from": "user"}), "closed by you")
@@ -840,6 +844,24 @@ class UserCloseCli(CliBase):
         listed = self.bw("inbox", "--all").stdout
         self.assertEqual(listed.count("closed by you: done elsewhere"), 2, listed)
 
+    def test_reason_before_the_ids_and_the_default_reason_shown_once(self):
+        a, b = self.asked("a", "one?"), self.asked("b", "two?")
+        out = self.bw("inbox", "close", "--reason", "moved on", a["id"], b["id"])
+        self.assertEqual(out.returncode, 0, out.stderr)
+        c = self.asked("c", "three?")
+        self.bw("inbox", "close", c["id"])
+        listed = self.bw("inbox", "--all").stdout
+        self.assertEqual(listed.count("closed by you: moved on"), 2, listed)
+        self.assertIn("  closed by you\n", listed)
+        self.assertNotIn("closed by you: closed by you", listed)
+
+    def test_an_unreadable_inbox_on_close_is_one_line_and_exit_1(self):
+        (Path(self.state) / "inbox.jsonl").mkdir(parents=True)
+        out = self.bw("inbox", "close", "abcd0123")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertIn("some asks may be closed", out.stderr)
+
     def test_close_stale_cli(self):
         old = inbox.ask(self.state, self.key, str(self.repo), "la", "s1", "old one?", "bbbb0001",
                         now=time.time() - 48 * 3600)
@@ -874,8 +896,8 @@ class UserCloseCli(CliBase):
         self.bw("inbox", "close", r["id"])
         out = self.bw("answer", r["id"], "the second")
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("bw: this ask was closed; the next lead sees your answer without the question"
-                      " — put the context in your answer", out.stdout)
+        self.assertIn("bw: this ask was closed; the next lead in that worktree sees your answer without the"
+                      " question — put the context in your answer", out.stdout)
         plain = self.asked("b", "other?")
         self.assertNotIn("this ask was closed", self.bw("answer", plain["id"], "x").stdout)
 

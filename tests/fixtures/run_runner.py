@@ -56,6 +56,15 @@ if os.environ.get("FAKE_CLOSE_RUN_FAILS"):  # the runner's close of a lead's ask
     def _close_fails(*_a, **_k):
         raise RuntimeError("close failed")
     _inbox.close_run = _close_fails
+if os.environ.get("FAKE_DECIDE_FAILS"):  # the rotation decision at the exit fails (a step before the close)
+    from lead import rotation as _rotation
+    _real_decide = _rotation.decide
+
+    def _decide_fails(*a, **k):
+        if a[-1] == "boundary":
+            raise RuntimeError("decide failed")
+        return _real_decide(*a, **k)
+    _rotation.decide = _decide_fails
 os.environ.setdefault("BW_CLAUDE_CMD", json.dumps([sys.executable, str(HERE / "fake_claude.py")]))
 os.environ.setdefault("FAKE_CLAUDE_LOG", os.path.join(os.environ["FAKE_OUT"], "claude-calls.jsonl"))
 use = args[args.index("--use") + 1] if "--use" in args else None

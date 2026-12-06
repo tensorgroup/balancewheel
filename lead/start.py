@@ -446,15 +446,16 @@ def _resume_lines(rep, idle):
     return numbered
 
 
-def _choose_free(rep, project, idle, short, why, head, stdin):
+def _choose_free(rep, project, idle, short, why, head, stdin, local=False):
     """The question on a main checkout with no lead (option B, 2026-11-30): on the default branch Enter makes a
     new task worktree and `h` works here; on another branch, a detached HEAD, or a branch bw could not read,
-    Enter works here and `n` makes one (`h` works here too). `head` is `_main_head`'s value.
+    Enter works here and `n` makes one (`h` works here too). `head` is `_main_head`'s value. `local`: the default
+    is the checkout's own branch (no `origin`), so Enter works here there too and `n` makes one.
     -> ("new", None), ("here", None), ("resume", entry), or ("checks", None)."""
     status, here = _head_words(head)
     _prompt_line(rep, f"{project.worktree} {status}")
     new_line = f"start a new task in a new worktree (from {short})"
-    enter_new = bool(short) and head == f"refs/heads/{short}"
+    enter_new = bool(short) and head == f"refs/heads/{short}" and not local
     if enter_new:
         _prompt_line(rep, f"[Enter] {new_line}", None)
         _prompt_line(rep, "[h]     work here (a quick, small fix)", None)
@@ -495,12 +496,14 @@ def _second_task(config, state, project, run, rep, stdin, offerable, now, bw, na
     if held:
         lock_path = os.path.join(state, "locks", f"{project.worktree_key}.lock")
         mode, entry = _choose(rep, project, idle, short, why, stdin, lock_path)
-    elif (why in taskworktree.NO_DEFAULTS or (short and _local_default(project, run))) and not idle:
-        # no default branch, or a local-only one (the main checkout's own branch): a free checkout keeps
-        # its no-question start; a held lock still offers a task worktree from the local branch
-        return project, "free", None
     else:
-        mode, entry = _choose_free(rep, project, idle, short, why, _main_head(project, run), stdin)
+        # no default branch, or a local-only one (the main checkout's own branch): a free checkout keeps
+        # its no-question start, and with idle task worktrees Enter still works here; a held lock still
+        # offers a task worktree from the local branch
+        local = bool(short) and _local_default(project, run)
+        if (why in taskworktree.NO_DEFAULTS or local) and not idle:
+            return project, "free", None
+        mode, entry = _choose_free(rep, project, idle, short, why, _main_head(project, run), stdin, local=local)
     if mode == "here":
         return project, "free", None
     if mode == "checks":
@@ -1099,10 +1102,11 @@ def _dry_offer(state, project, run, now, held=True):
     idle = taskworktree.idle(state, project, run)
     lines = []
     if not held:
-        if (why in taskworktree.NO_DEFAULTS or (short and _local_default(project, run))) and not idle:
+        local = bool(short) and _local_default(project, run)
+        if (why in taskworktree.NO_DEFAULTS or local) and not idle:
             return []
         head = _main_head(project, run)
-        if not (short and head == f"refs/heads/{short}"):  # Enter works here; `n` (with a default branch) makes one
+        if local or not (short and head == f"refs/heads/{short}"):  # Enter works here; `n` (with a default branch) makes one
             lines.append((f"would ask; Enter would {_head_words(head)[1]}", False))
     if short:
         sha = run(["git", "-C", project.main_worktree, *handoff.SAFE, "rev-parse", "-q", "--verify",

@@ -480,6 +480,9 @@ class Triage(unittest.TestCase):
             with self.assertRaises(cfg.ConfigError) as cm:
                 cfg.load_config(self.write({"inbox": bad}))
             self.assertIn("inbox: must be an object", str(cm.exception))
+        with self.assertRaises(cfg.ConfigError) as cm:
+            cfg.load_config(self.write({"inbox": {"nope": 1}}))
+        self.assertIn("inbox.nope: unknown key; valid: ['close_on_exit', 'stale_hours']", str(cm.exception))
 
     def test_improve_panel_logs(self):
         self.assertEqual(cfg.load_config(self.write({"improve": {"panel_logs": ["/a/b.jsonl"]}}))["improve"],

@@ -1,7 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05 (latest): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
-worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (later): learned rules, part 1 ("Learned rules: the data"): new row fields, the
+*Updated 2026-12-05 (latest; the learned-rules update below came earlier the same day): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
+worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (earlier): learned rules, part 1 ("Learned rules: the data"): new row fields, the
 guard state files are write-denied, `bw guard learned --candidates`.
 Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard; `bw setup instructions` names a source over 200 lines ("One set of instructions
 for every lead").
@@ -510,7 +510,9 @@ once for each bw-contained lead runtime.
     2026-12-05), the default branch is the main checkout's own branch, when it has a commit and is not a
     `bw/` task branch. bw records it in the task worktree's entry (`base_ref`), and the sweep removes the
     task worktree after its branch is merged into that branch, even when the main checkout has moved to
-    another branch since. The GitHub check is skipped there: there is no remote. The new task worktree does not carry the first
+    another branch since. The GitHub check is skipped there: there is no remote. When a lead holds the
+    main checkout on a feature branch, that feature branch is the base: switch the main checkout back first
+    when you want the task worktree from your usual branch. The new task worktree does not carry the first
     task's unmerged commits. bw copies the target's lead pin to the new worktree. The lead starts
     in the new task worktree. It starts in this terminal or on the canvas, as for any worktree.
     The header keeps the path you gave. The line `task worktree: <folder> (branch bw/<ID>, from
@@ -541,7 +543,9 @@ once for each bw-contained lead runtime.
     skip-worktree, no git operation is in progress, every ignored file matches the disposable
     list, and the work is merged. The work counts as merged in two cases. `gh pr view` says
     `MERGED` for the same tip and the default branch. Or the tip is an ancestor of
-    `refs/remotes/origin/<default>`. bw gives `gh` the repository with `--repo <host/owner/repo>`,
+    `refs/remotes/origin/<default>`. A task worktree made from a local default (no `origin`) counts as
+    merged only when its tip is an ancestor of the recorded branch (`base_ref`); bw does not ask `gh`, and
+    it checks that branch again just before it removes the worktree and deletes the task branch. bw gives `gh` the repository with `--repo <host/owner/repo>`,
     from the URL of `origin`. When bw cannot read that URL, it does not ask `gh`.
     A task worktree with no commits is not merged. bw removes it after 24 hours, when the other
     checks pass and its base is on the default branch.
@@ -692,7 +696,8 @@ once for each bw-contained lead runtime.
   capped, a guard that could not be reached, an ingest problem); `--project` limits it to
   this worktree and `--all` adds answered and withdrawn ones. `bw answer <id> "<text>"` answers an ask or
   closes a notice, and `bw status` shows open items.
-  **Stale asks.** An ask closes without `bw answer` in two ways. (1) The lead withdraws it: it
+  **Stale asks.** An ask closes without `bw answer` in four ways: the two below, `bw inbox close`, and
+  the close when a lead ends (both after the list). (1) The lead withdraws it: it
   publishes a file the same way as an ask, with `@withdraw` and the ask's file name (or its id) on
   the first line and a short reason after. The lead protocol tells a lead to do this when it learns
   the answer another way or its task ends, at each task boundary and before its session ends. bw
@@ -713,7 +718,7 @@ once for each bw-contained lead runtime.
   session before a switch (since 2026-12-05; `inbox.close_on_exit`, default `true`). bw prints `bw: closed N
   open ask(s) of this lead`. A lead that exits nonzero or is killed keeps its asks open, so this relies on
   the runtime exiting nonzero when it is killed. At a switch, the next lead gets the open asks in its
-  handoff. Both stay in `inbox.jsonl` as `withdraw` events, and `bw inbox --all`
+  handoff. Every close stays in `inbox.jsonl` as a `withdraw` event, and `bw inbox --all`
   shows each with its reason. A user answer to a withdrawn ask still counts. `bw inbox` marks an
   open ask older than `inbox.stale_hours` (schema 3; default 24, 0 turns it off) `maybe stale`.
   `bw inbox close <id>... [--reason TEXT]` closes asks you no longer need, and `bw inbox close --stale

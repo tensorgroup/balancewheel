@@ -360,9 +360,9 @@ def cmd_inbox_close(a, config, state):
     except ValueError as e:
         print(f"bw: {e}", file=sys.stderr)
         return 2
-    except OSError as e:
-        print(f"bw: the inbox could not be read ({type(e).__name__}): {inbox.path(state)}; nothing closed",
-              file=sys.stderr)
+    except OSError as e:  # withdraw_many appends one record per ask: some may be closed already
+        print(f"bw: the inbox could not be read or written ({type(e).__name__}): {inbox.path(state)}; some asks"
+              " may be closed — bw inbox --all shows them", file=sys.stderr)
         return 1
     closed = [r["ask_id"] for r in recs]
     for item_id in closed:
@@ -420,7 +420,8 @@ def cmd_inbox(a, config, state):
         if i["status"] == "withdrawn":
             w = i.get("withdrawn") or {}
             who = inbox.withdraw_label(w)
-            print(f"  {who}: {safe(w.get('reason') or inbox.NO_REASON)}")
+            reason = w.get("reason") or inbox.NO_REASON
+            print(f"  {who}" if reason == who else f"  {who}: {safe(reason)}")
         elif i["status"] == "answered":
             ans = i.get("answer") or {}
             if ans.get("from") == "triage":
@@ -470,7 +471,7 @@ def cmd_answer(a, config, state):
         return 0
     print(f"bw: answered {safe(a.id)}; the lead sees it in its inbox file; tell it to look")
     if item.get("withdrawn"):
-        print("bw: this ask was closed; the next lead sees your answer without the question"
+        print("bw: this ask was closed; the next lead in that worktree sees your answer without the question"
               " — put the context in your answer")
     if item.get("source") == "session":
         print("bw: the lead never saw this id; tell it which question you mean")
@@ -770,6 +771,8 @@ def main(argv=None):
     a, extra = ap.parse_known_args(argv)
     if extra and a.cmd == "start" and not any(x.startswith("-") for x in extra):
         a.words += extra  # `bw start neon --tab ~/code/x`: argparse stops the words at the first flag
+    elif extra and a.cmd == "inbox" and a.what == "close" and not any(x.startswith("-") for x in extra):
+        a.ids += extra  # `bw inbox close --reason x a b`: the ids after a flag
     elif extra:
         ap.error(f"unrecognized arguments: {' '.join(extra)}")
     if outside:

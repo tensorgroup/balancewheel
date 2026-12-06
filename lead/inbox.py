@@ -408,7 +408,8 @@ def close_run(state, worktree_key, session_ids, now=None) -> list:
     """bw closes the open asks that the sessions of one `bw lead` run published, when the run's lead ended
     with exit status 0 (`inbox.close_on_exit`). A user answer still counts afterwards."""
     sids = {s for s in session_ids if isinstance(s, str) and s}
-    ids = [i["id"] for i in open_items(state, worktree_key) if i["type"] == "ask" and i.get("session_id") in sids]
+    ids = [i["id"] for i in open_items(state, worktree_key)
+           if i["type"] == "ask" and isinstance(i.get("session_id"), str) and i["session_id"] in sids]
     if not ids:
         return []
     return withdraw_many(state, ids, "bw", "its lead ended", project=worktree_key, now=now, cause=LEAD_ENDED)

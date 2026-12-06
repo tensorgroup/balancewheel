@@ -263,22 +263,21 @@ def _failed(r):
     return r.timed_out or r.rc not in (0, 1)
 
 
-def _default(worktree, run):
-    """(the default branch ref, None) or (None, why). The default is origin/HEAD's target; in a repository
-    with no `origin` remote it is the main checkout's own branch (`refs/heads/<name>`, with a commit, not a
-    bw task branch). `worktree` is the main worktree. A failed git call is COULD_NOT_CHECK_DEFAULT, never
-    a fallback."""
-    r = _git(run, worktree, "symbolic-ref", "-q", REMOTE_HEAD)
-    ref = _ref_line(r.out)
-    if _ok(r) and ref.startswith(REMOTE_PREFIX) and len(ref) > len(REMOTE_PREFIX):
-        return ref, None
-    if _failed(r):
-        return None, COULD_NOT_CHECK_DEFAULT
+def _default(worktree, run, local=True):
+    """(the default branch ref, None) or (None, why). With an `origin` remote the default is origin/HEAD's
+    target; with none it is the main checkout's own branch (`refs/heads/<name>`, with a commit, not a bw
+    task branch), unless `local` is False (an entry made from origin/HEAD keeps that rule: NO_DEFAULT).
+    `worktree` is the main worktree. A failed git call is COULD_NOT_CHECK_DEFAULT, never a fallback."""
     remotes = _git(run, worktree, "remote")
     if not _ok(remotes):
         return None, COULD_NOT_CHECK_DEFAULT
-    if "origin" in remotes.out.split("\n"):
-        return None, NO_DEFAULT
+    has_origin = "origin" in remotes.out.split("\n")
+    if has_origin or not local:
+        r = _git(run, worktree, "symbolic-ref", "-q", REMOTE_HEAD)
+        ref = _ref_line(r.out)
+        if _ok(r) and ref.startswith(REMOTE_PREFIX) and len(ref) > len(REMOTE_PREFIX):
+            return ref, None
+        return None, (COULD_NOT_CHECK_DEFAULT if _failed(r) else NO_DEFAULT)
     h = _git(run, worktree, "symbolic-ref", "-q", "HEAD")
     if _failed(h):
         return None, COULD_NOT_CHECK_DEFAULT
@@ -326,8 +325,11 @@ def default_local(worktree, run) -> Optional[str]:
     return local if _ok(r) and r.out.strip() else None
 
 
-def no_local(short):
-    """Why no task worktree can be made when the default branch `short` has no local branch, and the fix."""
+def no_local(short, local=False):
+    """Why no task worktree can be made when the default branch `short` has no local branch, and the fix.
+    `local`: the default is the main checkout's own branch (no `origin`), which then has no commit."""
+    if local:
+        return f"no commit on {short}"
     return f"no local {short} branch; run git branch {short} origin/{short}"
 
 
@@ -342,13 +344,14 @@ def make(state, project, run, now, config):
     ref, why = _default(main, run)
     if ref is None:
         raise TaskWorktreeError(why or NO_DEFAULT)
-    local = default_local(main, run)
+    # a local default is used as `_default` read it: a second read could see another branch (HEAD moved)
+    local = ref if ref.startswith(LOCAL_PREFIX) else default_local(main, run)
     if local is None:
         raise TaskWorktreeError(no_local(_short(ref)))
     r = _git(run, main, "rev-parse", "-q", "--verify", local + "^{commit}")
     sha = r.out.strip()
     if not _ok(r) or not sha:
-        raise TaskWorktreeError(NO_DEFAULT)
+        raise TaskWorktreeError(no_local(_short(ref), local=True) if ref.startswith(LOCAL_PREFIX) else NO_DEFAULT)
     env = handoff._env()
     off = handoff._filter_off(main, env)
     if off is None:
@@ -708,7 +711,7 @@ def _facts1(state, entry, project, run, now, lead_free):
     if "base_ref" in entry:  # made from a local default: judged against that branch, wherever HEAD is now
         v["default_ref"] = entry["base_ref"]
     else:
-        v["default_ref"], v["no_default"] = _default(main, run)
+        v["default_ref"], v["no_default"] = _default(main, run, local=False)  # made from origin/HEAD
         if v["no_default"] == COULD_NOT_CHECK_DEFAULT:
             failed.append("default branch")
     return done()
@@ -769,8 +772,8 @@ def facts(state, entry, project, run, now, lead_free, patterns=TASK_WORKTREE_DIS
         return f._replace(ancestor=True)
     if a.rc != 1 or a.timed_out:
         return f._replace(probe_failed="ancestry")
-    if old_empty or not _gh_due(entry.get("gh_at"), now):
-        return f
+    if old_empty or "base_ref" in entry or not _gh_due(entry.get("gh_at"), now):
+        return f  # a task made from a local branch is merged only when that branch holds it
     slug = _origin_slug(run, main)
     if slug is None:  # gh could answer for another repository: no answer
         return f
@@ -804,8 +807,8 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
     main, path, branch = project.main_worktree, cur["path"], cur["branch"]
     if cur["phase"] != "active":
         if _gone(path) and cur["tip"] is not None:
-            if not _branch_free(run, main, branch):  # a worktree git lists has it checked out: kept, quietly
-                return None, None, False
+            if not _branch_free(run, main, branch) or not _still_in_base(run, main, cur, cur["tip"]):
+                return None, None, False  # checked out in a listed worktree, or no longer in its local base
             d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, cur["tip"])
             if _ok(d):
                 _finish(state, rec, cur, key, config, runner)
@@ -845,6 +848,8 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
         return "kept", "could not check: filters", True
     env.update(off)
     why = _recheck(run, cur, f, env, patterns)
+    if why is None and not _still_in_base(run, main, cur, tip):
+        why = "changed during the check"
     if why is not None:
         return "kept", why, _actionable(why)
     cur["phase"], cur["tip"] = "removing", tip
@@ -864,7 +869,7 @@ def _settle_locked(state, rec, cur, project, run, now, config, lead_free, key):
         return "kept", why, True
     cur["phase"] = "branch-pending"
     rec.save()
-    if _branch_free(run, main, branch):
+    if _branch_free(run, main, branch) and _still_in_base(run, main, cur, tip):
         d = _git(run, main, "update-ref", "-d", "refs/heads/" + branch, tip)
         if _ok(d):
             _finish(state, rec, cur, key, config, runner)
@@ -904,6 +909,14 @@ def _head_recheck(run, cur, f):
         except OSError:
             return "could not check: git operation"
     return None
+
+
+def _still_in_base(run, main, cur, tip):
+    """For a task made from a local branch (`base_ref`): that branch still holds `tip` (the user may have
+    undone a merge since the facts). True for any other entry: its removal rules are unchanged."""
+    if "base_ref" not in cur:
+        return True
+    return _ok(_git(run, main, "merge-base", "--is-ancestor", tip, cur["base_ref"]))
 
 
 def _recheck(run, cur, f, env, patterns):

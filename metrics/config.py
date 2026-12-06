@@ -619,6 +619,9 @@ def _validate_inbox(obj):
     with exit status 0 closes the asks its run published)."""
     given = obj.get("inbox", {})
     _expect(isinstance(given, dict), "inbox: must be an object")
+    for k in given:
+        _expect(k == "close_on_exit" or k in INBOX_DEFAULTS,
+                f"inbox.{_k(k)}: unknown key; valid: {sorted(list(INBOX_DEFAULTS) + ['close_on_exit'])}")
     close = given.get("close_on_exit", True)
     _expect(isinstance(close, bool), "inbox.close_on_exit: must be true or false")
     inbox = _validate_defaults({"inbox": {k: v for k, v in given.items() if k != "close_on_exit"}}, "inbox",

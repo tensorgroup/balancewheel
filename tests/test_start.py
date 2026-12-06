@@ -1673,6 +1673,20 @@ class LocalDefaultStartTest(StartBase):
         self.assertEqual(e["base_ref"], "refs/heads/trunk")
         self.assertEqual(calls["chdir"], [e["path"]])
 
+    def test_a_free_checkout_with_an_idle_task_enter_works_here(self):
+        e = self.make()  # an idle task worktree from trunk
+        code, out, calls = self.task_start("\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("[n]     start a new task in a new worktree (from trunk)", out)
+        self.assertEqual(len(self.entries()), 1, out)  # Enter made nothing
+        self.assertNotIn(e["path"], calls["chdir"])
+
+    def test_the_dry_run_of_a_free_checkout_offers_nothing(self):
+        code, out, _ = self.task_start("", dry_run=True)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("would offer", out)
+        self.assertNotIn("would ask", out)
+
     def test_a_free_checkout_asks_nothing(self):
         code, out, calls = self.task_start("")
         self.assertEqual(code, 0, out)
@@ -2240,7 +2254,7 @@ def runner_key(repo):
     return worktree_key(str(repo))
 
 
-for _name in ("hold", "make", "entries", "task_start", "holder_count"):
+for _name in ("hold", "make", "entries", "task_start", "holder_count"):  # TaskWorktreeStartTest helpers
     setattr(LocalDefaultStartTest, _name, getattr(TaskWorktreeStartTest, _name))
 
 if __name__ == "__main__":
