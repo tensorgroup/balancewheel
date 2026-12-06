@@ -493,7 +493,8 @@ class Session:
                  "profile": ctx.project.profile, "lead": self.lead_name, "runtime": self.lead["runtime"],
                  "mode": self.broker.mode, "guard_version": self.broker.guard_v, "rules_version": self.broker.rules_v,
                  "calls": c["calls"], "decisions": {k: by.get(k, 0) for k in ("allow", "ask", "block")},
-                 "gray": c["gray"], "unreachable": len(lines), "latency_ms": c["latency_ms"], "judge": c["judge"]})
+                 "gray": c["gray"], "unreachable": len(lines), "latency_ms": c["latency_ms"], "judge": c["judge"],
+                 "learned": c["learned"]})
 
     def group_alive(self):
         try:
@@ -771,28 +772,33 @@ def _launch_ready(ctx, lead_name):
 
 
 def learned_snapshot(ctx, profile, runtime):
-    """The session's learned rules (guard learned rules, part 2), read once under the log's append lock:
-    the offset is the log size at that moment, at a line boundary. A cut last line or any failure gives
-    no learned rules this session (the judge decides), with one line saying so."""
+    """The session's learned rules (guard learned rules, part 2). The log's bytes are read under its append
+    lock, so the offset is the log size at that moment, at a line boundary; they are parsed after the lock
+    is released. A cut last line or any failure gives no learned rules this session (the judge decides),
+    with one line saying so."""
     from .guard import learn, record
     box = {}
 
-    def read(events, warnings, size, whole):
-        box["v"] = (events, warnings, size, whole)
+    def read(data, size):
+        box["v"] = (data, size)
         return None
     try:
         record.append_checked(ctx.state, read)
-        events, warnings, size, whole = box["v"]
-        if not whole:
+        data, size = box["v"]
+        if data and not data.endswith(b"\n"):
             ctx.say("bw: the guard log ends in a cut line; learned rules are off for this session")
             return learn.EMPTY
-        loaded = record.fold_events(events, warnings)
+        loaded = record.fold_events(*record.store.parse_events(data))
         if not any(r["action"] == "accept" for r in loaded["rules"]):
             return learn.Snapshot({}, {}, size)
+        if loaded["warnings"]:  # a skipped line may be the stop or wrong mark that revoked a rule
+            ctx.say(safe(f"bw: learned rules are off for this session: the guard log has a line bw skipped "
+                         f"({loaded['warnings'][0]}); fix or remove it in {record.path(ctx.state)}"))
+            return learn.EMPTY
         return learn.snapshot(loaded, gate.current_key(ctx.config, profile, runtime), ctx.project.worktree_key,
                               size, learn.eval_vectors(ctx.project.worktree))
-    except (OSError, ValueError, KeyError) as e:
-        ctx.say(f"bw: learned rules are off for this session ({e})")
+    except Exception as e:  # noqa: BLE001 - no learned rules is the safe result of any failure here
+        ctx.say(safe(f"bw: learned rules are off for this session ({e})"))
         return learn.EMPTY
 
 

@@ -332,9 +332,13 @@ lists the dirs (`"reads"`, the home as `~`).
     - **What does not reset.** No learned-rule event changes the evidence key, so the guard's mode
       and evidence stay. A key change (rules, policy, judge model, or prompt) puts each acting rule
       back in rule shadow until it has 3 own marks under the new key.
-    - **Limits.** A rule binds one worktree: a new worktree starts with none. The program a rule
+    - **Limits.** A rule binds one worktree path: a worktree at a new path starts with none, and a worktree
+      made again at the same path gets the old rules back. The program a rule
       names can still run files the lead wrote, as the judge's allow could. A stop or wrong mark
       that lands during one call reaches a running session at its next call.
+    - **A skipped log line.** A line in `guard.jsonl` that bw cannot read (a cut write) may be a stop that
+      revoked a rule. While one is there, sessions start with no learned rules and accepts are refused;
+      `bw` names the line. Fix or remove it to turn learned rules on again.
     - `bw guard learned` lists each rule's state; `bw guard forget <id>` removes one.
   - **After upgrading.** pi and Kimi leads need `bw sandbox verify` again (the adapter hash
     changed); run `bw guard verify pi` once to record a guard pass, and `bw guard verify pi --interactive`

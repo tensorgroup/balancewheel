@@ -381,9 +381,6 @@ class FoundByRandomizedTests(unittest.TestCase):
                 self.assertEqual(len(data["panels"]), 1, (field, bad))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ReadFrom(unittest.TestCase):
     """store.read_from: the guard broker's tail read (learned rules, part 2)."""
@@ -448,10 +445,10 @@ class AppendChecked(unittest.TestCase):
         t = threading.Thread(target=other)
         t.start()
 
-        def check(events, warnings, size, whole):
+        def check(data, size):
             started.set()
             time.sleep(0.3)  # the other append waits for this lock
-            self.assertEqual([e["type"] for e in events], ["a"])
+            self.assertEqual([e["type"] for e in store.parse_events(data)[0]], ["a"])
             return {"type": "accept"}
 
         got = store.append_checked(self.p, check)
@@ -462,11 +459,43 @@ class AppendChecked(unittest.TestCase):
     def test_none_appends_nothing_and_a_cut_line_is_reported_and_repaired(self):
         store.append(self.p, {"type": "a"})
         seen = []
-        self.assertIsNone(store.append_checked(self.p, lambda e, w, size, whole: seen.append((size, whole))))
-        self.assertEqual(seen, [(os.path.getsize(self.p), True)])
+        size = os.path.getsize(self.p)
+        self.assertIsNone(store.append_checked(self.p, lambda data, n: seen.append((data, n))))
+        self.assertEqual(seen, [(open(self.p, "rb").read(), size)])
         with open(self.p, "ab") as f:
             f.write(b'{"type": "cut"')
-        store.append_checked(self.p, lambda e, w, size, whole: seen.append(whole) or {"type": "b"})
-        self.assertFalse(seen[-1])
+        store.append_checked(self.p, lambda data, n: seen.append(data) or {"type": "b"}, offset=size)
+        self.assertEqual(seen[-1], b'{"type": "cut"')  # only the bytes after the offset
         events, warnings = store.read_events(self.p)
-        self.assertEqual([e["type"] for e in events], ["a", "b"])
+        self.assertEqual([e["type"] for e in events], ["a", "b"])  # the cut line is repaired, then skipped
+
+    def test_an_offset_past_the_end_gives_no_bytes(self):
+        store.append(self.p, {"type": "a"})
+        seen = []
+        store.append_checked(self.p, lambda data, n: seen.append((data, n)), offset=10 ** 6)
+        self.assertEqual(seen, [(b"", os.path.getsize(self.p))])
+
+
+class ReadFromHardening(unittest.TestCase):
+    """read_from parses as parse_events does, and a line longer than the limit is corrupt (code panel)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        self.p = os.path.join(self.dir, "log.jsonl")
+
+    def test_deep_nesting_and_a_huge_integer_are_corrupt_not_an_exception(self):
+        for line in ('{"type": "x", "a": ' + "[" * 100000 + "]" * 100000 + "}", '{"type": "x", "n": ' + "9" * 5000 + "}"):
+            with open(self.p, "w") as f:
+                f.write(line + "\n")
+            self.assertEqual(store.read_from(self.p, 0).status, "corrupt")
+
+    def test_one_line_longer_than_the_limit_is_corrupt(self):
+        with open(self.p, "w") as f:
+            f.write(json.dumps({"type": "x", "pad": "y" * 100}) + "\n")
+        r = store.read_from(self.p, 0, limit=20)
+        self.assertEqual((r.status, r.offset, r.events), ("corrupt", 0, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

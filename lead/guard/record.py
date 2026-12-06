@@ -32,12 +32,24 @@ def append(state_dir, event):
     store.append(p, event)
 
 
-def append_checked(state_dir, fn):
+def append_checked(state_dir, fn, offset=0):
     """store.append_checked on the guard log, created 0600 first (as append() does)."""
     p = path(state_dir)
     os.makedirs(state_dir, exist_ok=True)
     os.close(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
-    return store.append_checked(p, fn)
+    return store.append_checked(p, fn, offset)
+
+
+def read_whole(state_dir):
+    """(loaded, size) without a lock: the guard log up to its last newline, folded as load() folds it, and
+    that byte size. A line still being written is past `size`; append_checked(..., offset=size) sees it."""
+    try:
+        with open(path(state_dir), "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        data = b""
+    size = data.rfind(b"\n") + 1
+    return fold_events(*store.parse_events(data[:size])), size
 
 
 def load(state_dir):

@@ -190,8 +190,9 @@ def _trigger(config, state, profile, runtime, verify_key, entry, ekey, s, decisi
         if all(d.get("source") == "learned" for d in fas):  # the wrong mark revoked the rule
             return (f"a learned rule's allow was marked wrong ({', '.join(map(str, ids[:3]))})", "evidence",
                     "the learned rule is revoked (`bw guard learned`); its own cooldown from the wrong mark")
+        fix = next(d["id"] for d in fas if d.get("source") != "learned")  # a learned row's mark revoked its rule
         return (f"a sampled allow was marked wrong ({', '.join(map(str, ids[:3]))})", "evidence",
-                f"the allow re-marked right, if the mark was a mistake (`bw guard review --remark {ids[0]}`), "
+                f"the allow re-marked right, if the mark was a mistake (`bw guard review --remark {fix}`), "
                 f"or a key change")
     ekey_eval = eval_key(config, runtime)
     res = evaluate.current(state, runtime, ekey_eval)

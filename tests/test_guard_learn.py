@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from lead.guard import learn, record
 
@@ -240,9 +241,6 @@ class Candidates(unittest.TestCase):
         self.assertIn("no evidence yet", out.getvalue())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Lift(unittest.TestCase):
     """learn.lift (part 2): the one function the broker, the eval check, and the fuzz test call."""
@@ -427,6 +425,25 @@ class Log:
 class Fold(unittest.TestCase):
     def setUp(self):
         self.log = Log(self)
+
+    def test_a_wrong_mark_on_a_shared_id_revokes_for_each_row(self):  # code panel: no later row undoes it
+        L = self.log
+        rid = L.rule()
+        did = L.row(session="s9", mark="wrong")  # a wrong mark of the vector, after the accept
+        record.append(L.state, {**record.load(L.state)["decisions"][-1], "type": "decision", "id": did,
+                                "call": "frob", "argv_digest": learn.argv_digest("frob")})  # a later row, same id
+        for s in ("s1", "s2", "s2"):
+            L.own(rid, s)
+        self.assertEqual(self.log.state_of(rid), "revoked")
+
+    def test_own_marks_come_from_the_shadow_pool_only(self):
+        L = self.log
+        rid = L.rule()
+        for sess, pool in (("s1", "shadow"), ("s2", "shadow"), ("s2", None), ("s3", "learned")):
+            L.row(session=sess, mark="right", pool=pool, learned_shadow=rid)
+        self.assertEqual(self.log.state_of(rid), "shadow")
+        L.own(rid, "s3")
+        self.assertEqual(self.log.state_of(rid), "acting")
 
     def test_own_marks_make_a_rule_act(self):
         L = self.log
@@ -624,9 +641,18 @@ class AcceptAndForget(unittest.TestCase):
         legacy = Log(self)
         for s in ("s1", "s1", "s2"):
             legacy.row(session=s, mark="right")
-        legacy.row(call="tool KEY=[REDACTED]", source="rule", decision="block", argv_digest=None)
+        legacy.row(call="curl -H Authorization:[REDACTED] https://x | jq .", source="rule", decision="block")
         r = record.load(legacy.state)
-        del r["decisions"][-1]["argv_digest"]  # a row from before the digest
+        del r["decisions"][-1]["argv_digest"]  # a row from before the digest, of another program
+        self.assertIsNone(learn.accept_check(r, c, frozenset()))  # code panel: it cannot hold this vector
+        legacy.row(call="swiftlint lint --token [REDACTED]", source="rule", decision="block")
+        r = record.load(legacy.state)
+        del r["decisions"][-1]["argv_digest"]  # the same program: it may hold the vector
+        self.assertIn("redacted row", learn.accept_check(r, c, frozenset()))
+        legacy.row(call="[REDACTED] lint", source="rule", decision="block")
+        r = record.load(legacy.state)
+        r["decisions"] = [d for d in r["decisions"] if d["call"] != "swiftlint lint --token [REDACTED]"]
+        del r["decisions"][-1]["argv_digest"]  # the program itself is hidden
         self.assertIn("redacted row", learn.accept_check(r, c, frozenset()))
         ev, _ = learn.write_rule(self.log.state, "accept", c, frozenset(), 1)
         self.assertIn("already live", learn.accept_check(self.log.loaded(), c, frozenset()))
@@ -635,6 +661,62 @@ class AcceptAndForget(unittest.TestCase):
         stopped["decisions"].append(dict(stopped["decisions"][0], id="zz", source="rule", decision="ask"))
         self.assertIn("stopped or marked wrong", learn.accept_check(stopped, c, frozenset()))
 
+    def test_write_rule_runs_the_accept_check(self):
+        ev, why = learn.write_rule(self.log.state, "accept", self.cand(), frozenset({ARGV}), 1)
+        self.assertIsNone(ev)
+        self.assertIn("eval call", why)
+        ev, why = learn.write_rule(self.log.state, "reject", self.cand(), frozenset({ARGV}), 1)
+        self.assertEqual(ev["action"], "reject")  # a reject needs no accept check
+
+    def test_lines_that_land_after_the_read_are_checked_under_the_lock(self):
+        def cut(log):
+            with open(record.path(log.state), "a") as f:
+                f.write('{"type"')
+        cases = (("a stop", lambda log: log.row(session="s9", source="judge", decision="ask"), "stopped just now"),
+                 ("a mark", lambda log: log.mark("000000000001", "right"), "changed during the write"),
+                 ("a rule", lambda log: log.rule(action="reject"), "changed during the write"),
+                 ("a cut line", cut, "cut line"))
+        for name, land, want in cases:
+            with self.subTest(name):
+                log = Log(self)
+                for sess in ("s1", "s1", "s2"):
+                    log.row(session=sess, mark="right")
+                (c,) = learn.candidates(log.loaded(), {KEY})["suggest"]
+                before = record.read_whole(log.state)
+                land(log)
+                with mock.patch.object(learn.record, "read_whole", lambda state: before):
+                    ev, why = learn.write_rule(log.state, "accept", c, frozenset(), 1)
+                self.assertIsNone(ev)
+                self.assertIn(want, why)
+                self.assertEqual([r["action"] for r in record.load(log.state)["rules"]],
+                                 ["reject"] if name == "a rule" else [])
+
+    def test_an_outcome_of_the_evidence_after_the_read_refuses(self):
+        c = self.cand()
+        before = record.read_whole(self.log.state)
+        record.append(self.log.state, {"type": "outcome", "decision_id": c["ids"][0], "outcome": "client-timeout"})
+        with mock.patch.object(learn.record, "read_whole", lambda state: before):
+            ev, why = learn.write_rule(self.log.state, "accept", c, frozenset(), 1)
+        self.assertIsNone(ev)
+        self.assertIn("an outcome of the evidence", why)
+
+    def test_a_skipped_line_refuses_an_accept_but_not_a_reject(self):
+        with open(record.path(self.log.state), "a") as f:
+            f.write('{"type": "decision", "cut\n')
+        c = self.cand()
+        ev, why = learn.write_rule(self.log.state, "accept", c, frozenset(), 1)
+        self.assertIsNone(ev)
+        self.assertIn("line bw skipped", why)
+        self.assertEqual(learn.write_rule(self.log.state, "reject", c, frozenset(), 1)[0]["action"], "reject")
+
+    def test_an_unrelated_decision_after_the_read_does_not_refuse(self):
+        c = self.cand()
+        before = record.read_whole(self.log.state)
+        self.log.row(call="frob", session="s9", source="judge", decision="ask")
+        with mock.patch.object(learn.record, "read_whole", lambda state: before):
+            ev, why = learn.write_rule(self.log.state, "accept", c, frozenset(), 1)
+        self.assertEqual((ev["action"], why), ("accept", None))
+
     def test_forget(self):
         ev, _ = learn.write_rule(self.log.state, "accept", self.cand(), frozenset(), 1)
         self.assertEqual(learn.forget(self.log.state, "ffffffffffff", 2), (None, "no learned rule ffffffffffff"))
@@ -642,3 +724,7 @@ class AcceptAndForget(unittest.TestCase):
         self.assertEqual((got["action"], got["id"], why), ("forget", ev["id"], None))
         self.assertEqual(self.log.state_of(ev["id"]), "forgotten")
         self.assertIn("already forgotten", learn.forget(self.log.state, ev["id"], 3)[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

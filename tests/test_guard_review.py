@@ -461,9 +461,6 @@ class EndFixWaveReview(unittest.TestCase):
         self.assertIn("judge: fine\\x1b", out.getvalue())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class LearnedPools(unittest.TestCase):
     """Guard learned rules, part 2: the rule-shadow and learned pools, and the random sample without them."""
@@ -526,7 +523,8 @@ class Suggest(unittest.TestCase):
             self.log.row(session=s, mark="right", call="swiftlint ‮lint")
         wt = os.path.join(self.tmp, "wt")
         os.makedirs(wt)
-        self.project = SimpleNamespace(worktree_key="app", worktree=wt, common_dir=os.path.join(wt, ".git"))
+        self.project = SimpleNamespace(worktree_key="app", worktree=wt, common_dir=os.path.join(wt, ".git"),
+                                       profile=tl.KEY[0])
         self.cfg = {"profiles": {"product": {}}}
         p = mock.patch("lead.guard.gate.current_key", lambda config, profile, runtime: tl.KEY)
         p.start()
@@ -558,7 +556,8 @@ class Suggest(unittest.TestCase):
         self.assertIn("inside the project's worktree", text)
         self.assertEqual(rules, [])
         from types import SimpleNamespace
-        inside = SimpleNamespace(worktree_key="app", worktree=self.log.state, common_dir="/nonexistent/.git")
+        inside = SimpleNamespace(worktree_key="app", worktree=self.log.state, common_dir="/nonexistent/.git",
+                                 profile=self.tl.KEY[0])
         text, rules = self.run_("a\n", project=inside)
         self.assertIn("outside the worktree", text)
         self.assertEqual(rules, [])
@@ -566,9 +565,17 @@ class Suggest(unittest.TestCase):
         self.assertIn("current evidence key", text)
         self.assertEqual(rules, [])
 
+    def test_a_worktree_of_another_profile_gets_no_suggestion(self):
+        from types import SimpleNamespace
+        moved = SimpleNamespace(**{**vars(self.project), "profile": "other"})
+        text, rules = self.run_("a\n", project=moved)
+        self.assertIn("run profile other", text)
+        self.assertEqual(rules, [])
+
     def test_another_projects_candidate_is_not_offered(self):
         from types import SimpleNamespace
-        other = SimpleNamespace(worktree_key="zzz", worktree=self.project.worktree, common_dir=self.project.common_dir)
+        other = SimpleNamespace(worktree_key="zzz", worktree=self.project.worktree, common_dir=self.project.common_dir,
+                                profile=self.tl.KEY[0])
         text, rules = self.run_("a\n", project=other)
         self.assertNotIn("Suggested rule", text)
         self.assertEqual(rules, [])
@@ -578,3 +585,7 @@ class Suggest(unittest.TestCase):
         seed(self.tmp, [dec("a1", "allow", source="judge")])
         review.run(self.tmp, stdin=io.StringIO("q\n"), out=io.StringIO(), rng=random.Random(1), outcome=outcome)
         self.assertEqual((outcome["quit"], outcome["key"]), (True, KEY))
+
+
+if __name__ == "__main__":
+    unittest.main()

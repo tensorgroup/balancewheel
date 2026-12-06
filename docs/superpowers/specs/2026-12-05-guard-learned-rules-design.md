@@ -9,7 +9,10 @@ no learned-rule event changes the key, so the guard's mode does not reset. The `
 the generation are gone. Revised 2026-12-06 after the deep design panel (astra, opus, fable, kimi,
 flash): only a real verdict revokes; rule-shadow and learned rows stay out of the gate's counts; a
 revoked rule's false allow does not block promotion after its cooldown; the tail read folds every
-broker's rows; one pure lift function; a vector digest on every row. Parent spec:
+broker's rows; one pure lift function; a vector digest on every row. Revised 2026-12-06 after the
+deep code panel: the accept checks the whole log before the lock and only the new lines under it; a
+redacted legacy row blocks only an accept of its own program; the learned cooldown counts only the marks
+the gate counts; the notes below say where the code is stricter than the first text. Parent spec:
 `docs/superpowers/specs/2026-12-01-lead-approvers-design.md`, "Phase D".*
 
 ## Goal
@@ -114,9 +117,12 @@ wrong. A real stop is a verdict: a rule block or ask (`source == "rule"`), or a 
 (`source == "judge"` with a decision other than allow). A judge failure, a judge skip (queue full, no
 time left, circuit open, no judge, secret in call), and a client timeout are not verdicts: they
 neither veto nor revoke. Part 1's veto used `review.allowed()`; part 2 narrows it to real stops. A
-rejected or forgotten vector, or one whose rule was revoked, is not offered again until a new
-marked-right allow of it arrives after that event; a new accept gets a new id and starts with no own
-marks.
+rejected or forgotten vector is not offered again until a new marked-right allow of it arrives after
+that event; a new accept gets a new id and starts with no own marks. A revoked vector is not offered
+again at all: the stop or wrong mark that revoked it is also a veto, and the veto has no end (code
+panel, 2026-12-06: stricter than the first text, by choice). A wrong mark on a stop of the vector (the
+user says the stop was a mistake) also revokes and vetoes: the code does not tell the two kinds of
+wrong mark apart, and the stricter reading costs only judge calls.
 
 **The vector digest.** From part 2, each decision row of a shell call carries `argv_digest`: the
 SHA-256 of the eligible vector (JSON), computed on the call text before redaction, or `null` when the
@@ -176,7 +182,8 @@ and `allow:learned` rows stay out of the gate's counts (`reviewed`, `sampled_all
 in rule shadow changes no decision: the judge still decides. A rule acts only after the user marked its
 own sampled shadow calls right, under the current key. Once it acts, a wrong mark on one of its
 `allow:learned` rows is a false allow of the guard: an acting guard demotes at the next start (see
-"Revoked rules and the gate").
+"Revoked rules and the gate"). A wrong mark on a rule-shadow judge allow is a judge false allow, as
+any judge allow marked wrong: it holds the gate closed under its key until a re-mark or a key change.
 
 ## Revoked rules and the gate
 
@@ -186,7 +193,17 @@ new marks). Once the rule is revoked, that false allow does not hold `marks_ok` 
 guard that made the error is gone. The gate excludes a false allow from the promotion count when its
 row has `source == "learned"` and its rule is revoked. The demotion's `need` text says: "the rule is
 revoked; acting again after the cooldown". Every other false allow keeps today's rule (a re-mark or a
-key change).
+key change). The cooldown's 5 new marks are marks the gate counts: marks on learned allows do not count,
+and a wrong mark with no readable time never settles. When no session starts during the cooldown, the
+next start sees the false allow as settled and does not demote: the rule is revoked in every case. When
+a start does demote, the demotion's own cooldown starts at the demotion, not at the wrong mark, so a
+late start waits longer (stricter, by choice). Marks are ordered by file order, not by their
+one-second timestamps. Until the false allow settles, the `bw start` offer asks for new marks.
+
+A line bw skipped in the guard log (a cut or corrupt line) may be the stop or wrong mark that revoked a
+rule. So a session that finds one starts with no learned rules, and an accept is refused, until the
+user fixes or removes that line. A worktree made again at the same path keeps that path's rules: the
+rule binds the path (`worktree_key`), and the docs say so.
 
 ## Rule shadow
 
@@ -275,16 +292,21 @@ decision was the learnable gray.
 
 ## The accept check
 
-Review runs the accept under the log lock (`store.locked`). Under that lock it reloads the log, checks
-the candidate again (evidence, rejections, a live duplicate, the veto), runs two checks, and appends
-the accept event before it releases the lock. So no stop or wrong mark can fall between the check and
-the write. It refuses the accept if either check fails:
+Review first reads the whole log without a lock and checks the candidate again (evidence, rejections,
+a live duplicate, the veto) and runs two checks. Then it takes the lock that every append takes (an
+flock on the log file; `store.locked` is a different lock) and reads only the lines appended since
+that read. A mark, a rule event, a stop of the vector, or a cut or corrupt line there refuses the
+accept; else it appends the accept event before it releases the lock. So no stop or wrong mark can
+fall between the check and the write, and the lock is held only for the new lines (code panel: a full
+check under the lock held up every broker's appends on a large log). It refuses the accept if either
+check fails:
 
 - the eval set: no eval call that is expected not to be allowed may have the candidate's vector (the
   eval calls have no project or cwd, so only the vector is compared, through `learn.lift` with those
   bindings set to the eval call's);
 - a matcher pass over every logged decision, under any key, with a real stop or a wrong mark: none
-  may have the candidate's `argv_digest`. A redacted row without the digest counts as a match.
+  may have the candidate's `argv_digest`. A redacted row without the digest counts as a match when its
+  program is the candidate's program, or when redaction hid the program.
 
 The log records `cwd_rel` and no file state, so bw cannot replay old decisions through `decide`. With
 exact vectors this matcher pass is what a replay would show. Review and the runner refuse to trust a

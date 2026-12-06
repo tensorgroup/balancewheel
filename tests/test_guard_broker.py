@@ -912,9 +912,6 @@ class LearnedRowFieldTests(BrokerBase):
         self.assertIsNone(self.decisions()[-1]["cwd_rel"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 from lead.guard import learn  # noqa: E402
 
@@ -1075,3 +1072,7 @@ class LearnedTests(BrokerBase):
         for t in ts:
             t.join()
         self.assertEqual([d["source"] for d in self.decisions()], ["learned", "judge", "judge"])
+
+
+if __name__ == "__main__":
+    unittest.main()

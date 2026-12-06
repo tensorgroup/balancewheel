@@ -91,6 +91,9 @@ class Broker:
         self._judge_thread = None
         # learned rules (part 2): this session's snapshot, copied; the tail read only ever removes rules
         self._acting, self._shadow = dict(snapshot.acting), dict(snapshot.shadow)
+        self._by_digest = {}  # vector digest -> snapshot keys, so a stop in the tail costs one lookup
+        for k in list(self._acting) + list(self._shadow):
+            self._by_digest.setdefault(learn.argv_digest_of(k[2]), []).append(k)
         self._offset, self._no_lift, self._learned_n = snapshot.offset, False, 0
         self._learn_lock = threading.Lock()
         self._nested = learn.nested_check(ctx)
@@ -336,9 +339,12 @@ class Broker:
                         del m[k]
             elif t == "decision" and not e.get("self_test") and learn.real_stop(e):
                 dg = learn.row_digest(e)
-                for m in (self._acting, self._shadow):
-                    for k in [k for k in m if learn.argv_digest_of(k[2]) == dg]:
-                        del m[k]
+                if dg == learn.REDACTED_ROW:  # a redacted row: its vector is unknown, so stop every lift
+                    self._no_lift = True
+                    continue
+                for k in self._by_digest.get(dg, ()):
+                    self._acting.pop(k, None)
+                    self._shadow.pop(k, None)
             elif t == "mark" and e.get("verdict") == "wrong":
                 self._no_lift = True
 
@@ -416,7 +422,8 @@ class Broker:
                 self._record(ev, call, d, judging.JudgeResult("judge-skipped", None, "queue full", None, 0))
         else:
             if judged:  # acting: judge inline, inside what is left of the hook's deadline
-                result = self._run_judge(call, ev, judging.acting_budget(latency / 1000))
+                # the budget counts the learned-rule tail read too, which ran after `latency` was taken
+                result = self._run_judge(call, ev, judging.acting_budget(time.monotonic() - t0))
             elif gray:
                 result = judging.JudgeResult("judge-skipped", None, "no judge", None, 0)
             self._record(ev, call, d, result)

@@ -1,9 +1,9 @@
-"""learn.py — guard learned rules (lead approvers, Phase D): which calls may become a rule, and the
-read-only candidates report.
+"""learn.py — guard learned rules (lead approvers, Phase D): which calls may become a rule, the
+candidates, the rule fold, the session snapshot, and the lift the broker calls.
 
-A learned rule is one exact argument vector, bound to a key, a project, and a cwd. Part 1 (this file
-today) decides nothing: it says which calls are eligible and which vectors marks would suggest.
-The design is docs/superpowers/specs/2026-12-05-guard-learned-rules-design.md.
+A learned rule is one exact argument vector, bound to a key, a project, and a cwd. It starts in rule
+shadow (the judge decides) and acts after its own marks. The design is
+docs/superpowers/specs/2026-12-05-guard-learned-rules-design.md.
 """
 import hashlib
 import json
@@ -177,6 +177,20 @@ def row_digest(d):
     return REDACTED_ROW if "[REDACTED]" in call else argv_digest(call)
 
 
+def redacted_may_hold(call, argv):
+    """True when a redacted legacy row's call could be the vector `argv`: its program is argv[0], or
+    redaction hid the program. A row whose program is visible and differs cannot hold the vector."""
+    head = call.split("[REDACTED]", 1)[0]
+    words = head.split()
+    if not words or (len(words) == 1 and not head[-1:].isspace()):
+        return True  # redaction starts inside the first word: the program is unknown
+    try:
+        first = shlex.split(words[0])
+    except ValueError:
+        return True
+    return not first or first[0] == argv[0]
+
+
 MIN_DECISIONS = 3
 MIN_SESSIONS = 2
 
@@ -215,7 +229,7 @@ def _own(d, a, dg, key):
             and d.get("project") == a["project"] and d.get("cwd_rel") == a["cwd_rel"] and row_digest(d) == dg
             and _judged(d) and review.allowed(d) and not d.get("self_test")
             and isinstance(d.get("session_id"), str) and bool(d.get("session_id"))
-            and m.get("verdict") == "right" and m.get("sampled") is True)
+            and m.get("verdict") == "right" and m.get("sampled") is True and m.get("pool") == "shadow")
 
 
 def _real_row(d):
@@ -229,8 +243,10 @@ def fold(loaded, current_key):
     file order revokes it for good; a forget with the accept's id forgets it. The first event wins."""
     loaded = _as_loaded(loaded)
     key = tuple(current_key)
-    by_id = {d.get("id"): d for d in loaded["decisions"]}
     real = [d for d in loaded["decisions"] if not d.get("self_test")]
+    digests_of = defaultdict(set)  # every real row's digest under its id: a shared id revokes for each row
+    for d in real:
+        digests_of[d.get("id")].add(row_digest(d))
     ids = Counter(d.get("id") for d in real)
     out = {}
     for a in loaded["rules"]:
@@ -245,8 +261,7 @@ def fold(loaded, current_key):
             ends.append((f, "forgotten"))
         stop = next((d["seq"] for d in real if d.get("seq", -1) > s and row_digest(d) == dg and real_stop(d)), None)
         wrong = next((m["seq"] for m in loaded["marks"] if m.get("seq", -1) > s and m.get("verdict") == "wrong"
-                      and _real_row(by_id.get(m.get("decision_id"))) and row_digest(by_id[m.get("decision_id")]) == dg),
-                     None)
+                      and dg in digests_of.get(m.get("decision_id"), ())), None)
         ends += [(x, "revoked") for x in (stop, wrong) if x is not None]
         own = [d for d in real if ids[d.get("id")] == 1 and _own(d, a, dg, key)]
         sessions = {d["session_id"] for d in own}
@@ -385,11 +400,19 @@ def accept_check(loaded, cand, eval_vecs):
         return "an eval call that must not be allowed has this exact vector"
     dg = argv_digest_of(argv)
     for d in review.real(_as_loaded(loaded)["decisions"]):
-        rd = row_digest(d)
-        if rd in (dg, REDACTED_ROW) and (real_stop(d) or (d.get("mark") or {}).get("verdict") == "wrong"):
-            what = "a redacted row" if rd == REDACTED_ROW else "this call"
+        if _blocks(d, argv, dg):
+            what = "a redacted row of this program" if row_digest(d) == REDACTED_ROW else "this call"
             return f"{what} was stopped or marked wrong (decision {d.get('id')})"
     return None
+
+
+def _blocks(d, argv, dg):
+    """A decision row that refuses an accept of `argv` (digest `dg`): a real stop or a wrong mark of the
+    vector, or of a redacted legacy row that may hold it."""
+    rd = row_digest(d)
+    if rd != dg and not (rd == REDACTED_ROW and redacted_may_hold(d["call"], argv)):
+        return False
+    return real_stop(d) or (d.get("mark") or {}).get("verdict") == "wrong"
 
 
 def _rule_event(action, rid, argv, project, cwd_rel, key, evidence, now):
@@ -397,50 +420,81 @@ def _rule_event(action, rid, argv, project, cwd_rel, key, evidence, now):
             "cwd_rel": cwd_rel, "key": list(key[:2]), "evidence": list(evidence), "ts": float(now)}
 
 
+def _delta_problem(data, size, offset, bad):
+    """Why the bytes appended since `offset` (read under the lock) refuse a write, else None. `bad(e)` names
+    an event that changes the answer. Only these bytes are read under the lock, so a large log does not
+    hold up the brokers' appends."""
+    if size < offset:
+        return "the guard log was cut short"
+    if data and not data.endswith(b"\n"):
+        return "the guard log ends in a cut line"
+    events, warnings = record.store.parse_events(data)
+    if warnings:
+        return "the guard log has a line that is not an event"
+    for e in events:
+        why = bad(e)
+        if why:
+            return why
+    return None
+
+
 def write_rule(state, action, cand, eval_vecs, now):
-    """Append an accept or a reject of suggestion `cand` under the log's append lock: the log is read again
-    there, the suggestion must still hold, and an accept must pass accept_check, so no stop or wrong mark
-    can land between the check and the write. Returns (event, None) or (None, why)."""
+    """Append an accept or a reject of suggestion `cand`. The whole log is checked first, without the lock:
+    the suggestion must still hold, and an accept must pass accept_check. Then, under the log's append lock,
+    only the lines appended since that read are checked: a mark, a rule event, or a stop of the vector there
+    refuses the write. So no stop or wrong mark lands between the check and the write. Returns (event, None)
+    or (None, why)."""
+    loaded, size = record.read_whole(state)
+    if action == "accept" and loaded["warnings"]:
+        return None, (f"the guard log has a line bw skipped ({loaded['warnings'][0]}): it may be a stop of this "
+                      "call; fix or remove it first")
+    fresh = [s for s in candidates(loaded, {tuple(cand["key"])})["suggest"] if _same(s, cand)]
+    if not fresh:
+        return None, "the suggestion no longer holds (new evidence or a stop since it was listed)"
+    if action == "accept":
+        w = accept_check(loaded, cand, eval_vecs)
+        if w:
+            return None, w
+    argv, dg = tuple(cand["argv"]), argv_digest_of(cand["argv"])
+    evidence = set(fresh[0]["ids"])
+
+    def bad(e):
+        if e.get("type") in ("mark", "rule") or (e.get("type") == "outcome" and e.get("decision_id") in evidence):
+            return "the guard log changed during the write (a mark, a rule, or an outcome of the evidence); " \
+                   "run `bw guard review` again"
+        if e.get("type") == "decision" and not e.get("self_test") and _blocks(e, argv, dg):
+            return f"this call was stopped just now (decision {e.get('id')})"
+        return None
     why = []
 
-    def check(events, warnings, size, whole):
-        loaded = record.fold_events(events, warnings)
-        if not whole:
-            why.append("the guard log ends in a cut line")
-            return None
-        fresh = [s for s in candidates(loaded, {tuple(cand["key"])})["suggest"] if _same(s, cand)]
-        if not fresh:
-            why.append("the suggestion no longer holds (new evidence or a stop since it was listed)")
-            return None
-        if action == "accept":
-            w = accept_check(loaded, cand, eval_vecs)
-            if w:
-                why.append(w)
-                return None
-        return _rule_event(action, secrets.token_hex(6), cand["argv"], cand["project"], cand["cwd_rel"],
-                           cand["key"], fresh[0]["ids"], now)
-    ev = record.append_checked(state, check)
-    return ev, (why[0] if why else None)
+    def check(data, total):
+        why.append(_delta_problem(data, total, size, bad))
+        return None if why[0] else _rule_event(action, secrets.token_hex(6), argv, cand["project"],
+                                               cand["cwd_rel"], cand["key"], fresh[0]["ids"], now)
+    ev = record.append_checked(state, check, offset=size)
+    return ev, (None if ev else why[0])
 
 
 def forget(state, rid, now):
     """Append a forget of live rule `rid` (the event carries the accept's id). Returns (event, None) or
     (None, why)."""
+    loaded, size = record.read_whole(state)
+    acc = next((r for r in loaded["rules"] if r["action"] == "accept" and r["id"] == rid), None)
+    if acc is None:
+        return None, f"no learned rule {rid}"
+    st = fold(loaded, tuple(acc["key"]) + (None,) * 4)[rid]
+    if st.state not in ("shadow", "acting"):
+        return None, f"rule {rid} is already {st.state}"
     why = []
 
-    def check(events, warnings, size, whole):
-        loaded = record.fold_events(events, warnings)
-        acc = next((r for r in loaded["rules"] if r["action"] == "accept" and r["id"] == rid), None)
-        if acc is None:
-            why.append(f"no learned rule {rid}")
-            return None
-        st = fold(loaded, tuple(acc["key"]) + (None,) * 4)[rid]
-        if st.state not in ("shadow", "acting"):
-            why.append(f"rule {rid} is already {st.state}")
-            return None
-        return _rule_event("forget", rid, acc["argv"], acc["project"], acc["cwd_rel"], acc["key"], [], now)
-    ev = record.append_checked(state, check)
-    return ev, (why[0] if why else None)
+    def check(data, total):
+        why.append(_delta_problem(data, total, size,
+                                  lambda e: "the rule changed just now; run it again"
+                                  if e.get("type") == "rule" and e.get("id") == rid else None))
+        return None if why[0] else _rule_event("forget", rid, acc["argv"], acc["project"], acc["cwd_rel"],
+                                               acc["key"], [], now)
+    ev = record.append_checked(state, check, offset=size)
+    return ev, (None if ev else why[0])
 
 
 def rules_by_key(config, loaded, current_key):

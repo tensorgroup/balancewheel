@@ -528,6 +528,7 @@ class GuardRunner(RunnerCase):
         self.assertEqual(p.wait(30), 0, p.stdout.read())
         (g,) = self.events("guards")
         self.assertEqual(g["judge"], {"judged": 0, "allowed": 0, "failed": 0, "skipped": 0})  # `ls` is a rule allow
+        self.assertEqual(g["learned"], 0)
 
     def test_stale_guard_variables_are_replaced_by_the_sessions_own_for_a_guarded_lead(self):
         p = self.start("--use", "lb", "--guard", "pi", env={"FAKE_MODE_b": "guard_probe", "BW_GUARD_TOKEN": "stale",
@@ -2220,6 +2221,22 @@ class LearnedSnapshot(unittest.TestCase):
                                  "evidence": [], "ts": 2})
         snap = self.snap()
         self.assertEqual((snap.acting, snap.shadow), ({}, {}))
+
+    def test_a_skipped_line_gives_no_rules(self):  # code panel: it may be the stop that revoked a rule
+        from lead.guard import learn, record
+        self.accept()
+        with open(record.path(self.dir), "a") as f:
+            f.write('{"type": "decision", "cut\n')
+        self.assertEqual(self.snap(), learn.EMPTY)
+        self.assertIn("skipped", self.said[-1])
+
+    def test_any_failure_gives_no_rules(self):
+        from lead.guard import learn
+        self.accept()
+        with mock.patch.object(learn, "snapshot", side_effect=TypeError("unhashable \x1b[31m")):
+            self.assertEqual(self.snap(), learn.EMPTY)
+        self.assertIn("learned rules are off", self.said[-1])
+        self.assertNotIn("\x1b", self.said[-1])
 
     def test_a_cut_last_line_gives_no_rules(self):
         from lead.guard import learn, record

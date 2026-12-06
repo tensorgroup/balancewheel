@@ -453,9 +453,6 @@ class EndFixWave(GateCase):
         self.assertIn("no cooldown", key)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class LearnedFalseAllow(GateCase):
     """Guard learned rules, part 2: a learned row counts only as a false allow, with its own cooldown."""
@@ -502,7 +499,50 @@ class LearnedFalseAllow(GateCase):
         self.learned_row("l1", "wrong", NOW - DAY)
         self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW).mode, "shadow")
         self.mark([f"s{n}" for n in range(5)], ts=NOW)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 6 * DAY - 60).mode, "shadow")  # < 7 days
         self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 6 * DAY + 1).mode, "acting")
+
+    def test_marks_in_the_same_second_count_by_file_order(self):
+        self.seed()
+        self.learned_row("l1", "wrong", NOW - DAY)
+        self.mark([f"s{n}" for n in range(5)], ts=NOW - DAY)  # the same second as the wrong mark, after it
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 6 * DAY + 1).mode, "acting")
+
+    def test_four_later_marks_do_not_settle_it(self):
+        self.seed()
+        self.learned_row("l1", "wrong", NOW - DAY)
+        self.mark([f"s{n}" for n in range(4)], ts=NOW)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 30 * DAY).mode, "shadow")
+
+    def test_learned_marks_do_not_settle_it(self):
+        self.seed()
+        self.learned_row("l1", "wrong", NOW - DAY)
+        for n in range(3):
+            self.learned_row(f"h{n}", "right", NOW, source="judge", shadow="0123456789ab", pool="shadow")
+            self.learned_row(f"l{n + 2}", "right", NOW)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 30 * DAY).mode, "shadow")
+
+    def test_a_wrong_mark_with_no_readable_time_never_settles(self):
+        self.seed()
+        self.learned_row("l1", "wrong", None)
+        self.mark([f"s{n}" for n in range(5)], ts=NOW)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 30 * DAY).mode, "shadow")
+
+    def test_a_learned_client_timeout_is_not_a_reviewed_stop(self):
+        self.learned_row("l1", "right", NOW)
+        record.append(self.state, {"type": "outcome", "decision_id": "l1", "outcome": "client-timeout"})
+        d = record.load(self.state)["decisions"][-1]
+        self.assertFalse(review.allowed(d))
+        s = review.summary(record.load(self.state)["decisions"], gate.current_key(CFG_AUTO, "p", "pi"))
+        self.assertEqual((s["reviewed"], s["stops_reviewed"], s["decisions"]), (0, 0, 0))
+
+    def test_the_remark_hint_names_the_judges_false_allow(self):
+        self.seed()
+        self.promote()
+        self.learned_row("l1", "wrong", NOW + 10)
+        self.learned_row("h1", "wrong", NOW + 10, source="judge", pool=None)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 20).mode, "shadow")
+        self.assertIn("--remark h1", self.stored()["demotions"][-1]["need"])
 
     def test_a_judge_false_allow_still_blocks_for_good(self):
         self.seed()
@@ -515,8 +555,14 @@ class LearnedFalseAllow(GateCase):
     def test_an_acting_entry_from_before_part_2_stays_acting(self):
         self.seed()
         self.promote()
+        # part 2 does not change the code that writes guard-mode.json, so the entry promote() writes here is
+        # the part-1 format; this test pins that the new triggers leave such an entry acting
         o = gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 60)
         self.assertEqual((o.mode, o.event), ("acting", None))
         containment_store = os.path.join(self.state, gate.VERIFY_STORE)
         os.unlink(containment_store)  # no attack pass on the guard key: demotes as today
         self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 120).mode, "shadow")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -57,7 +57,14 @@ class FuzzLearned(fuzzing.FuzzCase):
             k = (project if here else rng.choice(PROJECTS),
                  (learn.cwd_rel(cwd, self.wt) if here else None) or rng.choice((".", "src", "src/inner")), argv)
             (acting if rng.random() < 0.5 else shadow)[k] = "%012x" % i
-        return call, learn.Snapshot(acting, shadow, 0), {"project": project}, rng.choice(MODES)
+        mode = rng.choice(MODES)
+        if rng.random() < 0.1:  # a sure acting match, so no seed can leave the acting path unexercised
+            cmd = " ".join(["swiftlint"] + [rng.choice(("lint", "--strict", "-v", "src/x.c")) for _ in range(rng.randint(0, 3))])
+            cwd = rng.choice((self.wt, os.path.join(self.wt, "src")))
+            call = Call("pi", "bash", "shell", cmd, (), None, {}, cwd, self.wt)
+            acting[(project, learn.cwd_rel(cwd, self.wt), learn.eligible(cmd)[0])] = "%012x" % 99
+            mode = "acting"
+        return call, learn.Snapshot(acting, shadow, 0), {"project": project}, mode
 
     def test_shadow_rules_change_no_decision(self):
         def check(v):

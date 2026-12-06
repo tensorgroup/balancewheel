@@ -60,16 +60,17 @@ def allowed(d):
 
 
 def learned_allow(d):
-    """An allow of a call that a learned rule matched: a rule-shadow judge allow (`learned_shadow`) or an
-    acting rule's allow (source `learned`). The random sample and the gate's minimums leave these out."""
-    return allowed(d) and (bool(d.get("learned_shadow")) or d.get("source") == "learned")
+    """A call that a learned rule matched and that is not a stop of the judge: a rule-shadow judge allow
+    (`learned_shadow`), or any acting rule's row (source `learned`), a client-timeout one included (the
+    client gave up; no verdict stopped it). The random sample and the gate's minimums leave these out."""
+    return d.get("source") == "learned" or (allowed(d) and bool(d.get("learned_shadow")))
 
 
 def _pools(decisions, key):
     """(stops, judge allows, other allows) among the unmarked decisions under `key`. A stop of a learned
     match stays a stop; learned allows are in neither allow pool (they have their own, in pick())."""
     mine = [d for d in of_key(decisions, key) if "mark" not in d]
-    return ([d for d in mine if not allowed(d)],
+    return ([d for d in mine if not allowed(d) and not learned_allow(d)],
             [d for d in mine if allowed(d) and not learned_allow(d) and d.get("source") == "judge"],
             [d for d in mine if allowed(d) and not learned_allow(d) and d.get("source") != "judge"])
 
@@ -100,7 +101,7 @@ def pick(decisions, key, recent, sample, rng, states=None):
             d = rng.choice(pool)
             seen.add(d.get("id"))
             out.append(dict(d, sampled=True, pool="shadow"))
-    pool = [d for d in mine if d.get("source") == "learned" and d.get("id") not in seen]
+    pool = [d for d in mine if d.get("source") == "learned" and allowed(d) and d.get("id") not in seen]
     if pool:
         out.append(dict(rng.choice(pool), sampled=True, pool="learned"))
     return out
@@ -147,7 +148,13 @@ def _settled(d, ds, now):
     if now is None or d.get("source") != "learned":
         return False
     t = epoch(d["mark"].get("ts"))
-    later = sum(1 for x in ds if "mark" in x and epoch(x["mark"].get("ts")) > t)
+    if t <= 0:  # no readable time on the wrong mark: it never settles
+        return False
+    # the marks that count are the ones the gate's minimums count: learned allows are left out
+    # later in file order (marks in the same second as the wrong mark count); old folds without seq use ts
+    seq = d["mark"].get("seq")
+    later = sum(1 for x in ds if "mark" in x and not learned_allow(x)
+                and (x["mark"].get("seq", -1) > seq if isinstance(seq, int) else epoch(x["mark"].get("ts")) > t))
     return now - t >= COOLDOWN_S and later >= MIN_NEW_MARKS
 
 
@@ -228,7 +235,7 @@ def show(d, out, n, total):
 
 
 def print_summary(decisions, key, out):
-    s = summary(decisions, key)
+    s = summary(decisions, key, now=time.time())
     print(safe(f"summary for {key_label(key)}"), file=out)
     print(f"  reviewed {s['reviewed']} · sampled allows {s['sampled_allows']} · stops reviewed "
           f"{s['stops_reviewed']} · false stops {s['false_stops']} · false allows {s['false_allows']} "
@@ -358,6 +365,10 @@ def suggest(state_dir, config, project, key, stdin=None, out=None, now=None):
     if why:
         print(safe(f"no learned-rule suggestions: {why}"), file=out)
         return 0
+    if key[0] != getattr(project, "profile", None):
+        print(safe(f"no learned-rule suggestions: this worktree's sessions run profile {project.profile}, "
+                   f"not {key[0]}"), file=out)
+        return 0
     current = gate.current_key(config, key[0], key[1]) if key[0] in (config.get("profiles") or {}) else None
     if tuple(key) != tuple(current or ()):
         print("no learned-rule suggestions: the reviewed decisions are not under the current evidence key", file=out)
@@ -403,12 +414,13 @@ def status_lines(config, state_dir, now):
     """`bw status`'s guard lines: each evidence key with the gate's conditions, each stored mode with
     the last demotion's reason and what re-promotion needs, and a note when no judge is set."""
     from lead.guard import gate  # lazy: gate imports this module
-    decisions = record.load(state_dir)["decisions"]
+    loaded = record.load(state_dir)
+    decisions = loaded["decisions"]
     profiles = config.get("profiles") or {}
     lines = []
     for key in keys(decisions):
         ds = of_key(decisions, key)
-        s = summary(decisions, key)
+        s = summary(decisions, key, now=now)
         conds = None
         if key[0] in profiles and tuple(key) == gate.current_key(config, key[0], key[1]):
             conds = gate.conditions(config, state_dir, key[0], key[1], None, now, decisions=decisions)
@@ -428,7 +440,7 @@ def status_lines(config, state_dir, now):
                 head += f": {entry['reason']}"
             lines.append(safe(head))
     from lead.guard import learn  # lazy: learn imports this module
-    for pname, c in sorted(learn.counts(learn.rules_by_key(config, record.load(state_dir), gate.current_key)).items()):
+    for pname, c in sorted(learn.counts(learn.rules_by_key(config, loaded, gate.current_key)).items()):
         order = ("acting", "shadow", "revoked", "forgotten")
         lines.append(safe(f"  learned rules for profile {pname}: " + ", ".join(f"{c[k]} {k}" for k in order if c.get(k))))
     pinned = any(m in ("auto", "acting") for m in ((config.get("guard") or {}).get("mode") or {}).values())
