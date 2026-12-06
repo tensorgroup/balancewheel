@@ -54,7 +54,7 @@ def _pct(vals, q):
 
 def cwd_rel(cwd, worktree):
     """The call's cwd relative to the worktree ("." at its root), or None outside it or when unknown."""
-    if not cwd or not worktree:
+    if not cwd or not worktree or "\x00" in cwd:  # a NUL: realpath raises on 3.10+, keeps it on 3.9
         return None
     try:  # as normalise._real: a malformed cwd (a NUL) must not turn a decision into an internal error
         cwd, wt = os.path.realpath(cwd), os.path.realpath(worktree)
