@@ -98,6 +98,7 @@ class ViewsCase(unittest.TestCase):
         self.assertIn("throughput per task", out["models"]["lead_columns_pending"])
         self.assertEqual(out["history"]["timeline"], [])
         self.assertEqual(out["now"]["watches"], [])
+        self.assertEqual(out["now"]["panels"], [])
         self.assertIn("nodes", out["graph"])
 
     def test_every_view_serialises_on_a_synthetic_state(self):
@@ -176,6 +177,15 @@ class ViewsCase(unittest.TestCase):
         w = self.built()["now"]()["worktrees"]
         self.assertEqual(w, [{"worktree": "/w", "lead": "lead-a", "since": NOW - 60, "pinned": "lead-b",
                               "asks": 1, "notices": 1}])
+
+    def test_now_lists_open_panels_escaped(self):
+        from panel import state as pstate
+        p = pstate.create(self.state, "k1", {"checkpoint": "plan\x1b[2J", "target": "t", "worktree": "/w",
+                                             "created": NOW - 30, "seats": {"astra": {"status": "running"}}})
+        (r,) = self.built()["now"]()["panels"]
+        self.assertEqual((r["id"], r["checkpoint"], r["state"], r["elapsed_s"], r["seats"]),
+                         (p["id"], "plan\\x1b[2J", "queued", 30, [["astra", "running"]]))
+        json.dumps(r, allow_nan=False)
 
     def test_now_survives_malformed_lock_metadata_and_escapes_it(self):
         locks = Path(self.state) / "locks"

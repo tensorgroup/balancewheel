@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05 (latest; the learned-rules update below came earlier the same day): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
+*Updated 2026-12-05 (latest): `bw status` and the cockpit show open panels ("bw status"). Updated 2026-12-05
+(earlier): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
 worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (earlier): learned rules, part 1 ("Learned rules: the data"): new row fields, the
 guard state files are write-denied, `bw guard learned --candidates`.
 Updated 2026-12-05: Kimi under the guard ("Kimi under the guard"); agy under the guard; `bw setup instructions` names a source over 200 lines ("One set of instructions
@@ -49,7 +50,8 @@ outside a git worktree it shows `bw status`.
     bw start <lead> [path]   # the same, with the lead you name, for this start only (bw start neon, bw start codex)
     bw lead                  # start the profile's lead for this worktree (what plain bw does in one)
     bw lead --use <lead>     # pin a lead for this worktree; bw lead --auto unpins (--once: this session only)
-    bw status                # plans (quota, caps), worktrees, leads, how each is contained, open inbox items
+    bw status                # plans (quota, caps), worktrees, leads, how each is contained, open inbox items,
+                             # open panels with each seat's state
     bw probe [plan...]       # read quota now (OpenRouter key, Orca when mapped), one line per plan
     bw inbox [--project] [--all]   # open asks from leads and notices from bw (--all: answered and withdrawn too)
     bw improve [note "…"|done <key>] # changes worth making, from how you work; add a note; mark one dealt with

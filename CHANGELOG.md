@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (panel progress)
+
+- **Open panels in `bw status` and the cockpit.** `bw status` gets a `panels:` section when a panel is queued, running, or ready: one line per panel with its id, checkpoint, state, elapsed time, worktree, and each seat's state (`running`, `done`, `absent (<reason>)`, `pending`, or `answering` while a cross-examination ask runs). The source is bw's panel state, so a task worktree's panel and a panel whose lead has ended show too; a panel that cannot be read shows as `unreadable`. The cockpit's Now view gets the same rows (`panels` in its JSON, escaped) as an "Open panels" table.
+
 ### Added (inbox close; task worktrees without origin)
 
 - **Task worktrees in a repository with no `origin` remote.** bw bases the task worktree on the main checkout's own branch (with a commit, not a `bw/` branch), records it in the entry as `base_ref`, and the sweep judges a merge against that branch. A free checkout still starts with no question (with an idle task worktree, bw asks, Enter works here, and `n` makes one); a held lock offers the task worktree. The lead protocol no longer suggests a worktree under `.claude/worktrees/`. With an `origin` remote and no `origin/HEAD`, the advice stays `git remote set-head origin -a`. New refusals name a detached HEAD, a branch with no commit, or a `bw/` branch.
