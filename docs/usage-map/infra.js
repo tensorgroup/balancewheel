@@ -169,7 +169,7 @@ window.USAGE_MAP_INFRA = {
       files: ['lead/inbox.py', 'lead/protocol/checkpoint.md'],
       nodes: [
         { id: 'askfile', title: 'Ask file', sub: '$BW_ASKS/<id>.ask, one question each' },
-        { id: 'inbox', title: 'bw inbox', sub: 'You read and answer (bw answer)', usage: 'bw inbox [--project] [--all]\nbw answer <id> "<text>"', files: ['lead/inbox.py'] },
+        { id: 'inbox', title: 'bw inbox', sub: 'You read and answer (bw answer)', usage: 'bw inbox [--project] [--all]\nbw inbox close <id>... [--reason TEXT]\nbw inbox close --stale [--project]\nbw answer <id> "<text>"', files: ['lead/inbox.py'] },
         { id: 'triagehook', title: 'Triage hook', sub: 'PreToolUse on AskUserQuestion', usage: 'bw triage install claude', files: ['lead/triage_hook.py', 'lead/triage_install.py'] },
         { id: 'answers', title: 'Answers view', sub: 'BW_INBOX: your words or an @bw decision', desc: 'Regenerated from inbox.jsonl at every session start. A later bw answer supersedes a triage decision.' },
       ],

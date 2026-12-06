@@ -15,6 +15,7 @@ not against the prose.
 
 ### Added (inbox close; task worktrees without origin)
 
+- **`bw inbox close <id>... [--reason TEXT]` and `bw inbox close --stale [--project]`.** You close asks you no longer need, by id or all that are marked `maybe stale`. A closed ask is a `withdraw` event with `"from": "user"`; `bw answer` still works on it and says the next lead sees the answer without the question. Withdraw events can carry `cause` (`"lead-ended"`), and `bw inbox --all` names who closed each ask.
 - **`inbox.close_on_exit` (config, schema 3; default `true`).** A lead run that ends with exit status 0 closes the asks it published (see the inbox close entries below). `false` keeps them open, as before.
 
 ### Fixed (pi seats on pi's own installer)

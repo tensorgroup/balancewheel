@@ -705,7 +705,11 @@ once for each bw-contained lead runtime.
   bw does not expire an ask because its lead stopped: the next lead in that worktree gets the
   open asks in its handoff. Both stay in `inbox.jsonl` as `withdraw` events, and `bw inbox --all`
   shows each with its reason. A user answer to a withdrawn ask still counts. `bw inbox` marks an
-  open ask older than `inbox.stale_hours` (schema 3; default 24, 0 turns it off) `maybe stale`. While a lead runs, `bw lead` prints nothing
+  open ask older than `inbox.stale_hours` (schema 3; default 24, 0 turns it off) `maybe stale`.
+  `bw inbox close <id>... [--reason TEXT]` closes asks you no longer need, and `bw inbox close --stale
+  [--project]` closes every ask marked `maybe stale` (since 2026-12-05). `bw inbox --all` names who closed
+  each one: you, the lead, bw when the lead ended, or bw when the worktree was gone. An answer to a closed
+  ask still reaches the next lead, without the question, so `bw answer` says to put the context in it. While a lead runs, `bw lead` prints nothing
   into its terminal: a full-screen lead draws over the line, and your typing lands on top of it.
   It keeps its lines and prints them under `bw: while the lead ran:` when the lead exits. A new
   question also sends a desktop notification (`osascript` on macOS, `notify-send` elsewhere when

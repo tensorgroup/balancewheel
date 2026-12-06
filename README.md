@@ -343,6 +343,7 @@ bw: nothing to change yet; the evidence builds as you work
 | Start a task in its own worktree | `bw start` (in a terminal) | asks once: Enter makes a task worktree (`<repo>.bw/<ID>`) and starts a lead there, when the checkout is on the default branch or already has a lead; with no lead, `h` works in the checkout instead; bw removes a task worktree after its branch is merged ([details](docs/leads.md)) |
 | See plans, leads, and asks | `bw status` | plans, worktrees, leads, inbox, guard |
 | Answer a lead's question | `bw inbox`, then `bw answer <id> "<text>"` | the open asks; then `… tell it to look`: tell the lead to read its inbox |
+| Close asks you no longer need | `bw inbox close <id>...` or `bw inbox close --stale` | `bw: closed <id>: <question>` for each; `bw answer` still works on a closed ask |
 | Start with a given lead, this time only | `bw start <lead>` (for example `bw start neon`, `bw start codex`) | the same sections; the lead line says `named at bw start, for this start only` |
 | Use a different lead here | `bw lead --use <lead>` (undo: `bw lead --auto`) | that lead starts here; a change from the profile order is logged |
 | Give every lead your own instructions | `bw setup instructions` | one line per runtime file: `added to`, `refreshed in`, or `is current`; `bw start` keeps it current |

@@ -289,7 +289,7 @@ class ViewUnwritableNono(ViewUnwritableSeatbelt):
     backend = "nono"
 
 
-class Cli(InboxCase):
+class CliBase(InboxCase):
     BW = str(ROOT / "bin" / "bw")
 
     def setUp(self):
@@ -312,6 +312,8 @@ class Cli(InboxCase):
         return subprocess.run([sys.executable, self.BW, *args], cwd=str(self.repo), env=env,
                               capture_output=True, text=True)
 
+
+class Cli(CliBase):
     def test_unreadable_inbox_is_one_line_and_exit_1(self):
         (Path(self.state) / "inbox.jsonl").mkdir(parents=True)  # reading it raises IsADirectoryError
         for args in (["inbox"], ["answer", "deadbeef", "x"]):
@@ -732,6 +734,138 @@ class Withdraw(InboxCase):
     def test_handoff_lines_carry_the_id(self):
         r = self.ask("q1")
         self.assertEqual(inbox.handoff_items(self.state, KEY), [f"[{r['id']}] which db?"])
+
+
+class UserClose(InboxCase):
+    def ask(self, item_id, ts=None, key=KEY, session="s1"):
+        return inbox.ask(self.state, key, "/w", "la", session, f"q {item_id}?", item_id, now=ts)
+
+    def by_id(self):
+        return {i["id"]: i for i in self.items()}
+
+    def test_close_by_user_closes_an_open_ask_once(self):
+        a = self.ask("aaaa0001")
+        recs = inbox.close_by_user(self.state, [a["id"]], None)
+        self.assertEqual([r["ask_id"] for r in recs], [a["id"]])
+        self.assertEqual((recs[0]["from"], recs[0]["reason"]), ("user", "closed by you"))
+        self.assertEqual(self.by_id()[a["id"]]["status"], "withdrawn")
+        self.assertEqual(inbox.close_by_user(self.state, [a["id"]], None), [])
+
+    def test_close_by_user_skips_answered_asks_and_notices(self):
+        a = self.ask("aaaa0002")
+        inbox.answer(self.state, a["id"], "yes")
+        n = inbox.notice(self.state, KEY, "all-capped", "capped")
+        self.assertEqual(inbox.close_by_user(self.state, [a["id"], n["id"], "nope0000"], "done"), [])
+
+    def test_close_stale_closes_only_old_asks_and_honors_project(self):
+        now = 1_000_000.0
+        old = self.ask("aaaa0003", ts=now - 25 * 3600)
+        new = self.ask("aaaa0004", ts=now - 3600)
+        other = self.ask("aaaa0005", ts=now - 30 * 3600, key="fedcba987654")
+        recs = inbox.close_stale(self.state, 24, project=KEY, now=now)
+        self.assertEqual([r["ask_id"] for r in recs], [old["id"]])
+        self.assertEqual(recs[0]["reason"], "closed as stale")
+        by = self.by_id()
+        self.assertEqual((by[new["id"]]["status"], by[other["id"]]["status"]), ("open", "open"))
+        self.assertEqual([r["ask_id"] for r in inbox.close_stale(self.state, 24, now=now)], [other["id"]])
+
+    def test_close_stale_with_zero_hours_closes_nothing(self):
+        self.ask("aaaa0006", ts=1.0)
+        self.assertEqual(inbox.close_stale(self.state, 0, now=10 ** 9), [])
+
+    def test_withdraw_labels(self):
+        self.assertEqual(inbox.withdraw_label({"from": "user"}), "closed by you")
+        self.assertEqual(inbox.withdraw_label({"from": "bw", "cause": "lead-ended"}), "closed when its lead ended")
+        self.assertEqual(inbox.withdraw_label({"from": "bw"}), "expired by bw")
+        self.assertEqual(inbox.withdraw_label({"from": "lead"}), "withdrawn by the lead")
+
+    def test_cause_is_recorded_and_folded(self):
+        a = self.ask("aaaa0007")
+        (rec,) = inbox.withdraw_many(self.state, [a["id"]], "bw", "its lead ended", cause="lead-ended")
+        self.assertEqual(rec["cause"], "lead-ended")
+        self.assertEqual(self.by_id()[a["id"]]["withdrawn"]["cause"], "lead-ended")
+        b = self.ask("aaaa0008")
+        (rec,) = inbox.withdraw_many(self.state, [b["id"]], "lead", "done")
+        self.assertNotIn("cause", rec)
+        self.assertIsNone(self.by_id()[b["id"]]["withdrawn"]["cause"])
+
+    def test_close_then_answer_keeps_the_answer(self):
+        a = self.ask("aaaa0009")
+        inbox.close_by_user(self.state, [a["id"]], None)
+        inbox.answer(self.state, a["id"], "keep it")
+        item = self.by_id()[a["id"]]
+        self.assertEqual(item["status"], "answered")
+        self.assertIn("withdrawn", item)
+        inbox.write_view(self.state, KEY)
+        self.assertIn("keep it", Path(inbox.view_path(self.state, KEY)).read_text())
+
+    def test_answer_then_close_changes_nothing(self):
+        a = self.ask("aaaa0010")
+        inbox.answer(self.state, a["id"], "go")
+        self.assertEqual(inbox.close_by_user(self.state, [a["id"]], None), [])
+        self.assertEqual(self.by_id()[a["id"]]["answer"]["text"], "go")
+
+
+class UserCloseCli(CliBase):
+    def asked(self, name, text):
+        self.publish(name, text)
+        (r,), _ = inbox.ingest(self.state, self.key, str(self.repo), "la", "s1")
+        return r
+
+    def test_close_by_id_and_unknown_ids(self):
+        r = self.asked("a", "first?")
+        out = self.bw("inbox", "close", r["id"], "nope0000")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"bw: closed {r['id']}", out.stdout)
+        self.assertIn("bw: nope0000 is not an open ask", out.stdout + out.stderr)
+        again = self.bw("inbox", "close", r["id"])
+        self.assertEqual(again.returncode, 1)
+
+    def test_ids_then_reason(self):
+        a, b = self.asked("a", "one?"), self.asked("b", "two?")
+        out = self.bw("inbox", "close", a["id"], b["id"], "--reason", "done elsewhere")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        listed = self.bw("inbox", "--all").stdout
+        self.assertEqual(listed.count("closed by you: done elsewhere"), 2, listed)
+
+    def test_close_stale_cli(self):
+        old = inbox.ask(self.state, self.key, str(self.repo), "la", "s1", "old one?", "bbbb0001",
+                        now=time.time() - 48 * 3600)
+        out = self.bw("inbox", "close", "--stale", "--project")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"bw: closed {old['id']}: old one?", out.stdout)
+
+    def test_close_stale_with_zero_hours_says_so(self):
+        cfg = json.loads(self.cfg.read_text()); cfg.update(schema_version=3, inbox={"stale_hours": 0})
+        self.cfg.write_text(json.dumps(cfg))
+        out = self.bw("inbox", "close", "--stale")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("bw: stale_hours is 0: no ask counts as stale", out.stdout)
+
+    def test_bad_combinations_exit_2(self):
+        r = self.asked("a", "q?")
+        for args in (["inbox", "--stale"], ["inbox", "--reason", "x"], ["inbox", "close", "--all", r["id"]],
+                     ["inbox", "close", r["id"], "--stale"], ["inbox", "close"], ["inbox", "shut"]):
+            out = self.bw(*args)
+            self.assertEqual(out.returncode, 2, (args, out.stdout, out.stderr))
+        self.assertEqual(inbox.load(self.state)["items"][0]["status"], "open")
+
+    def test_close_does_not_expire_first(self):
+        gone = inbox.ask(self.state, self.key, str(self.root / "gone"), "la", "s1", "gone?", "cccc0001")
+        out = self.bw("inbox", "close", gone["id"])
+        self.assertEqual(out.returncode, 0, out.stderr)
+        w = {i["id"]: i for i in inbox.load(self.state)["items"]}[gone["id"]]["withdrawn"]
+        self.assertEqual(w["from"], "user")
+
+    def test_answer_to_a_closed_ask_prints_the_hint(self):
+        r = self.asked("a", "which?")
+        self.bw("inbox", "close", r["id"])
+        out = self.bw("answer", r["id"], "the second")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("bw: this ask was closed; the next lead sees your answer without the question"
+                      " — put the context in your answer", out.stdout)
+        plain = self.asked("b", "other?")
+        self.assertNotIn("this ask was closed", self.bw("answer", plain["id"], "x").stdout)
 
 
 class Expire(InboxCase):
