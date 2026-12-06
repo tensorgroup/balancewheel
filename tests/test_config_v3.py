@@ -470,6 +470,17 @@ class Triage(unittest.TestCase):
         self.assertEqual(t["thresholds"]["strong_case"], 0.6)
         self.assertEqual(t["key_env"], "OPENROUTER_API_KEY")
 
+    def test_inbox_close_on_exit(self):
+        self.assertIs(cfg.load_config(self.write({"inbox": {"close_on_exit": False}}))["inbox"]["close_on_exit"], False)
+        for bad in (1, "yes", None, 0):
+            with self.assertRaises(cfg.ConfigError) as cm:
+                cfg.load_config(self.write({"inbox": {"close_on_exit": bad}}))
+            self.assertIn("inbox.close_on_exit: must be true or false", str(cm.exception))
+        for bad in (None, [], "x"):
+            with self.assertRaises(cfg.ConfigError) as cm:
+                cfg.load_config(self.write({"inbox": bad}))
+            self.assertIn("inbox: must be an object", str(cm.exception))
+
     def test_improve_panel_logs(self):
         self.assertEqual(cfg.load_config(self.write({"improve": {"panel_logs": ["/a/b.jsonl"]}}))["improve"],
                          {"panel_logs": ["/a/b.jsonl"]})
@@ -478,8 +489,9 @@ class Triage(unittest.TestCase):
                 cfg.load_config(self.write(bad))
 
     def test_inbox_stale_hours(self):
-        self.assertEqual(cfg.load_config(self.write({}))["inbox"], {"stale_hours": 24})
-        self.assertEqual(cfg.load_config(self.write({"inbox": {"stale_hours": 0}}))["inbox"], {"stale_hours": 0})
+        self.assertEqual(cfg.load_config(self.write({}))["inbox"], {"stale_hours": 24, "close_on_exit": True})
+        self.assertEqual(cfg.load_config(self.write({"inbox": {"stale_hours": 0}}))["inbox"],
+                         {"stale_hours": 0, "close_on_exit": True})
         for bad in ({"inbox": {"stale_hours": -1}}, {"inbox": {"stale_hours": "24"}}, {"inbox": {"nope": 1}},
                     {"schema_version": 2, "inbox": {"stale_hours": 24}}):
             with self.assertRaises(cfg.ConfigError):

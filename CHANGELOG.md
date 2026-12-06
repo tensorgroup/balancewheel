@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (inbox close; task worktrees without origin)
+
+- **`inbox.close_on_exit` (config, schema 3; default `true`).** A lead run that ends with exit status 0 closes the asks it published (see the inbox close entries below). `false` keeps them open, as before.
+
 ### Fixed (pi seats on pi's own installer)
 
 - **A pi seat starts again when pi comes from pi's own installer (pi 1.7 and later).** That install links `~/.local/bin/pi` to a launcher in `~/.pi/agent/bin`, which runs a release under `~/.pi/agent/install`. bw does not let a seat read `~/.pi/agent`, because it holds pi's login and the lead's sessions. So the seat could not read the launcher, and every run failed with `Operation not permitted`. A seat adapter can now name home-relative tool dirs (`tool_dirs`). The pi adapter names `.pi/agent/bin` and `.pi/agent/install`, and bw drops a dir that holds a secret or a session store. This changes every seat key: run `bw seat verify --changed`.

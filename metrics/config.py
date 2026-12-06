@@ -614,6 +614,19 @@ def extra_logs(config, exclude=None):
     return out
 
 
+def _validate_inbox(obj):
+    """inbox: stale_hours (an int, INBOX_DEFAULTS) and close_on_exit (a bool, default true: a lead that ends
+    with exit status 0 closes the asks its run published)."""
+    given = obj.get("inbox", {})
+    _expect(isinstance(given, dict), "inbox: must be an object")
+    close = given.get("close_on_exit", True)
+    _expect(isinstance(close, bool), "inbox.close_on_exit: must be true or false")
+    inbox = _validate_defaults({"inbox": {k: v for k, v in given.items() if k != "close_on_exit"}}, "inbox",
+                               INBOX_DEFAULTS)
+    inbox["close_on_exit"] = close
+    return inbox
+
+
 def _validate_defaults(obj, key, defaults, minimum=0):
     vals = dict(defaults)
     given = obj.get(key, {})
@@ -745,7 +758,7 @@ def _from_obj(obj, p):
     improve = _validate_improve(obj)
     task_worktrees = _validate_task_worktrees(obj)
     instructions = _validate_instructions(obj)
-    inbox = _validate_defaults(obj, "inbox", INBOX_DEFAULTS)
+    inbox = _validate_inbox(obj)
     local = _validate_local(obj, seats)
     claude_pane = obj.get("claude_pane", True)
     _expect(isinstance(claude_pane, bool), "claude_pane: must be true or false")
