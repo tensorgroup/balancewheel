@@ -252,7 +252,7 @@ class SeatRun(unittest.TestCase):
         with mock.patch("seats.brief.build", wraps=brief.build) as b:
             r = self.seat(target=sub, brief=True)
         self.assertTrue(r.ok)
-        b.assert_called_once_with(self.state, self.wt)
+        b.assert_called_once_with(self.state, self.wt, reads=[])
         self.assertEqual((self.fake.cwd, r.dir), (self.wt, self.wt))
 
     def test_brief_never_on_argv(self):

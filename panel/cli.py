@@ -1,6 +1,7 @@
 """cli.py — `bw panel`: the user's own path to a panel (a contained lead uses request files instead).
 
-    bw panel <checkpoint> [target] [--deep] [--focus TEXT] [--stakes normal|high] [--path P]... [--background]
+    bw panel <checkpoint> [target] [--deep] [--focus TEXT] [--stakes normal|high] [--path P]... [--read DIR]...
+             [--background]
     bw panel ask <panel-id> <seat> <claim> [--dispute ID]
     bw panel log <panel-id> < verdicts.json
     bw panel amend <panel-id> < patch.json
@@ -63,6 +64,7 @@ def _parsers():
     top.add_argument("--focus", default="")
     top.add_argument("--stakes", choices=["normal", "high"], default="normal")
     top.add_argument("--path", action="append", default=[])
+    top.add_argument("--read", action="append", default=[])
     top.add_argument("--background", action="store_true")
     ask = _Parser(prog="bw panel ask", add_help=False)
     ask.add_argument("panel")
@@ -186,8 +188,8 @@ def _convene(a, config, state, project, out, err, jobs) -> int:
         if not lead_here:  # before open_panel: a refusal leaves no panel behind
             return _refuse(err, NO_LEAD)
     req = {"checkpoint": a.checkpoint, "target": a.target, "focus": a.focus, "stakes": a.stakes,
-           "paths": a.path, "deep": a.deep}
-    panel = service.open_panel(config, state, project, req)
+           "paths": a.path, "deep": a.deep, "reads": a.read}
+    panel = service.open_panel(config, state, project, req, from_lead=False)
     pid, now = panel["id"], time.time()
     if a.background:
         if lead_here:

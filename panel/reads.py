@@ -117,6 +117,8 @@ def _outside(project, p) -> None:
     """The lead's own worktree and git dir are granted already: a read dir is neither, inside neither, and
     holds neither."""
     for own in (project.worktree, project.common_dir):
+        if not isinstance(own, str):
+            continue
         own = os.path.realpath(own)
         if readdirs._overlaps(p, own):
             raise ValueError(f"a read dir must be outside this worktree and its git dir (already granted): {p}")

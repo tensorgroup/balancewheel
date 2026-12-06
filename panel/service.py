@@ -24,7 +24,7 @@ from typing import Optional
 
 from lead import paths, proc, quota, runs
 from lead.guard.review import safe
-from panel import channel, record, render, roster, run
+from panel import channel, reads, record, render, roster, run
 from panel import state as pstate
 from seats import brief as seat_brief
 import log as metrics_log  # metrics/, on sys.path through lead.paths
@@ -148,7 +148,9 @@ def _open_refusal(open_now) -> str:
             "running one, then send this request again with a new id.")
 
 
-def open_panel(config, state, project, req, lead=None, session_id=None, now=None) -> dict:
+def open_panel(config, state, project, req, lead=None, session_id=None, now=None, *, from_lead) -> dict:
+    """A new queued panel. `from_lead` (no default): True for a lead's request file, whose `reads` must be on
+    the user's panel reads list; False for the user's own `bw panel --read`."""
     now = time.time() if now is None else now
     key = project.worktree_key
     profile = (config.get("profiles") or {}).get(project.profile)
@@ -163,6 +165,8 @@ def open_panel(config, state, project, req, lead=None, session_id=None, now=None
     tier = roster.tier(profile, stakes, bool(req.get("deep")))
     names = roster.roster(config, profile, checkpoint, tier)
     originals, fallbacks = roster.run_counts(config, names, tier)
+    read = reads.check(state, project, list(req.get("reads") or []), from_lead) if req.get("reads") else []
+
     def check(open_now):
         if len(open_now) >= pstate.MAX_OPEN:
             raise ValueError(_open_refusal(open_now))
@@ -172,7 +176,8 @@ def open_panel(config, state, project, req, lead=None, session_id=None, now=None
         "worktree": project.worktree, "profile": project.profile, "checkpoint": checkpoint,
         "target": req.get("target"), "focus": req.get("focus", ""), "stakes": stakes, "paths": rel, "tier": tier,
         "roster": names, "originals": originals, "fallbacks": fallbacks, "created": now, "session_id": session_id,
-        "lead": (lead or {}).get("name"), "seats": {}}, check=check, taken=taken)
+        "lead": (lead or {}).get("name"), "seats": {}, "reads": read, "reads_from_lead": bool(from_lead and read)},
+        check=check, taken=taken)
 
 
 def disputes(doc) -> list:
@@ -308,6 +313,8 @@ def log_panel(config, state, project, pid, req, lead=None, out=None) -> dict:
     doc = _doc(state, key, panel)
     body = {k: v for k, v in req.items() if k not in channel.ENVELOPE}
     rec, ignored = record.build(doc, body, config, moderator_for(config, state, lead), rounds=_rounds(panel))
+    if panel.get("reads"):  # the other repos the seats could read, the home as ~
+        rec["reads"] = reads.shown(panel["reads"])
     full = metrics_log.validate_panel(rec, config, False, panel_id=pid)
     path = store.log_path(config)
     judged = record.judged(body)
@@ -677,7 +684,8 @@ def _answer(config, state, project, req, lead, session_id, rid, notice) -> dict:
     try:
         kind, pid = req["type"], req.get("panel")
         if kind == "panel":
-            return {"ok": True, "panel": open_panel(config, state, project, req, lead=lead, session_id=session_id)["id"]}
+            return {"ok": True, "panel": open_panel(config, state, project, req, lead=lead, session_id=session_id,
+                                                    from_lead=True)["id"]}
         if kind == "ask":
             a = queue_ask(config, state, project, req, session_id=session_id)
             answer = os.path.join(pstate.view_dir(state, project.worktree_key, pid), "asks", f"{a['id']}.md")

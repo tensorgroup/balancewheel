@@ -99,6 +99,37 @@ panel work dirs: its sandbox denies the reads. A lead in its vendor's own sandbo
 Codex, agy) gets no such deny. After you deploy this version, run `bw sandbox verify <runtime>`
 once for each bw-contained lead runtime.
 
+**Seats that read another repo (since 2026-12-05).** A review can need a sibling repo: a client
+of the API under review, or a shared library. Seats read only the lead's worktree unless a dir is
+granted. You grant one in two ways:
+
+- `bw panel review --read ~/code/other` (your own panel) or `bw seat <id> --read ~/code/other`
+  (one seat). No list entry is needed: you typed the path yourself.
+- `bw panel reads add ~/code/other` puts a dir on your panel reads list. A lead's panel request
+  may then name it in `"reads"`. A lead cannot add a dir to the list: its sandbox denies writes to
+  the list and to `state_dir/panels`, and a lead request for a dir that is not on the list is
+  refused with the exact `bw panel reads add` line to give you. `bw panel reads rm <dir>` takes a
+  dir off; a running panel then stops at its next seat launch.
+
+A read dir is a git worktree's top level. bw grants it and its git common dir, read-only. bw
+refuses the home folder, a secret path, the state dir, the seat scratch dir, a lead session store,
+and a dir inside the lead's own worktree. Before any git runs there, bw checks the path; git then
+runs the safe way (no hooks, filters, or fsmonitor). bw checks each dir again before the brief and
+at each seat launch, and `bw seat` checks the pair once more, so a changed `.git` file cannot move
+the grant to another repository. The brief lists each dir with its branch, HEAD, and its committed
+changes against `origin/HEAD`; seats open files there only to check a claim. The panel record
+lists the dirs (`"reads"`, the home as `~`).
+
+- **On nono**, the grant is what lets a seat open the dir. **On sandbox-exec**, a seat already
+  reads every path that no rule denies, so there the list limits what seats are told about, not
+  what they can open. The seat attack checks both: a granted dir is readable and never writable,
+  and on nono an ungranted sibling is not readable.
+- **A contained lead** (pi, kimi) cannot run `bw seat` or `bw panel` itself; it convenes through a
+  request file. So `--read` is yours alone, and a lead reaches another repo only through the list.
+- After you deploy this version, run `bw seat verify --changed`, `bw sandbox verify <runtime>` for
+  each contained lead, and `bw guard verify <runtime>` for each guarded runtime: the seat key, the
+  lead keys, and the guard keys all changed.
+
 - **Switching.** When the current lead's plan is capped, bw stops the lead (its whole
   process group, confirmed gone), writes a handoff from git facts and the lead's last
   checkpoint, and starts the next eligible lead with it. It never switches mid-turn for a

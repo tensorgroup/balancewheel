@@ -45,7 +45,8 @@ NAME_CHARS = 80
 HARD_LINK = "request file has more than one hard link"
 SEAT_LIMIT = 64
 CHECKPOINT_LIMIT = 64
-PANEL_FIELDS = ("checkpoint", "target", "focus", "stakes", "paths")
+PANEL_FIELDS = ("checkpoint", "target", "focus", "stakes", "paths", "reads")
+READS_LIMIT = 4  # seats.readdirs.READS_LIMIT
 NO_DEEP = "a lead cannot set the deep tier; leave out \"deep\" (only the user sets it, with bw panel --deep)"
 
 
@@ -84,6 +85,11 @@ def _panel_request(req: dict) -> None:
     ps = req.setdefault("paths", [])
     if not isinstance(ps, list) or len(ps) > PATHS_LIMIT or not all(_repo_relative(p) for p in ps):
         raise ValueError(f"paths must be a list of at most {PATHS_LIMIT} repo-relative paths")
+    rd = req.setdefault("reads", [])
+    if not isinstance(rd, list) or len(rd) > READS_LIMIT or not all(
+            isinstance(p, str) and os.path.isabs(p) and "\0" not in p for p in rd):
+        raise ValueError(f"reads must be a list of at most {READS_LIMIT} absolute paths from the user's"
+                         " panel reads list")
     if "deep" in req:  # the deep tier reserves seats and lengthens the caps: the user's call (spec, --deep)
         raise ValueError(NO_DEEP)
 

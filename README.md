@@ -352,6 +352,7 @@ bw: nothing to change yet; the evidence builds as you work
 | Record that a plan ran out | `bw cap <plan>` | `bw: <plan> capped until …`; the running lead switches at the next check |
 | Check the seats | `bw seat list` | one line per seat: `verified=`, `capped=` |
 | Re-test a seat after an upgrade | `bw seat verify <id>` | `bw: recorded a seat pass for …` |
+| Let panels read another repo | `bw panel reads add <dir>` | `bw: seats may read <dir> when a panel names it` |
 | See the scoreboard | `python3 ~/.local/share/balancewheel/metrics/dashboard.py` | the path of `dashboard.html` |
 | See everything live | `bw cockpit` | a local, read-only page in your browser |
 | Get suggestions | `bw improve` | changes worth making, with evidence |

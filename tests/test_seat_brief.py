@@ -92,6 +92,35 @@ class Brief(unittest.TestCase):
         git(self.wt, "checkout", "-q", "feat"); git(self.wt, "merge", "-q", "--no-edit", "main")
         self.assertNotEqual(brief.build(str(self.state), str(self.wt)), a)
 
+    def test_other_repos_section_and_its_cache_key(self):  # 2026-12-05
+        up = self.root / "up"
+        up.mkdir()
+        git(up, "init", "-q", "--bare")
+        other = self.root / "other"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "main")
+        (other / "lib.py").write_text("x\n")
+        commit_all(other, "init")
+        git(other, "remote", "add", "origin", str(up))
+        git(other, "push", "-q", "origin", "main")
+        git(other, "remote", "set-head", "origin", "main")
+        git(other, "checkout", "-q", "-b", "topic")
+        (other / "lib.py").write_text("y\n")
+        commit_all(other, "change")
+        reads = [{"worktree": str(other), "common_dir": str(other / ".git")}]
+        plain = brief.build(str(self.state), str(self.wt))
+        a = brief.build(str(self.state), str(self.wt), reads=reads)
+        self.assertNotEqual(a, plain)
+        text = Path(a).read_text()
+        self.assertIn("## Other repos (read only; open files there only to check a claim)", text)
+        self.assertIn("branch topic", text)
+        self.assertIn("lib.py", text)
+        self.assertNotIn("Other repos", Path(plain).read_text())
+        (other / "lib.py").write_text("z\n")  # a work-tree edit is not shown: same brief
+        self.assertEqual(brief.build(str(self.state), str(self.wt), reads=reads), a)
+        commit_all(other, "again")  # a new commit is: a new brief
+        self.assertNotEqual(brief.build(str(self.state), str(self.wt), reads=reads), a)
+
     def test_no_base(self):
         trunk = self.root / "trunk"; trunk.mkdir()
         git(trunk, "init", "-q", "-b", "trunk"); (trunk / "a").write_text("1"); commit_all(trunk)

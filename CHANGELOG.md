@@ -13,6 +13,12 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (panels read other repos: `"reads"` and `bw panel --read`)
+
+- **A panel request may name `"reads"`** (at most 4 absolute paths; each must be on the user's panel reads list). `bw panel --read DIR` (repeatable) is the user's own way, with no list entry. The panel stores each checked dir with its git common dir; `bw` checks them again before it builds the brief and at each seat launch, and passes `--read <dir>=<common dir>` to every seat it starts (round 1, stand-ins, and asks). A dir taken off the list, or one whose `.git` now names another repository, stops round 1 or fails the ask with `read dir: <reason>`. The panel record gains `"reads"` (the dirs, the home as `~`); the store keeps it.
+- **The seat brief lists each read dir** in a new "Other repos" section: its branch, HEAD, and `git diff --stat` of its committed changes against `origin/HEAD` (no work-tree diff, so no filter runs). The dirs are in the brief's cache key, and the brief format is now 3, so every cached brief is rebuilt once. `bw seat -b --read` gets the same section.
+- **The lead protocol** tells a lead to name `"reads"` and, when bw refuses one, to ask the user to run the `bw panel reads add` line from the error.
+
 ### Added (the panel reads list)
 
 - **`bw panel reads`, `bw panel reads add <dir>`, `bw panel reads rm <dir>`.** The user's list of repos that a lead's panel may let seats read, in `state_dir/panel-reads.json` (0600 from creation, written atomically; `setup/paths.txt` backs it up). `add` runs the full check of `bw seat --read` and needs no repo. A lead request may name only a listed dir; one outside the list is refused with `ask the user to add this dir: bw panel reads add <dir>` (quoted). A dir inside the lead's worktree or its git dir is refused as already granted. Every check that needs no git runs before git does. **Lead sandbox:** writes to `state_dir/panels` and to the list and its lock are denied, and so are reads of the list and its lock, also when a custom `state_dir` lies inside a write grant. `lead/sandbox.py` changes, so every lead key and guard key changes: run `bw sandbox verify <runtime>` for each contained lead and `bw guard verify <runtime>` for each guarded runtime.

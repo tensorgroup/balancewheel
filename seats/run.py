@@ -355,7 +355,7 @@ class _Run:
             with open(self.opts["brief_file"], encoding="utf-8", errors="replace") as f:
                 return f.read()
         if self.opts["brief"]:
-            with open(seat_brief.build(self.state, wt), encoding="utf-8", errors="replace") as f:
+            with open(seat_brief.build(self.state, wt, reads=self.read_dirs), encoding="utf-8", errors="replace") as f:
                 return f.read()
         return None
 

@@ -19,6 +19,7 @@ from lead import handoff, runs  # noqa: E402
 from lead.paths import load_config  # noqa: E402
 from lead.projects import Project  # noqa: E402
 from panel import channel, roster, run, service, state  # noqa: E402
+from panel import reads as preads  # noqa: E402
 from seats import verify  # noqa: E402
 import store  # noqa: E402  (metrics/, on sys.path through lead.paths)
 
@@ -190,7 +191,7 @@ class ServiceTest(unittest.TestCase):
 
     def open(self, checkpoint="design", config=None, **req):
         p = service.open_panel(config or self.CFG, self.S, self.project, {"checkpoint": checkpoint, "target": "widget.py", **req},
-                               lead=LEAD, session_id="s1")
+                               lead=LEAD, session_id="s1", from_lead=True)
         return p["id"]
 
     def ready(self, env=None, config=None, checkpoint="design"):
@@ -296,6 +297,75 @@ class ServiceTest(unittest.TestCase):
             self.assertIn("unknown panel", self.response("x")["error"])
             self.clear_responses()
         self.assertEqual(state.load(self.S, "otherkey", other["id"]), other)
+
+    # --- reads: other repos the user allowed (2026-12-05) ---
+
+    def other_repo(self):
+        d = os.path.join(os.path.realpath(self.tmp.name), "code", "other")
+        os.makedirs(d)
+        for a in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"]):
+            subprocess.run(["git", "-C", d, *a], check=True, capture_output=True)
+        return d
+
+    def seat_argvs(self):
+        return [json.loads(p.read_text()) for p in sorted(Path(self.OUT).glob("seat-*.json"))]
+
+    def test_a_lead_request_reads_only_a_listed_dir(self):
+        d = self.other_repo()
+        with self.assertRaises(ValueError) as cm:
+            self.open(reads=[d])
+        self.assertIn("ask the user to add this dir: bw panel reads add", str(cm.exception))
+        preads.add(self.S, d)
+        pid = self.open(reads=[d])
+        p = self.panel(pid)
+        self.assertEqual(p["reads"], [{"worktree": d, "common_dir": os.path.join(d, ".git")}])
+        self.assertTrue(p["reads_from_lead"])
+
+    def test_the_users_own_read_needs_no_list(self):
+        d = self.other_repo()
+        p = service.open_panel(self.CFG, self.S, self.project, {"checkpoint": "design", "target": "w", "reads": [d]},
+                               from_lead=False)
+        self.assertEqual([r["worktree"] for r in p["reads"]], [d])
+        self.assertFalse(p["reads_from_lead"])
+
+    def test_every_seat_launch_carries_the_read_pair_and_the_record_shows_it(self):
+        d = self.other_repo()
+        preads.add(self.S, d)
+        pid = self.open(reads=[d])
+        self.assertTrue(state.reserve_job(self.S, K, pid, {"kind": "round1", "ask": None, "pid": None,
+                                                           "owner": "scheduler", "started": 0.0, "deadline": 1e12,
+                                                           "beat": 0.0, "seat_pgids": []}))
+        run.round1(self.CFG, self.S, K, pid)
+        self.assertEqual(self.panel(pid)["state"], "ready")
+        pair = f"{d}={os.path.join(d, '.git')}"
+        argvs = self.seat_argvs()
+        self.assertTrue(argvs)
+        for argv in argvs:
+            self.assertEqual(argv[argv.index("--read") + 1], pair)
+            self.assertLess(argv.index("--read"), argv.index("--"))
+        with mock.patch.dict(os.environ, {"HOME": os.path.dirname(os.path.dirname(d))}):
+            self.assertTrue(self.log(pid)["ok"])
+        (rec,) = store.load(self.LOG)["panels"]
+        self.assertEqual(rec["reads"], ["~/code/other"])
+
+    def test_a_read_dir_taken_off_the_list_or_swapped_stops_round_1(self):
+        for how in ("rm", "swap"):
+            with self.subTest(how):
+                d = self.other_repo() if how == "rm" else os.path.join(os.path.realpath(self.tmp.name), "code", "other")
+                preads.add(self.S, d)
+                pid = self.open(reads=[d])
+                if how == "rm":
+                    preads.remove(self.S, d)
+                else:
+                    os.rename(d, d + "-moved")
+                    os.symlink(d + "-moved", d)
+                self.assertTrue(state.reserve_job(self.S, K, pid, {"kind": "round1", "ask": None, "pid": None,
+                                                                   "owner": "scheduler", "started": 0.0,
+                                                                   "deadline": 1e12, "beat": 0.0, "seat_pgids": []}))
+                doc = run.round1(self.CFG, self.S, K, pid)
+                self.assertIn("read dir", str(doc.get("failed")))
+                self.assertEqual(self.seat_argvs(), [])
+                self.assertEqual(self.panel(pid)["state"], "failed")
 
     def test_log_states(self):
         pid = self.ready()

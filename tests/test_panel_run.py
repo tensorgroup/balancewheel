@@ -545,6 +545,28 @@ class PanelRunTest(unittest.TestCase):
         self.assertEqual(p["state"], "ready")
         self.assertFalse(state.has_job(self.S, K))
 
+    def test_ask_carries_the_read_pair_and_a_swapped_dir_fails_it(self):  # 2026-12-05
+        other = os.path.join(os.path.realpath(self.tmp.name), "other")
+        os.mkdir(other)
+        for a in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"]):
+            subprocess.run(["git", "-C", other, *a], check=True, capture_output=True)
+        pair = {"worktree": other, "common_dir": os.path.join(other, ".git")}
+        self.round1()
+        state.update(self.S, K, self.pid, lambda p: p.update(reads=[pair], reads_from_lead=False))
+        self.add_ask("d1-1-o-1", "o", "X")
+        with mock.patch.dict(os.environ, {"FAKE_SEAT_o": "echo"}):
+            entry = run.ask(self.CFG, self.S, K, self.pid, "d1-1-o-1")
+        self.assertEqual(entry["state"], "done")
+        argv = self.last_argv("o")
+        self.assertEqual(argv[argv.index("--read") + 1], f"{other}={pair['common_dir']}")
+        os.rename(other, other + "-moved")
+        os.symlink(other + "-moved", other)
+        self.add_ask("d1-1-o-2", "o", "Y")
+        with mock.patch.dict(os.environ, {"FAKE_SEAT_o": "echo"}):
+            entry = run.ask(self.CFG, self.S, K, self.pid, "d1-1-o-2")
+        self.assertEqual(entry["state"], "failed")
+        self.assertIn("read dir", entry["reason"])
+
     def test_ask_answer_is_published_only_when_done(self):  # panel g18
         self.round1()
         self.add_ask("d1-1-o-1", "o", "X")
