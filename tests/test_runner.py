@@ -1,4 +1,4 @@
-import io, json, os, pty, signal, subprocess, sys, tempfile, threading, time, unittest
+import io, json, os, pty, shutil, signal, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -2167,3 +2167,64 @@ class TaskWorktreeExit(RunnerCase):
         self.assertIn(self.removed_line(), p.stdout.read())  # the normal exit after the switch does
         self.assertFalse(self.repo.exists())
         self.assertEqual(len(calls.read_text().splitlines()), 1)
+
+
+class LearnedSnapshot(unittest.TestCase):
+    """runner.learned_snapshot (guard learned rules, part 2)."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        from lead.guard import gate
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.said = []
+        cfg = {"profiles": {"p": {"protected_branches": ["main"], "deploy_commands": []}}, "guard": {"model": "test/judge"}}
+        self.ctx = SimpleNamespace(state=self.dir, config=cfg, say=self.said.append,
+                                   project=SimpleNamespace(worktree_key="wk", worktree=os.path.join(self.dir, "wt")))
+        self.key = gate.current_key(cfg, "p", "pi")
+
+    def accept(self, rid="0123456789ab", argv=("swiftlint", "lint")):
+        from lead.guard import record
+        record.append(self.dir, {"type": "rule", "v": 1, "id": rid, "action": "accept", "argv": list(argv),
+                                 "project": "wk", "cwd_rel": ".", "key": ["p", "pi"], "evidence": [], "ts": 1})
+
+    def own(self, i, session, rid="0123456789ab"):
+        from lead.guard import learn, record
+        record.append(self.dir, {"type": "decision", "id": i, **dict(zip(record.EVIDENCE_KEY, self.key)),
+                                 "session_id": session, "project": "wk", "cwd_rel": ".", "call": "swiftlint lint",
+                                 "argv_digest": learn.argv_digest("swiftlint lint"), "source": "judge",
+                                 "decision": "allow", "judge_attempts": 1, "learned_shadow": rid, "mode": "acting"})
+        record.append(self.dir, {"type": "mark", "decision_id": i, "verdict": "right", "sampled": True, "pool": "shadow"})
+
+    def snap(self):
+        return runner.learned_snapshot(self.ctx, "p", "pi")
+
+    def test_no_log_and_no_rules(self):
+        from lead.guard import learn
+        self.assertEqual(self.snap(), learn.Snapshot({}, {}, 0))
+
+    def test_an_acting_rule_and_the_offset(self):
+        from lead.guard import record
+        self.accept()
+        for i, s in (("a", "s1"), ("b", "s2"), ("c", "s2")):
+            self.own(i, s)
+        snap = self.snap()
+        self.assertEqual(snap.acting, {("wk", ".", ("swiftlint", "lint")): "0123456789ab"})
+        self.assertEqual(snap.offset, os.path.getsize(record.path(self.dir)))
+
+    def test_a_forget_gives_none(self):
+        from lead.guard import record
+        self.accept()
+        record.append(self.dir, {"type": "rule", "v": 1, "id": "0123456789ab", "action": "forget",
+                                 "argv": ["swiftlint", "lint"], "project": "wk", "cwd_rel": ".", "key": ["p", "pi"],
+                                 "evidence": [], "ts": 2})
+        snap = self.snap()
+        self.assertEqual((snap.acting, snap.shadow), ({}, {}))
+
+    def test_a_cut_last_line_gives_no_rules(self):
+        from lead.guard import learn, record
+        self.accept()
+        with open(record.path(self.dir), "a") as f:
+            f.write('{"type": "decision"')
+        self.assertEqual(self.snap(), learn.EMPTY)
+        self.assertIn("cut line", self.said[-1])

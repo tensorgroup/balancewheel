@@ -71,10 +71,15 @@ def read_events(path):
     p = Path(path)
     if not p.exists():
         return [], []
+    return parse_events(p.read_bytes())
+
+
+def parse_events(data):
+    """(events, warnings) from a log's bytes: read_events's parse, for a caller that holds the bytes."""
     events, warnings = [], []
     # append() writes UTF-8. Decode with replacement so a write cut inside a multibyte character
     # becomes an unparseable last line (skipped with a warning) instead of a UnicodeDecodeError.
-    lines = p.read_bytes().decode("utf-8", errors="replace").split("\n")
+    lines = data.decode("utf-8", errors="replace").split("\n")
     last_index = max((i for i, l in enumerate(lines) if l.strip()), default=-1)
     for i, line in enumerate(lines):
         if not line.strip():
@@ -413,6 +418,33 @@ def load(path):
     return {"usage": usage, "panels": panels, "watches": watches, "events": events, "warnings": warnings,
             "sessions": sessions, "leads": leads, "ratings": ratings, "guards": guards, "guard_modes": guard_modes, "asks": asks,
             "answers": answers, "panel_runs": panel_runs, "runs": runs}
+
+
+def append_checked(path, fn):
+    """Read the log and append at most one event under the lock append() takes (an flock on the log file
+    itself), so no other append lands between the read and the write. `fn(events, warnings, size, whole)`
+    runs under the lock: `size` is the log's byte size and `whole` False when the last line is cut. It
+    returns the event to append, or None for nothing. Returns the appended event (with its ts), or None."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a+b") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            f.seek(0)
+            data = f.read()
+            events, warnings = parse_events(data)
+            event = fn(events, warnings, len(data), not data or data.endswith(b"\n"))
+            if event is None:
+                return None
+            event = dict(event)
+            event.setdefault("ts", now_ts())
+            if data and not data.endswith(b"\n"):
+                f.write(b"\n")
+            f.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8", errors="replace"))
+            f.flush()
+            return event
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def append(path, event):

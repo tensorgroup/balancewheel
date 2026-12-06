@@ -32,6 +32,14 @@ def append(state_dir, event):
     store.append(p, event)
 
 
+def append_checked(state_dir, fn):
+    """store.append_checked on the guard log, created 0600 first (as append() does)."""
+    p = path(state_dir)
+    os.makedirs(state_dir, exist_ok=True)
+    os.close(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+    return store.append_checked(p, fn)
+
+
 def load(state_dir):
     return fold_events(*store.read_events(path(state_dir)))
 

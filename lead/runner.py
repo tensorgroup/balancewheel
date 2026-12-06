@@ -341,7 +341,8 @@ class Session:
                 judge = judging.JudgeRunner({"model": model, "key_env": gcfg.get("key_env", "OPENROUTER_API_KEY")},
                                             ctx.project.worktree, rules_ctx.home)
             self.broker = brk.Broker(ctx.state, gdir, token, mode, session, rules_ctx,
-                                     judge_model=model, judge=judge, notice=_guard_notice(ctx))
+                                     judge_model=model, judge=judge, notice=_guard_notice(ctx),
+                                     snapshot=learned_snapshot(ctx, profile, rt))
             self.broker.bind()
         except (ValueError, OSError, subprocess.SubprocessError) as e:
             raise GuardUnavailable(f"guard cannot start: {e}")
@@ -767,6 +768,32 @@ def _codex_ready(ctx, lead_name):
 
 def _launch_ready(ctx, lead_name):
     return _guard_ready(ctx, lead_name) or _codex_ready(ctx, lead_name)
+
+
+def learned_snapshot(ctx, profile, runtime):
+    """The session's learned rules (guard learned rules, part 2), read once under the log's append lock:
+    the offset is the log size at that moment, at a line boundary. A cut last line or any failure gives
+    no learned rules this session (the judge decides), with one line saying so."""
+    from .guard import learn, record
+    box = {}
+
+    def read(events, warnings, size, whole):
+        box["v"] = (events, warnings, size, whole)
+        return None
+    try:
+        record.append_checked(ctx.state, read)
+        events, warnings, size, whole = box["v"]
+        if not whole:
+            ctx.say("bw: the guard log ends in a cut line; learned rules are off for this session")
+            return learn.EMPTY
+        loaded = record.fold_events(events, warnings)
+        if not any(r["action"] == "accept" for r in loaded["rules"]):
+            return learn.Snapshot({}, {}, size)
+        return learn.snapshot(loaded, gate.current_key(ctx.config, profile, runtime), ctx.project.worktree_key,
+                              size, learn.eval_vectors(ctx.project.worktree))
+    except (OSError, ValueError, KeyError) as e:
+        ctx.say(f"bw: learned rules are off for this session ({e})")
+        return learn.EMPTY
 
 
 def _guard_ready(ctx, lead_name):

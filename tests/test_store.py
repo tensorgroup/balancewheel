@@ -1,4 +1,4 @@
-import hashlib, json, os, sys, tempfile, threading, unittest
+import hashlib, json, os, sys, tempfile, threading, time, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -427,3 +427,46 @@ class ReadFrom(unittest.TestCase):
     def test_an_os_error(self):
         os.mkdir(self.p)
         self.assertEqual(store.read_from(self.p, 0).status, "error")
+
+
+class AppendChecked(unittest.TestCase):
+    """store.append_checked holds append()'s own lock (guard learned rules, part 2)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        self.p = os.path.join(self.dir, "log.jsonl")
+
+    def test_a_concurrent_append_lands_after_the_checked_event(self):
+        store.append(self.p, {"type": "a"})
+        started = threading.Event()
+
+        def other():
+            started.wait(5)
+            store.append(self.p, {"type": "stop"})
+
+        t = threading.Thread(target=other)
+        t.start()
+
+        def check(events, warnings, size, whole):
+            started.set()
+            time.sleep(0.3)  # the other append waits for this lock
+            self.assertEqual([e["type"] for e in events], ["a"])
+            return {"type": "accept"}
+
+        got = store.append_checked(self.p, check)
+        t.join()
+        self.assertEqual(got["type"], "accept")
+        self.assertEqual([e["type"] for e in store.read_events(self.p)[0]], ["a", "accept", "stop"])
+
+    def test_none_appends_nothing_and_a_cut_line_is_reported_and_repaired(self):
+        store.append(self.p, {"type": "a"})
+        seen = []
+        self.assertIsNone(store.append_checked(self.p, lambda e, w, size, whole: seen.append((size, whole))))
+        self.assertEqual(seen, [(os.path.getsize(self.p), True)])
+        with open(self.p, "ab") as f:
+            f.write(b'{"type": "cut"')
+        store.append_checked(self.p, lambda e, w, size, whole: seen.append(whole) or {"type": "b"})
+        self.assertFalse(seen[-1])
+        events, warnings = store.read_events(self.p)
+        self.assertEqual([e["type"] for e in events], ["a", "b"])
