@@ -874,3 +874,37 @@ class StandaloneServeTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+def judged_allow(argv, timeout, **kw):
+    return proc.Result(0, json.dumps({"ok": True, "decision": "allow", "reason": "fine"}), "", False)
+
+
+class LearnedRowFieldTests(BrokerBase):
+    """Phase D part 1: the rows carry what learned-rule evidence needs (judge_attempts, cwd_rel)."""
+    mode = "shadow"
+    use, runner, judged = ShadowJudgeTests.use, ShadowJudgeTests.runner, ShadowJudgeTests.judged
+
+    def ask_in(self, cmd, cwd):
+        req = {"v": 1, "token": TOKEN, "runtime": "pi", "cwd": cwd, "payload": bash(cmd)}
+        return self.raw(json.dumps(req).encode() + b"\n")
+
+    def test_row_has_cwd_rel_for_a_subdir(self):
+        os.makedirs(os.path.join(self.wt, "src"))
+        outside = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(outside)
+        for cwd in (os.path.join(self.wt, "src"), self.wt, outside):
+            self.ask_in("ls", cwd)
+        self.assertEqual([d["cwd_rel"] for d in self.decisions()], ["src", ".", None])
+
+    def test_row_has_judge_attempts(self):
+        self.use(self.runner(run=judged_allow))
+        self.ask(bash("frobnicate --x"))
+        self.judged(1)
+        self.ask(bash("frobnicate --x"))  # the same call within the cache window: no child runs
+        self.judged(2)
+        self.ask(bash("ls"))
+        self.assertTrue(wait_for(lambda: len(self.decisions()) == 3))
+        rows = self.decisions()
+        self.assertEqual([(d["source"], d["judge_attempts"]) for d in rows],
+                         [("judge", 1), ("judge", 0), ("rule", None)])

@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (guard learned rules, part 1: the data)
+
+- **Two new fields on each guard decision row in `guard.jsonl`.** `judge_attempts`: how many judge children ran for a gray call (1 for a fresh verdict, 2 after a retry, 0 for a cache hit or a skipped judge, `null` for a call the rules decided). `cwd_rel`: the call's cwd relative to the worktree (`.` at its root, `null` outside it). Learned rules (Phase D) count only rows with a fresh verdict, and bind a rule to its cwd. Older rows have neither field and are never evidence.
+
 ### Fixed (the guard client deadline)
 
 - **A stalled agy or Kimi guard client is denied again.** The 20 s watchdog in `hook.sh` could not kill the client under a guarded lead's strict signal rule (the two are siblings), so a stalled client reached the runtime's 60 s timeout, which runs the call. The client (`hook.py`) now ends itself with `SIGALRM` at 20 s, and `hook.sh` answers a deny. It arms the timer before its imports, with the default action and the signal unblocked, so a disposition the runtime passes down cannot outlast it; only the interpreter's own start runs before the timer. The test runs it under the sandbox with the strict rule, also with `SIGALRM` ignored and blocked at the start, and checks that the client ended on the alarm (exit 142).

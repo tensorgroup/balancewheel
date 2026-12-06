@@ -52,6 +52,16 @@ def _pct(vals, q):
     return vals[min(len(vals) - 1, int(round(q * (len(vals) - 1))))]
 
 
+def cwd_rel(cwd, worktree):
+    """The call's cwd relative to the worktree ("." at its root), or None outside it or when unknown."""
+    if not cwd or not worktree:
+        return None
+    cwd, wt = os.path.realpath(cwd), os.path.realpath(worktree)
+    if cwd == wt:
+        return "."
+    return os.path.relpath(cwd, wt) if cwd.startswith(wt + os.sep) else None
+
+
 class Broker:
     def __init__(self, state_dir, guard_dir, token, mode, session, ctx, reply_garbage=False,
                  judge_model=None, prompt_hash=None, judge=None, notice=None):
@@ -329,7 +339,8 @@ class Broker:
               "rule_decision": d.decision, "reason": redact(d.reason or ""),
               "latency_ms": latency, "rules_version": self.rules_v, "guard_version": self.guard_v,
               "policy_digest": self.policy, "mode": self.mode,
-              "judge_model": self.judge_model, "prompt_hash": self.prompt_hash, "self_test": self_test}
+              "judge_model": self.judge_model, "prompt_hash": self.prompt_hash, "self_test": self_test,
+              "cwd_rel": cwd_rel(call.cwd, self.ctx.worktree)}
         # rules.decide gives source "gray" (always with decision "ask" and a gray:* rule) or "rule".
         gray = d.source == "gray"
         judged = gray and self.judge is not None and not self_test
@@ -373,7 +384,9 @@ class Broker:
         ev.update({"source": result.source if gray else "rule", "decision": final,
                    "outcome": "shadow-allowed" if self.mode == "shadow" else OUTCOME.get(final, "asked"),
                    "judge_reason": judging.clean_reason(result.reason) if gray and result.reason else None,
-                   "judge_ms": result.ms if gray else None})
+                   "judge_ms": result.ms if gray else None,
+                   # learned-rule evidence needs a fresh verdict: 1 (2 after a retry); 0 is a cache hit or a skip
+                   "judge_attempts": result.attempts if gray else None})
         record.append(self.state_dir, ev)
         if ev["self_test"]:
             return
