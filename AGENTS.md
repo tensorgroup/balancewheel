@@ -7,7 +7,8 @@ watches, the logger CLI, the dashboard generator, and `summary.py` (the pure sea
 numbers the dashboard and the cockpit share). `lead/` holds leads and rotation:
 project resolution, the pure rotation decision, per-plan quota (one snapshot per source, an
 arbiter that picks the windows and the pools apart) and caps, `bw sandbox`
-profiles and containment records, handoffs, task worktrees (`lead/taskworktree.py`: make, resume, sweep),
+profiles and containment records, handoffs, task worktrees (`lead/taskworktree.py`: make, resume, sweep), the private homes of contained
+Codex and agy leads (`codexhome.py`, `agyhome.py`: one agy home per worktree, rebuilt at each start),
 runtime adapters, and the runner behind
 `bin/bw` (`bin/bw-statusline` records Claude quota). `cockpit/` is `bw cockpit`: a loopback-only,
 read-only server (`server.py`), its JSON views (`views.py`), and one vanilla-JS page (`page.html`). The starter is spread over `start.py`
@@ -18,7 +19,7 @@ refresh that runs the probes with one Orca read; agy awaits its shape), `improve
 as files, bw-owned `inbox.jsonl`, the answers-only view), `ccswitch.py` (`bw setup cc-switch` and the sealed-copy usage reader), `registry.py` (`bw registry`, the derived graph), `checks.py`, and `proc.py`
 (the one shell-out helper modules take as `run=`). `tests/attack/lead_containment.sh`
 attack-tests a lead runtime (spends model quota; not part of `unittest discover`).
-`lead/guard/` holds `bw guard`: the broker, the lexer and rules, the thin pi and agy clients,
+`lead/guard/` holds `bw guard`: the broker, the lexer and rules, the thin clients (`pi_guard.ts`; `hook.py` for agy and Kimi, run through `hook.sh`, which fails closed when `hook.py` dies),
 the evidence record, review, and verification; `tests/attack/guard_attack.sh` attacks it
 (also spends model quota). `seats/` holds `bw seat`: the adapters (`adapters.py`), the brief
 (`brief.py`), sessions and caps (`sessions.py`, `caps.py`), one run (`run.py`), verification

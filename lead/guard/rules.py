@@ -992,8 +992,18 @@ def _other(call, env):
             if kind == "write" and not env.writable(_rp(p)) and _rank(worst) < 1:
                 worst = gry("gray:outside-write", f"{p} is outside the worktree or inside a git dir")
         return worst
-    if call.tool == "oversized":
-        return gry("gray:oversized", "payload over the size cap")
+    args = call.args if isinstance(call.args, dict) else {}
+    if call.runtime == "agy" and call.tool == "run_command" and isinstance(args.get("CommandLine"), str):
+        # a command whose dir is ambiguous (normalise.py): judged in each dir it could run in, and never
+        # better than gray, so no block or rule ask is lost and no allow is given
+        from .normalise import AGY_CWD_KEYS
+        dirs = [call.worktree] + [v for k, v in args.items() if k in AGY_CWD_KEYS and isinstance(v, str) and os.path.isabs(v)]
+        best = max((_shell(call._replace(kind="shell", command=args["CommandLine"], cwd=_rp(d)), env) for d in dirs),
+                   key=_rank)
+        floor = gry("gray:ambiguous-cwd", "the command's directory is ambiguous")
+        return best if _rank(best) > _rank(floor) else floor
+    if call.tool == "oversized":  # a rule ask, not gray: the stub has no content, so no judge may lift it
+        return ask("ask:oversized", "payload over the size cap; its content was not judged")
     return gry("gray:other", f"unrecognised tool {call.tool!r}")
 
 

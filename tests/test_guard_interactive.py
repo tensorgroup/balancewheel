@@ -106,10 +106,10 @@ class KeyAndRefusalTests(Base):
         ok, msg = interactive.run_check(self.config, self.state, "pi", None, Tty(), Tty(tty=False))
         self.assertFalse(ok)
 
-    def test_agy_refused_until_its_spike(self):
+    def test_agy_needs_no_interactive_check(self):
         ok, msg = interactive.run_check(self.config, self.state, "agy", None, Tty(), Tty())
         self.assertFalse(ok)
-        self.assertIn("agy guard is unavailable", msg)
+        self.assertIn("runs unattended", msg)
 
     def test_argv_carries_the_client_for_a_bypass_lead(self):
         lead = self.config["leads"]["lp"]

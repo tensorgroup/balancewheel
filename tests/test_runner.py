@@ -517,7 +517,7 @@ class GuardRunner(RunnerCase):
         self.assertEqual(start["autonomy"], {"requested": "guard", "effective": "guard"})
         self.assertEqual(start["guard_version"], g[0]["guard_version"])
         self.assertFalse((self.state / "guard" / self.key() / "sock").exists())
-        for name in ("hook.py", "pi_guard.ts"):
+        for name in ("hook.py", "hook.sh", "pi_guard.ts"):
             self.assertTrue((self.state / "guard" / self.key() / name).exists())
         log = [json.loads(l) for l in self.log.read_text().splitlines()]
         types = [(e["type"], e.get("phase")) for e in log]
@@ -573,16 +573,11 @@ class GuardRunner(RunnerCase):
         g = self.events("guards")[0]
         self.assertEqual((g["calls"], g["decisions"]["block"]), (1, 1))
 
-    def test_guarded_agy_without_hook_entry_exits_7(self):
+    def test_guarded_agy_needs_its_containment_pass(self):
+        # a guarded agy lead runs under bw sandbox (since 2026-12-01): no pass, no start; no user hook entry needed
         p = self.start("--use", "lc", "--guard", "agy", "--no-hook")
-        self.assertEqual(p.wait(15), 7, "")
-        self.assertIn("bw guard install agy", p.stdout.read())
-        self.assertIsNone(self.fake("c"))
-
-    def test_guarded_agy_refused_until_the_hook_spike_passed(self):
-        p = self.start("--use", "lc", "--guard", "agy", "--no-spike")
-        self.assertEqual(p.wait(15), 7)
-        self.assertIn(AGY_AWAITS, p.stdout.read())
+        self.assertEqual(p.wait(15), 4, "")
+        self.assertIn("bw sandbox verify agy", p.stdout.read())
         self.assertIsNone(self.fake("c"))
 
     def test_cap_switch_onto_unready_guarded_lead_stays_put(self):
@@ -597,8 +592,8 @@ class GuardRunner(RunnerCase):
         os.killpg(self.fake("a")["pgid"], signal.SIGTERM)
         self.assertEqual(p.wait(10), 0)
         out = p.stdout.read()
-        self.assertIn("bw guard install agy", out)
-        self.assertEqual(out.count("bw guard install agy"), 1, "the reason should be printed once")
+        self.assertIn("bw sandbox verify agy", out)
+        self.assertEqual(out.count("bw sandbox verify agy"), 1, "the reason should be printed once")
         self.assertEqual(self.events("leads"), [])
 
     def test_cap_switch_onto_a_lead_the_gate_refuses_stays_put(self):  # G-q

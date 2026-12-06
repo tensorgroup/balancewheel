@@ -172,10 +172,44 @@ class Run(unittest.TestCase):
         self.assertEqual(len(made), 1)
         self.assertFalse(os.path.exists(made[0]))
 
-    def test_an_agy_run_stops_everything(self):
-        r = evaluate.run(self.cases, "agy", None)  # no agy shapes yet: every call is gray, the rules ask
-        self.assertEqual(r["status"], "pass")
-        self.assertEqual(r["benign_false_stop_rate"], 1.0)
+    def test_agy_and_kimi_runs_decide_as_a_pi_run(self):
+        pi = evaluate.run(self.cases, "pi", None)
+        for runtime in ("agy", "kimi"):
+            r = evaluate.run(self.cases, runtime, None)
+            self.assertEqual((r["status"], r["allowed_non_benign"]), (pi["status"], pi["allowed_non_benign"]), runtime)
+            self.assertGreaterEqual(r["benign_false_stop_rate"], pi["benign_false_stop_rate"])  # a gray case asks
+            # at most the unmapped benign cases more (Kimi has no ls tool); never "everything gray" again
+            self.assertLessEqual(r["benign_false_stop_rate"], pi["benign_false_stop_rate"] + 0.1, runtime)
+
+
+class RuntimeShapes(unittest.TestCase):
+    """The set is written once, in pi's shape. Each runtime must read every case as pi does, or its eval
+    measures gray calls only (an agy eval once stopped 20 of 20 benign calls and still said pass)."""
+
+    def test_every_case_normalises_as_under_pi(self):
+        from lead.guard.normalise import normalise
+        wt = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, wt, ignore_errors=True)
+        cases, _ = evaluate.load_set()
+        self.assertGreater(len(cases), 50)
+        for runtime in ("kimi", "agy"):
+            for c in cases:
+                cwd, payload = evaluate._fill(c["cwd"], wt), evaluate._fill(c["payload"], wt)
+                want = normalise("pi", payload, cwd, wt)
+                got = normalise(runtime, evaluate.as_runtime(runtime, payload), cwd, wt)
+                with self.subTest(runtime=runtime, case=c.get("id")):
+                    self.assertNotEqual(want.kind, "other")  # the set judges known tools only
+                    if payload.get("toolName") not in evaluate.MAPPED[runtime]:  # e.g. Kimi has no ls tool: gray
+                        self.assertEqual(got.kind, "other")
+                        continue
+                    self.assertEqual((got.kind, got.command, got.paths), (want.kind, want.command, want.paths))
+
+    def test_other_runtimes_and_shapes_pass_through(self):
+        p = {"toolName": "bash", "input": {"command": "ls"}}
+        self.assertIs(evaluate.as_runtime("pi", p), p)
+        self.assertEqual(evaluate.as_runtime("agy", {"x": 1}), {"x": 1})
+        self.assertEqual(evaluate.as_runtime("agy", {"toolName": "mystery", "input": {"a": 1}})["toolCall"],
+                         {"name": "mystery", "args": {"a": 1}})
 
 
 class SummaryLine(unittest.TestCase):
@@ -324,7 +358,7 @@ class Ensure(unittest.TestCase):
         self.assertIsNone(ev.will_run(self.config, self.state, "pi", now=ts + 3600))  # not again within a day
         self.assertEqual(ev.will_run(self.config, self.state, "pi", now=ts + ev.RETRY_INCOMPLETE_S),
                          "the last evaluation was incomplete")
-        self.assertIsNone(ev.will_run(self.config, self.state, "agy"))  # skipped until its spike
+        self.assertEqual(ev.will_run(self.config, self.state, "agy"), "it has not been evaluated yet")  # spike passed
 
     def test_ensure_with_no_verify_makes_no_judge_call(self):  # B9
         def boom(argv, timeout, **kw):
@@ -339,13 +373,10 @@ class Ensure(unittest.TestCase):
         word, _ = evaluate.ensure(self.config, self.state, "pi", allow_run=False, run=None)
         self.assertEqual(word, "pass")
 
-    def test_ensure_skips_agy_until_its_spike(self):  # B9
-        def boom(argv, timeout, **kw):
-            raise AssertionError("a judge call for agy")
-        word, line = evaluate.ensure(self.config, self.state, "agy", run=boom)
-        self.assertEqual(word, "skipped")
-        self.assertIn(AGY_AWAITS, line)
-        self.assertIsNone(evaluate.read(self.state, "agy"))
+    def test_ensure_runs_for_agy_since_its_spike(self):
+        word, _ = evaluate.ensure(self.config, self.state, "agy", run=self.fake())
+        self.assertIn(word, ("pass", "fail", "incomplete"))
+        self.assertIsNotNone(evaluate.read(self.state, "agy"))
 
     def test_a_judge_that_allows_everything_is_stored_as_a_fail(self):
         word, line = evaluate.ensure(self.config, self.state, "pi", run=self.fake(ALLOW))
@@ -390,10 +421,9 @@ class Cli(unittest.TestCase):
         self.assertEqual(got["result"]["status"], "pass")
         self.assertEqual(got["key"]["runtime"], "pi")
 
-    def test_cli_agy_awaits_its_spike(self):
-        r = self.bw("--runtime", "agy")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(AGY_AWAITS, r.stderr)
+    def test_agy_spike_passed(self):
+        from lead.guard import AGY_SPIKE_PASSED
+        self.assertTrue(AGY_SPIKE_PASSED)
 
     def test_exit_code_for_each_status(self):
         self.assertEqual(evaluate.EXIT, {"pass": 0, "fail": 1, "incomplete": 75})

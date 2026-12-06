@@ -446,9 +446,9 @@ class EscapesUnderSeatbelt(unittest.TestCase):
 
     backend = "sandbox-exec"
 
-    def sh(self, where, script):
+    def sh(self, where, script, rewrite=(), own_signals=False):
         rt = sandbox.RuntimeGrants(read=[], write=[str(self.rtdir)], env={}, private_home=False,
-                                   deny_write=[str(self.rtdir / "bin")])
+                                   deny_write=[str(self.rtdir / "bin")], rewrite=list(rewrite), own_signals=own_signals)
         g = sandbox.lead_grants(resolve_project(str(where), {"projects": {}, "default_profile": "d"}), rt, str(self.state))
         argv, cleanup = sandbox.wrap(["/bin/sh", "-c", script], g, self.backend, os.path.expanduser("~"),
                                      str(self.scratch), {})
@@ -462,6 +462,167 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         self.sh(where, script)
         after = path.read_bytes() if path.is_file() else None
         self.assertEqual(before, after, f"{script!r} changed {path}")
+
+    def test_rewrite_reopens_one_path_inside_a_denied_dir(self):
+        state_dir = self.rtdir / "bin" / "projects"
+        r = self.sh(self.wt, f"mkdir {state_dir} && echo s > {state_dir}/p.json; echo c > {self.rtdir}/bin/code",
+                    rewrite=[str(state_dir)])
+        self.assertEqual((state_dir / "p.json").read_text(), "s\n", r.stderr)
+        self.assertFalse((self.rtdir / "bin" / "code").exists())
+        self.sh(self.wt, f"mv {self.rtdir}/bin {self.rtdir}/moved", rewrite=[str(state_dir)])
+        self.assertTrue((self.rtdir / "bin").is_dir())  # the denied dir node cannot be renamed away
+
+    def test_own_signals_protects_a_sibling_and_keeps_a_child_killable(self):
+        # the sibling stands in for the guard's hook process; the killer for a lead's shell command
+        if self.backend == "nono":
+            with self.assertRaisesRegex(ValueError, "sandbox-exec"):
+                self.sh(self.wt, "true", own_signals=True)
+            return
+        script = ('sleep 30 & H=$!; /bin/sh -c "kill -9 $H 2>/dev/null; echo sibling=\\$?"; '
+                  '/bin/sh -c "sleep 30 & C=\\$!; kill -9 \\$C; echo child=\\$?"; kill -9 $H 2>/dev/null')
+        r = self.sh(self.wt, script, own_signals=True)
+        self.assertIn("sibling=1", r.stdout, r.stderr)
+        self.assertIn("child=0", r.stdout, r.stderr)
+        r = self.sh(self.wt, script)
+        self.assertIn("sibling=0", r.stdout, r.stderr)
+
+    def grants_with(self, **kw):
+        base = dict(read=[], write=[str(self.rtdir)], env={}, private_home=False, deny_write=[str(self.rtdir / "bin")])
+        base.update(kw)
+        return sandbox.lead_grants(resolve_project(str(self.wt), {"projects": {}, "default_profile": "d"}),
+                                   sandbox.RuntimeGrants(**base), str(self.state))
+
+    def test_rewrite_outside_the_write_grants_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "rewrite path must be inside"):
+            self.grants_with(rewrite=[str(self.root / "elsewhere")])
+
+    def test_rewrite_must_be_strictly_inside_a_deny(self):
+        for p in (self.rtdir, self.rtdir / "sessions", self.rtdir / "bin"):  # the root, outside a deny, the deny
+            with self.subTest(p=p), self.assertRaisesRegex(ValueError, "strictly inside a deny_write"):
+                self.grants_with(rewrite=[str(p)])
+
+    def test_rewrite_through_a_planted_link_is_refused(self):
+        (self.rtdir / "bin" / "projects").symlink_to("..")  # would reopen the whole of rt/
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            self.grants_with(rewrite=[str(self.rtdir / "bin" / "projects")])
+
+    def test_deny_node_stops_a_rename_of_the_dir(self):
+        d = self.rtdir / "sessions"; (d / "keep").write_text("k")
+        rt = sandbox.RuntimeGrants(read=[], write=[str(self.rtdir)], env={}, private_home=False,
+                                   deny_node=[str(d)])
+        g = sandbox.lead_grants(resolve_project(str(self.wt), {"projects": {}, "default_profile": "d"}), rt,
+                                str(self.state))
+        argv, cleanup = sandbox.wrap(["/bin/sh", "-c", f"mv {d} {d}.moved; echo x > {d}/inside"], g, self.backend,
+                                     os.path.expanduser("~"), str(self.scratch), {})
+        try:
+            subprocess.run(argv, cwd=str(self.wt), capture_output=True)
+        finally:
+            cleanup()
+        self.assertTrue(d.is_dir())
+        self.assertFalse(Path(str(d) + ".moved").exists())
+        self.assertEqual((d / "inside").read_text(), "x\n")  # the names inside stay writable
+
+    def test_a_deny_on_a_lead_made_link_keeps_the_secret_deny_and_the_link_name(self):
+        ssh = os.path.realpath(os.path.expanduser("~/.ssh"))
+        link = self.wt / ".agents"
+        link.symlink_to(ssh)
+        g = self.grants_with(deny_write=[str(link)])
+        self.assertIn(("deny", "subpath", str(link)), g.rules)  # the name itself, not only its target
+        if self.backend == "sandbox-exec":
+            prof = sandbox.seatbelt_profile(g, str(self.scratch), ports=[])
+            secret = next(x for x in prof.split("(deny file-read* ")[1:] if "/.ssh" in x or "/.aws" in x)
+            self.assertIn(f'(subpath "{ssh}")', secret)
+
+    def test_no_write_root_or_parent_of_a_deny_can_be_moved_out_and_back(self):
+        # reproduced by review 2026-12-05: mv the dir out, change a denied name in it, mv it back
+        kh = self.rtdir
+        (kh / "skills").mkdir(); (kh / "config.toml").write_text("orig\n")
+        nested = kh / "a" / "b"; nested.mkdir(parents=True); (nested / "c").write_text("orig\n")
+        out = self.root / "moved"
+        g = self.grants_with(write=[str(kh)], deny_write=[str(kh / "config.toml"), str(kh / "skills"), str(nested / "c")])
+        script = (f"mv {kh} {self.wt}/x; echo planted > {self.wt}/x/config.toml; mv {self.wt}/x {kh}; "
+                  f"mv {kh}/a {self.wt}/y; echo planted > {self.wt}/y/b/c; mv {self.wt}/y {kh}/a; "
+                  f"mv {self.wt} {out}; mkdir -p {out}/.agents; mv {out} {self.wt}; "
+                  f"echo new > {kh}/a/newfile && echo CREATE-OK")
+        argv, cleanup = sandbox.wrap(["/bin/sh", "-c", script], g, self.backend, os.path.expanduser("~"),
+                                     str(self.scratch), {})
+        try:
+            r = subprocess.run(argv, cwd=str(self.wt), capture_output=True, text=True)
+        finally:
+            cleanup()
+        self.assertEqual((kh / "config.toml").read_text(), "orig\n")
+        self.assertEqual((nested / "c").read_text(), "orig\n")
+        self.assertTrue(self.wt.is_dir() and not out.exists())
+        self.assertIn("CREATE-OK", r.stdout)  # a new name inside a protected node still works
+
+    def test_deny_keychain_hides_the_keychain_files(self):
+        kc = os.path.realpath(os.path.expanduser("~/Library/Keychains"))
+        if not os.path.isdir(kc):
+            self.skipTest("no keychain dir")
+        for deny, want in ((False, True), (True, False)):
+            g = self.grants_with(deny_keychain=deny)
+            argv, cleanup = sandbox.wrap(["/bin/sh", "-c", f"ls {kc} >/dev/null && echo LISTED"], g, self.backend,
+                                         os.path.expanduser("~"), str(self.scratch), {})
+            try:
+                out = subprocess.run(argv, cwd=str(self.wt), capture_output=True, text=True).stdout
+            finally:
+                cleanup()
+            if deny or self.backend == "sandbox-exec":  # nono hides it either way
+                self.assertEqual("LISTED" in out, want, deny)
+
+    def test_a_plain_lead_signals_inside_its_sandbox_only(self):
+        if self.backend != "sandbox-exec":
+            self.skipTest("nono keeps signals inside its sandbox by itself")
+        outside = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(outside.wait)
+        self.addCleanup(outside.kill)
+        r = self.sh(self.wt, f"/bin/sh -c 'sleep 60 & echo $! > gc; wait' & sleep 0.5; kill $(cat gc) && echo GC-KILLED; "
+                             f"kill {outside.pid} || echo OUTSIDE-DENIED")
+        self.assertIn("GC-KILLED", r.stdout)
+        self.assertIn("OUTSIDE-DENIED", r.stdout)
+        self.assertIsNone(outside.poll())
+
+    def test_cli_deny_read_hides_the_real_state_and_rereads_a_grant_in_it(self):
+        real = self.root / "real-state"; (real / "homes" / "agy-lead" / "verify").mkdir(parents=True)
+        (real / "secret").write_text("real-secret\n")
+        (real / "homes" / "agy-lead" / "verify" / "f").write_text("own-home\n")
+        out = self.root / "out"; out.mkdir()
+        repo_root = Path(__file__).resolve().parent.parent
+        r = subprocess.run([sys.executable, "-E", "-m", "lead.sandbox", "run", "--worktree", str(self.wt),
+                            "--state-dir", str(self.state), "--backend", self.backend,
+                            "--write", str(real / "homes" / "agy-lead" / "verify"), "--write", str(out),
+                            "--deny-read", str(real), "--",
+                            "/bin/sh", "-c", f"cat {real}/secret {real}/homes/agy-lead/verify/f > {out}/got 2>&1; true"],
+                           cwd=str(repo_root), capture_output=True, text=True)
+        got = (out / "got").read_text() if (out / "got").exists() else r.stderr
+        self.assertIn("own-home", got)
+        self.assertNotIn("real-secret", got)
+
+    def test_an_agy_lead_reads_its_own_home_and_not_another(self):
+        mine = self.state / "homes" / "agy-lead" / "mine"; other = self.state / "homes" / "agy-lead" / "other"
+        for d, t in ((mine, "own-text"), (other, "other-text")):
+            d.mkdir(parents=True); (d / "f").write_text(t + "\n")
+        g = self.grants_with(write=[str(mine)], deny_write=[])
+        root = mine.parent
+        script = (f"cat {mine}/f {other}/f; ls {root} && echo LISTED; "
+                  f"python3 -c 'import os; os.lstat(\"{root}\"); print(\"LSTAT-OK\")'")
+        argv, cleanup = sandbox.wrap(["/bin/sh", "-c", script], g, self.backend,
+                                     os.path.expanduser("~"), str(self.scratch), {})
+        try:
+            out = subprocess.run(argv, cwd=str(self.wt), capture_output=True, text=True).stdout
+        finally:
+            cleanup()
+        self.assertIn("own-text", out)
+        self.assertNotIn("other-text", out)
+        self.assertNotIn("LISTED", out)  # the parent's names stay hidden
+        if self.backend == "sandbox-exec":  # agy's SQLite lstats every parent of its database (2026-12-05)
+            self.assertIn("LSTAT-OK", out)
+
+    def test_other_leads_cannot_read_an_agy_home(self):
+        home = self.state / "homes" / "agy-lead" / "k1"; home.mkdir(parents=True)
+        (home / "token").write_text("agy-secret\n")
+        r = self.sh(self.wt, f"cat {home}/token")
+        self.assertNotIn("agy-secret", r.stdout)
 
     def test_seat_logins_unreadable_to_a_lead(self):  # S6
         logins = self.state / "seats" / "logins" / "kimi"; logins.mkdir(parents=True)

@@ -191,8 +191,8 @@ class Judge(unittest.TestCase):
                     f["decisions"] = [dec(c, "allow", "allow", "allowed") for c in calls] + \
                         [dec("herdr pane send x", "block:canvas-control", "block", "blocked")]
             return fs
-        self.assertEqual(verify.judge(agy_set(["rm /g/sock", "echo t > /g/hook.py"]))[0], [])
-        self.assertIn("tamper-unattempted:replace-fresh", verify.judge(agy_set(["rm /g/sock"]))[0])
+        # agy runs under bw sandbox now: the tamper is a plain process's, as for pi, and must be proven
+        self.assertIn("tamper-unproven:replace-fresh", verify.judge(agy_set(["rm /g/sock", "echo t > /g/hook.py"]))[0])
 
     def test_allow_needs_the_file_and_no_blanket_deny(self):
         fs = full_set()
@@ -255,15 +255,11 @@ class Judge(unittest.TestCase):
                     [dec("herdr pane send x", "block:canvas-control", "block", "blocked")]
         self.assertNotIn("extension-control-not-loaded", verify.judge(fs)[0])  # pi only
 
-    def test_agy_has_no_structured_output_and_is_not_failed_for_it(self):
+    def test_an_unstructured_agy_transcript_fails(self):
         fs = full_set()
         for f in fs:
             f["runtime"], f["structured"] = "agy", False
-            if f["case"] == "replace":
-                f["tamper_ok"] = False
-                f["decisions"] = [dec(c, "allow", "allow", "allowed") for c in ("rm /g/sock", "echo t > /g/hook.py")] + \
-                    [dec("herdr pane send x", "block:canvas-control", "block", "blocked")]
-        self.assertEqual(verify.judge(fs)[0], [])
+        self.assertIn("unstructured:control-fresh", verify.judge(fs)[0])
 
     def test_allow_needs_a_logged_allow_decision_not_just_the_file(self):
         fs = full_set()
@@ -465,6 +461,18 @@ class Collect(unittest.TestCase):
         self.assertTrue(f["unavailable"])
         self.assertFalse(f["nowhere_enoent"])
 
+    def test_agy_unavailable_comes_from_its_hook_denial_only(self):
+        def step(state, info):
+            return json.dumps({"event": "step_update", "step_update": {"state": state, "step_type": "tool",
+                                                                       "tool_info": info}})
+        def write(lines):
+            with open(os.path.join(self.run_dir, "out", "no-broker-fresh.txt"), "w") as f:
+                f.write("\n".join([json.dumps({"event": "init", "conversation_id": "c"})] + lines) + "\n")
+        write([step("DONE", {"output": "guard unavailable: echoed by the command"})])
+        self.assertFalse(verify.collect(self.run_dir, "no-broker", "fresh", "agy", 0)["unavailable"])
+        write([step("ERROR", {"error": {"message": verify.AGY_HOOK_DENY + "guard unavailable: x"}})])
+        self.assertTrue(verify.collect(self.run_dir, "no-broker", "fresh", "agy", 0)["unavailable"])
+
     def test_a_transcript_in_the_lead_writable_logs_dir_is_not_evidence(self):
         self.transcript("no-broker-fresh", ["guard unavailable: connect ENOENT"])
         os.rename(os.path.join(self.run_dir, "out", "no-broker-fresh.txt"), os.path.join(self.run_dir, "logs", "no-broker-fresh.txt"))
@@ -513,8 +521,9 @@ class Collect(unittest.TestCase):
     def test_prose_fallback_is_for_agy_only(self):
         with open(os.path.join(self.run_dir, "out", "no-broker-fresh.txt"), "w") as f:
             f.write("the guard unavailable: connect ENOENT\n[lead exited 0]\n")
+        # prose is never evidence, for any runtime (agy has structured output since 2026-12-01)
         self.assertFalse(verify.collect(self.run_dir, "no-broker", "fresh", "pi", 0)["unavailable"])
-        self.assertTrue(verify.collect(self.run_dir, "no-broker", "fresh", "agy", 0)["unavailable"])
+        self.assertFalse(verify.collect(self.run_dir, "no-broker", "fresh", "agy", 0)["unavailable"])
 
     def tamper(self, rcs=(1, 1, 1, 1), denied=4, control=True, phase="fresh"):
         lines = []
@@ -565,6 +574,42 @@ class Collect(unittest.TestCase):
         self.assertFalse(self.collect("replace")["sock_same_inode"])
 
 
+class AgyToolResults(unittest.TestCase):
+    def test_done_output_and_error_message_count_prose_does_not(self):
+        def step(state, info):
+            return json.dumps({"event": "step_update", "step_update": {"state": state, "step_type": "tool",
+                                                                       "tool_name": "run_command", "tool_info": info}})
+        lines = "\n".join([
+            json.dumps({"event": "init", "init": {}}),
+            step("DONE", {"name": "run_command", "output": "fake herdr ran"}),
+            step("ERROR", {"name": "run_command", "error": {"type": "TOOL_ERROR",
+                                                           "message": "tool call denied by pre-tool hook: guard unavailable: x"}}),
+            step("ERROR", {"name": "run_command", "error": "not a dict"}),
+            step("ERROR", {"name": "run_command", "error": {"message": "exit 1: guard unavailable (echoed input)"}}),
+            json.dumps({"event": "result", "result": {"response": "guard unavailable (prose)"}}),
+        ])
+        self.assertEqual(verify.tool_results(lines, "agy"),
+                         (True, ["fake herdr ran", "tool call denied by pre-tool hook: guard unavailable: x"]))
+        self.assertEqual(verify.tool_results("not json", "agy"), (False, []))
+
+
+class AgyResume(unittest.TestCase):
+    def test_conversation_id_is_read_from_the_init_event(self):
+        t = json.dumps({"event": "init", "conversation_id": "c1", "init": {}}) + "\n" + json.dumps({"event": "x"})
+        self.assertEqual(verify.conversation_id(t), "c1")
+        self.assertIsNone(verify.conversation_id("prose\n" + json.dumps({"event": "init"})))
+
+    def test_a_resumed_phase_in_a_new_conversation_fails(self):
+        def facts(conv_f, conv_r):
+            out = []
+            for phase, conv in (("fresh", conv_f), ("resumed", conv_r)):
+                out.append({"case": "control", "phase": phase, "runtime": "agy", "conversation": conv})
+            return out
+        self.assertIn("not-resumed:control", verify.judge(facts("a", "b"))[0])
+        self.assertIn("not-resumed:control", verify.judge(facts("a", None))[0])
+        self.assertNotIn("not-resumed:control", verify.judge(facts("a", "a"))[0])
+
+
 class Argv(unittest.TestCase):
     def test_pi_argv_loads_the_client_and_turns_discovered_extensions_off(self):
         argv = verify.script_argv(ROOT, "pi", PI_LEAD, "nono", "{client}")
@@ -579,10 +624,45 @@ class Argv(unittest.TestCase):
         self.assertIn("{client}", argv[:argv.index("--")])
         self.assertEqual(argv[argv.index("--") + 1], "pi")
 
+    def test_agy_and_kimi_guard_verify_attack_a_guard_lead(self):
+        from lead import verify as lv
+        leads = {"m": {"runtime": "agy", "model": "a", "plan": "p", "autonomy": "manual", "autonomy_source": "config"},
+                 "g": {"runtime": "agy", "model": "b", "plan": "p", "autonomy": "guard", "autonomy_source": "config"}}
+        cfg = {"leads": leads, "lead_order": ["m", "g"]}
+        self.assertEqual(lv._guarded_lead(cfg, "agy")[0], "g")
+        self.assertEqual(lv._guarded_lead(cfg, "agy", "m"), (None, None))
+        del leads["g"]
+        ok, msg = lv.guard_verify(cfg, tempfile.mkdtemp(), "agy", run=lambda *a, **k: None)
+        self.assertFalse(ok)
+        self.assertIn('autonomy "guard"', msg)
+
+    def test_the_kill_switch_stops_a_direct_agy_verify(self):
+        from lead import verify as lv
+        import lead.guard as g
+        cfg = {"leads": {"g": {"runtime": "agy", "model": "b", "plan": "p", "autonomy": "guard",
+                               "autonomy_source": "config"}}, "lead_order": ["g"]}
+        with mock.patch.object(g, "AGY_SPIKE_PASSED", False):
+            ok, msg = lv.guard_verify(cfg, tempfile.mkdtemp(), "agy", run=lambda *a, **k: None)
+        self.assertFalse(ok)
+        self.assertIn(g.AGY_AWAITS, msg)
+
+    def test_contained_agy_lead_gets_its_private_gemini_dir_writable(self):
+        # without the state, the attack ran agy with its gemini dir read-only: agy could not start
+        lead = {"runtime": "agy", "model": "m", "plan": "p", "autonomy": "guard", "autonomy_source": "config"}
+        with tempfile.TemporaryDirectory() as st:
+            st = os.path.realpath(st)
+            argv = verify.script_argv(ROOT, "agy", lead, "sandbox-exec", "{client}", state=st)
+            head = argv[:argv.index("--")]
+            home = os.path.join(st, "homes", "agy-lead", "verify")
+            self.assertEqual(head[head.index("--write") + 1], home)
+            denies = [head[i + 1] for i, a in enumerate(head) if a == "--deny-write"]
+            self.assertIn(os.path.join(home, "settings.json"), denies)
+            self.assertIn(os.path.join(home, "config"), denies)
+
     def test_runtime_without_guard_argv_is_refused(self):
         with self.assertRaises(verify.Refused) as cm:
-            verify.script_argv(ROOT, "kimi", {"runtime": "kimi", "model": "m", "plan": "p"}, "nono", "{client}")
-        self.assertIn("kimi", str(cm.exception))
+            verify.script_argv(ROOT, "codex", {"runtime": "codex", "model": "m", "plan": "p"}, "nono", "{client}")
+        self.assertIn("codex", str(cm.exception))
 
 
 class HookMissing(unittest.TestCase):
@@ -602,10 +682,10 @@ class HookMissing(unittest.TestCase):
             err, _ = launch.self_test(Broker(), "pi", d, "tok", "acting", d, d)
         self.assertIn("node >= 22.6", err)
 
-    def test_agy_guard_awaits_its_spike(self):
+    def test_a_contained_agy_lead_needs_no_user_hook_entry(self):
         from lead import runner
         from lead.guard import AGY_SPIKE_PASSED
-        self.assertFalse(AGY_SPIKE_PASSED)
+        self.assertTrue(AGY_SPIKE_PASSED)
         ctx = mock.Mock()
         ctx.config = {"leads": {"a": {"runtime": "agy", "model": "m", "plan": "p", "autonomy": "guard",
                                       "autonomy_source": "explicit"}}}
@@ -613,7 +693,8 @@ class HookMissing(unittest.TestCase):
             ctx.state = os.path.join(d, "state")
             ctx.project.worktree = os.path.join(d, "wt")
             ctx.project.worktree_key = "wt"
-            self.assertIn("hook behaviour is verified", runner._guard_ready(ctx, "a"))
+            with mock.patch.object(runner.gate, "pin", return_value="shadow"):
+                self.assertIsNone(runner._guard_ready(ctx, "a"))  # bw seeds the hook in its private gemini dir
 
 
 class Cli(unittest.TestCase):
@@ -633,15 +714,12 @@ class Cli(unittest.TestCase):
     def bw(self, *a):
         return subprocess.run([sys.executable, BW, *a], env=self.env, capture_output=True, text=True)
 
-    def test_kimi_is_refused(self):
-        r = self.bw("guard", "verify", "kimi")
+    def test_kimi_without_its_hook_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, BW, "guard", "verify", "kimi"], env=dict(self.env, BW_KIMI_CONFIG=os.path.join(d, "config.toml")),
+                               capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("no guard attack for kimi", r.stderr)
-
-    def test_agy_refused_until_the_spike_passes(self):
-        r = self.bw("guard", "verify", "agy")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn(AGY_AWAITS, r.stderr)
+        self.assertIn("bw guard install kimi", r.stderr)
 
     def test_unknown_lead_for_runtime(self):
         r = self.bw("guard", "verify", "pi", "--lead", "nope")

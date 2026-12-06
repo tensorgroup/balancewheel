@@ -1209,7 +1209,7 @@ class StartCase(StartBase):
         argvs = [c[0] if isinstance(c, tuple) else c for c in run.calls]
         attacked = [a for a in argvs if a and a[0].endswith(".sh")]
         self.assertTrue(attacked, run.calls)
-        self.assertFalse([a for a in attacked if "kimi" in " ".join(a)], attacked)  # kimi waits for the background
+        self.assertFalse([a for a in attacked if "kimi" in a[a.index("--") + 1:]], attacked)  # kimi waits for the background
         self.assertIn("kimi sandbox: checking in the background; the lead's session gets the result",
                       " ".join(out.split()))
         self.bg.assert_called_once()

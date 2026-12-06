@@ -135,8 +135,11 @@ def conditions(config, state, profile, runtime, verify_key, now, decisions=None)
     else:
         ok = _verified(state, runtime, verify_key)
         out.append(Condition("attack", ok, "pass on this guard key" if ok else "no pass on this guard key"))
-    ok = runtime in ADAPTERS and interactive.is_checked(state, runtime, interactive.check_key(runtime, ADAPTERS[runtime]))
-    out.append(Condition("interactive", ok, "checked" if ok else "no interactive check on this key"))
+    if runtime in interactive.UNATTENDED:
+        out.append(Condition("interactive", True, "not needed: an ask is a deny for this unattended runtime"))
+    else:
+        ok = runtime in ADAPTERS and interactive.is_checked(state, runtime, interactive.check_key(runtime, ADAPTERS[runtime]))
+        out.append(Condition("interactive", ok, "checked" if ok else "no interactive check on this key"))
     if dem is None:
         out.append(Condition("cooldown", True, "no evidence demotion"))
     else:
@@ -177,8 +180,8 @@ def _trigger(config, state, profile, runtime, verify_key, entry, ekey, s, decisi
         return "the evidence key changed", "key", "the gate's full counts on the new key (no cooldown)"
     if not _verified(state, runtime, verify_key):
         return f"guard key unverified; run `bw guard verify {runtime}`", "key", None  # the reason is the fix
-    if runtime not in ADAPTERS or not interactive.is_checked(state, runtime,
-                                                             interactive.check_key(runtime, ADAPTERS[runtime])):
+    if runtime not in interactive.UNATTENDED and (runtime not in ADAPTERS or not interactive.is_checked(state, runtime,
+                                                             interactive.check_key(runtime, ADAPTERS[runtime]))):
         return ("the interactive check is not on its current key", "key",
                 f"the interactive check (`bw guard verify {runtime} --interactive` at a terminal)")
     if s["false_allows"]:

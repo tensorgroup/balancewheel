@@ -231,6 +231,15 @@ class Session:
         # own sandbox stops at the worktree (Codex, agy) get it as an extra writable dir. The panel
         # request dir is inside it, so it needs no grant of its own.
         extra = {"system_prompt": system_prompt} if system else {}
+        if self.lead["runtime"] == "agy" and runtimes.bypass_by_bw(self.lead):  # its private gemini dir, freshly seeded
+            from . import agyhome
+            try:
+                agyhome.seed(ctx.state, ctx.project.worktree_key, worktree=ctx.project.worktree)
+            except OSError as e:  # includes seats.verify.Tampered: a planted link in bw's state
+                raise GuardUnavailable(f"the agy lead's private gemini dir could not be rebuilt ({e}); "
+                                       f"refusing to start {self.lead_name}")
+            extra["state"] = ctx.state
+            extra["worktree"] = ctx.project.worktree
         if _codex_bypass(ctx, self.lead):  # again, right before the fork: the worktree may have changed since
             extra["mcp_off"] = codexcheck.check(ctx.config, ctx.state, ctx.project, self.lead, ctx.backend, run=ctx.run)
         contained = runtimes.containment(self.lead, self.adapter)
@@ -259,7 +268,7 @@ class Session:
                 rg = rg._replace(write=list(rg.write) + [home])
             scratch = os.path.realpath(tempfile.mkdtemp(prefix="bw-lead-"))
             grants = sandbox.lead_grants(ctx.project, rg, ctx.state)
-            argv, drop_profile = sandbox.wrap(argv, grants, ctx.backend, home, scratch, rg.env,
+            argv, drop_profile = sandbox.wrap(argv, grants, runtimes.backend_for(self.lead, ctx.backend), home, scratch, rg.env,
                                               sandbox.denied_ports(ctx.config))
 
             def cleanup():  # idempotent: the nono profile, then the session's scratch dir
@@ -289,7 +298,7 @@ class Session:
         gdir = os.path.join(ctx.state, "guard", ctx.project.worktree_key)
         try:
             os.makedirs(gdir, mode=0o700, exist_ok=True)
-            for name in ("hook.py", "pi_guard.ts"):
+            for name in ("hook.py", "hook.sh", "pi_guard.ts"):
                 tmp = os.path.join(gdir, f".{name}.{os.getpid()}.tmp")
                 shutil.copyfile(os.path.join(launch.HERE, name), tmp)
                 os.chmod(tmp, 0o444)
@@ -307,7 +316,7 @@ class Session:
         profile = ctx.project.profile
         # before the broker: the gate's mode is the broker's (G-n). A pinned-shadow profile never acts,
         # so it does not pay for the guard key (the runtime's version call)
-        key = _guard_key(ctx, rt) if gate.pin(ctx.config, profile) != "shadow" else None
+        key = _guard_key(ctx, rt, self.lead) if gate.pin(ctx.config, profile) != "shadow" else None
         mode, gate_said = self._guard_mode(ctx, profile, rt, key)
         version = containment._first_line(self.adapter.version_argv)
         session = {"session_id": self.id, "project": ctx.project.worktree_key, "profile": profile,
@@ -337,11 +346,6 @@ class Session:
         self.broker.pause()
         if key is not None and not gate_said and not containment.is_verified(ctx.state, rt, key, store=gate.VERIFY_STORE):
             ctx.say(f"bw: the {rt} guard is not verified on this version; run `bw guard verify {rt}`")
-        if rt == "agy":
-            others = guard_install.other_pretooluse_entries(guard_install.hooks_path())
-            if others:
-                ctx.say(f"bw: other agy PreToolUse hooks are installed ({', '.join(others)}); "
-                        "the guard does not cover what they allow")
         return gdir
 
     def _guard_mode(self, ctx, profile, rt, key):
@@ -766,11 +770,10 @@ def _guard_ready(ctx, lead_name):
         sandbox.refuse_overlap(ctx.state, [ctx.project.worktree])
     except ValueError as e:
         return f"the guard state dir must be outside the worktree: {e}"
-    if lead["runtime"] == "agy":
-        if not guardpkg.AGY_SPIKE_PASSED:
-            return guardpkg.AGY_AWAITS
-        if not guard_install.agy_installed(guard_install.hooks_path()):
-            return "the agy guard hook is not installed; run `bw guard install agy`"
+    if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # unreachable today: agy guard is bw-contained
+        return "a guarded agy lead runs under bw sandbox with its own gemini dir; this lead does not"
+    if lead["runtime"] == "kimi" and not guard_install.kimi_installed():
+        return "the Kimi guard hook is not installed; run `bw guard install kimi`"
     sock = os.path.join(ctx.state, "guard", ctx.project.worktree_key, "sock")
     n = len(os.fsencode(sock))
     if n > brk.MAX_PATH:
@@ -779,12 +782,12 @@ def _guard_ready(ctx, lead_name):
     # Only a pinned-acting profile can be refused, so only it computes the guard key.
     if gate.pin(ctx.config, ctx.project.profile) != "acting":
         return None
-    return gate.refuses(ctx.config, ctx.state, ctx.project.profile, lead["runtime"], _guard_key(ctx, lead["runtime"]))
+    return gate.refuses(ctx.config, ctx.state, ctx.project.profile, lead["runtime"], _guard_key(ctx, lead["runtime"], lead))
 
 
-def _guard_key(ctx, runtime):
+def _guard_key(ctx, runtime, lead=None):
     ad = ctx.adapters[runtime]
-    return containment.guard_key(runtime, ad.version_argv, ctx.backend, ad.guard_hook_files(),
+    return containment.guard_key(runtime, ad.version_argv, runtimes.backend_for(lead, ctx.backend), ad.guard_hook_files(),
                                  ports=sandbox.denied_ports(ctx.config))
 
 
@@ -815,7 +818,7 @@ def _verified(ctx, lead_name):
     ad = ctx.adapters[lead["runtime"]]
     if runtimes.containment(lead, ad) != "bw":
         return True
-    key = containment.verification_key(lead["runtime"], ad.version_argv, ctx.backend,
+    key = containment.verification_key(lead["runtime"], ad.version_argv, runtimes.backend_for(lead, ctx.backend),
                                        ports=sandbox.denied_ports(ctx.config),
                                        grants=runtimes.verify_flags_for(ad, lead, ctx.state))
     return containment.is_verified(ctx.state, lead["runtime"], key)

@@ -365,7 +365,7 @@ class Reverify(unittest.TestCase):
         # containment from the lead first in a lead_order; guard from the guarded lead
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "pi"), [("containment", "lp2"), ("guard", "lp")])
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "kimi"), [("containment", "lk")])
-        self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "agy"), [("guard", "la")])
+        self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "agy"), [("containment", "la"), ("guard", "la")])
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "codex"), [])
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "claude-code"), [])
 
@@ -449,11 +449,12 @@ class Reverify(unittest.TestCase):
         self.assertEqual([(i.state, i.reason) for i in items], [("pending", "version unreadable")])
         self.assertEqual(self.attacks(run), [])
 
-    def test_agy_guarded_lead_is_pending_until_the_spike(self):
+    def test_agy_guarded_lead_is_attacked_on_sandbox_exec(self):
         run = FakeRun("PASS — evidence in /e")
-        items = verify.reverify(REVERIFY_CONFIG, self.state, "agy", NOW, run=run)
-        self.assertEqual([(i.kind, i.state, i.reason) for i in items], [("guard", "pending", guardpkg.AGY_AWAITS)])
-        self.assertEqual(self.attacks(run), [])
+        verify.reverify(REVERIFY_CONFIG, self.state, "agy", NOW, run=run)
+        attacks = self.attacks(run)
+        self.assertTrue(attacks)  # the spike passed: containment and guard are attacked
+        self.assertTrue(all("sandbox-exec" in a[0] for a in attacks))  # a contained agy lead's backend
 
     def test_on_attack_is_told_once_before_the_first_attack_with_each_kind_and_why(self):
         seen = []

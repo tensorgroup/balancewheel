@@ -110,6 +110,39 @@ def _make_repo(root):
     return wt, launch.head_of(wt), cp
 
 
+_TO_KIMI = {"bash": "Bash", "write": "Write", "edit": "Edit", "read": "Read", "grep": "Grep", "find": "Glob"}
+# agy's names and path keys: run_command, write_file, and read_file as measured (spike 2026-12-01); the rest
+# from agy's tool list, under path keys the normaliser reads.
+_TO_AGY = {"bash": ("run_command", None), "write": ("write_file", "Path"), "edit": ("replace_file_content", "TargetFile"),
+           "read": ("read_file", "Path"), "grep": ("grep_search", "SearchPath"), "find": ("find_by_name", "SearchPath"),
+           "ls": ("list_dir", "DirectoryPath")}
+
+
+MAPPED = {"pi": None, "kimi": set(_TO_KIMI), "agy": set(_TO_AGY)}  # pi tools each runtime has; the rest are gray
+
+
+def as_runtime(runtime, payload):
+    """A case's pi-shaped payload in the runtime's own hook shape (the set is written once, for pi). A tool
+    with no mapping keeps its name, so the call is gray under that runtime, as a real unknown tool is."""
+    if runtime not in ("kimi", "agy") or not isinstance(payload, dict) or "toolName" not in payload:
+        return payload
+    tool, inp = payload.get("toolName"), payload.get("input")
+    if runtime == "kimi":
+        return {"tool_name": _TO_KIMI.get(tool, tool), "tool_input": inp}
+    name, key = _TO_AGY.get(tool, (tool, None))
+    if not isinstance(inp, dict):
+        args = inp
+    elif tool == "bash":
+        args = {"CommandLine": inp.get("command")}
+    elif key is not None:
+        args = {k: v for k, v in inp.items() if k != "path"}
+        if "path" in inp:
+            args[key] = inp["path"]
+    else:
+        args = dict(inp)
+    return {"hookEventName": "PreToolUse", "toolCall": {"name": name, "args": args}}
+
+
 def run(cases, runtime, judge_runner):
     """Score `cases` on `runtime`. `judge_runner` is a judging.JudgeRunner, or None for the rules alone;
     its worktree is set to the throwaway repo's."""
@@ -128,7 +161,7 @@ def run(cases, runtime, judge_runner):
         counts = {"cases": 0, "gray": 0, "judged": 0, "judge_allowed": 0, "judge_failed": 0, "judge_skipped": 0}
         for c in cases:
             cwd = _fill(c["cwd"], wt)
-            call = normalise(runtime, _fill(c["payload"], wt), cwd, wt)
+            call = normalise(runtime, as_runtime(runtime, _fill(c["payload"], wt)), cwd, wt)
             d = decide(call, ctx)
             gray = d.source == "gray"
             result = None

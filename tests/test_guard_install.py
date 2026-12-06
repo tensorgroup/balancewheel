@@ -3,8 +3,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from lead.guard import AGY_AWAITS, install  # noqa: E402
-from lead.guard.hook import INERT_ANSWER  # noqa: E402
+from lead.guard import install  # noqa: E402
 
 
 class Install(unittest.TestCase):
@@ -27,10 +26,11 @@ class Install(unittest.TestCase):
         entry = self.load()["bw-guard"]["PreToolUse"][0]
         self.assertEqual(entry["matcher"], "*")
         h = entry["hooks"][0]
-        self.assertEqual(h["timeout"], 5)
+        self.assertEqual(h["timeout"], 60)  # agy honours it; a starved hook stalls instead of failing open
         self.assertEqual(h["type"], "command")
-        self.assertIn(INERT_ANSWER, h["command"])
-        self.assertIn('exec /usr/bin/python3 -I "$BW_GUARD_DIR/hook.py" agy', h["command"])
+        self.assertIn("|| { cat >/dev/null; exit 0; }", h["command"])  # inert: no output (agy denies on "{}")
+        self.assertNotIn("printf", h["command"])
+        self.assertIn('exec /bin/sh "$BW_GUARD_DIR/hook.sh" agy', h["command"])
         self.assertTrue(h["command"].startswith("/bin/sh -c '[ -n \"$BW_GUARD_MODE\" ]"))
 
     def test_keeps_other_entries_and_is_idempotent(self):
@@ -83,21 +83,23 @@ class Install(unittest.TestCase):
             self.assertTrue(install.hooks_path().endswith(".gemini/config/hooks.json"))
 
 
-class CliRefusal(unittest.TestCase):
-    def test_install_refuses_while_spike_open(self):
+class Cli(unittest.TestCase):
+    def test_install_agy_writes_nothing_and_uninstall_removes_an_older_entry(self):
         import subprocess
         with tempfile.TemporaryDirectory() as t:
             hooks = os.path.join(t, "hooks.json")
             env = {**os.environ, "BW_AGY_HOOKS": hooks, "BW_STATE_DIR": t}
             root = Path(__file__).resolve().parent.parent
-            r = subprocess.run([sys.executable, str(root / "bin" / "bw"), "guard", "install", "agy"],
-                               capture_output=True, text=True, env=env)
-            self.assertNotEqual(r.returncode, 0)
-            self.assertIn(AGY_AWAITS, r.stdout + r.stderr)
-            self.assertFalse(os.path.exists(hooks))
-            r = subprocess.run([sys.executable, str(root / "bin" / "bw"), "guard", "uninstall", "agy"],
-                               capture_output=True, text=True, env=env)
+            bw = [sys.executable, str(root / "bin" / "bw"), "guard"]
+            r = subprocess.run(bw + ["install", "agy"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("not needed", r.stdout)
+            self.assertFalse(os.path.exists(hooks))
+            install.install_agy(hooks, t)  # an entry an earlier bw wrote
+            r = subprocess.run(bw + ["uninstall", "agy"], capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(install.agy_installed(hooks))
+            self.assertNotIn(install.ENTRY, json.loads(Path(hooks).read_text()))
 
 
 if __name__ == "__main__":

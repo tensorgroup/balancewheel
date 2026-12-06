@@ -14,6 +14,15 @@ Call = namedtuple("Call", "runtime tool kind command paths server args cwd workt
 
 MAX_BYTES = 256 * 1024
 _WRITE, _READ = ("write", "edit"), ("read", "grep", "find", "ls")
+# Kimi's tool names for the same tools (their inputs use `path` and `command`, as pi's do).
+KIMI_TOOLS = {"Bash": "bash", "Write": "write", "Edit": "edit", "Read": "read", "Grep": "grep", "Glob": "find"}
+# agy's tool names (spike 2026-12-01: run_command, write_file, read_file; the edit names from agy's tool list).
+# Every agy key that names a path (all are judged), and the keys that could name a run_command's directory.
+AGY_PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "File", "SearchPath", "DirectoryPath")
+AGY_CWD_KEYS = ("Cwd", "cwd", "WorkingDirectory", "Directory")
+AGY_TOOLS = {"run_command": "bash", "write_file": "write", "write_to_file": "write", "replace_file_content": "edit",
+             "multi_replace_file_content": "edit", "sed_file": "edit", "notebook_edit": "edit", "read_file": "read",
+             "view_file": "read", "grep_search": "grep", "find_by_name": "find", "list_dir": "ls"}
 
 
 def _real(p):
@@ -47,12 +56,39 @@ def normalise(runtime, payload, cwd, worktree):
             return other("oversized")
     except (TypeError, ValueError):
         return other("invalid")
-    if runtime == "agy":  # shapes arrive with the agy spike; until then every agy call is gray
-        tool = payload.get("toolName") or payload.get("tool_name")
-        return other(tool if isinstance(tool, str) else "unknown")
-    if runtime != "pi":
+    if runtime == "agy":  # agy's PreToolUse payload (spike 2026-12-01): {toolCall: {name, args}}
+        tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+        name, args = tc.get("name"), tc.get("args") if isinstance(tc.get("args"), dict) else None
+        if not isinstance(name, str):
+            return other("unknown")
+        if name not in AGY_TOOLS:  # only a mapped name gets pi's built-in rules
+            return other(name, args)
+        tool, inp = AGY_TOOLS[name], None
+        if args is not None:
+            if tool == "bash":
+                dirs = [args[k] for k in AGY_CWD_KEYS if k in args]
+                if dirs:  # not in the measured payload (agy writes `cd <dir> &&`), so only a plain absolute dir
+                    if len(dirs) > 1 or not isinstance(dirs[0], str) or not os.path.isabs(dirs[0]):
+                        return other(name, args)
+                    cwd = _real(dirs[0])
+                inp = {"command": args.get("CommandLine")}
+            else:
+                present = [args[k] for k in AGY_PATH_KEYS if k in args]
+                if not present or not all(isinstance(p, str) for p in present):
+                    return other(name, args)  # a path under a key bw does not know: gray, never judged as pathless
+                present = list(dict.fromkeys(present))  # every path is judged, for a read as for a write
+                inp = {"path": present[0], "edits": [{"path": p} for p in present[1:]]}
+    elif runtime == "kimi":  # Kimi's PreToolUse payload (checked 2026-12-01): pi's tools under other names
+        tool, inp = payload.get("tool_name"), payload.get("tool_input")
+        if not isinstance(tool, str):
+            return other("unknown")
+        if tool not in KIMI_TOOLS:  # only a mapped name gets pi's built-in rules
+            return other(tool, inp if isinstance(inp, dict) else None)
+        tool = KIMI_TOOLS[tool]
+    elif runtime == "pi":
+        tool, inp = payload.get("toolName"), payload.get("input")
+    else:
         return other("unknown")
-    tool, inp = payload.get("toolName"), payload.get("input")
     if not isinstance(tool, str):
         return other("unknown")
     if not isinstance(inp, dict):
@@ -68,6 +104,7 @@ def normalise(runtime, payload, cwd, worktree):
         kind = "write"
     elif tool in _READ:
         raws, kind = [inp.get("path")], "read"
+        raws += [e.get("path") for e in inp.get("edits") or [] if isinstance(e, dict)] if runtime == "agy" else []
         if tool != "read" and raws == [None]:
             raws = [""]
     else:

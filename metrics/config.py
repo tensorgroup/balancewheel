@@ -47,7 +47,7 @@ SUPPORTED_AUTONOMY = {
     "codex": {"native", "manual", "bypass"},
     "agy": {"guard", "bypass", "manual"},
     "pi": {"guard", "bypass"},
-    "kimi": {"native", "bypass", "manual"},
+    "kimi": {"native", "bypass", "manual", "guard"},
 }
 # What a lead gets when a schema-3 file does not say.
 DEFAULT_AUTONOMY = {"claude-code": "native", "codex": "native", "agy": "guard", "pi": "guard", "kimi": "manual"}
@@ -333,6 +333,9 @@ def _validate_leads(obj, plans, version=2):
             if rt == "codex" and autonomy == "bypass":
                 bad = codex_bypass_refused(args)
                 _expect(bad is None, f"{kp}.args: {bad} is not allowed for a Codex bypass lead")
+            if rt == "agy" and autonomy in ("guard", "bypass"):  # agy's hidden flags move its dirs (lead/agyhome.py)
+                _expect(not args, f"{kp}.args: a contained agy lead takes no args; agy's flags can move the dirs "
+                                  "bw protects (--gemini_dir, --app_data_dir)")
             if autonomy == "guard":  # the self-judge check reads `model`; an args model would win at launch
                 for a in args:
                     _expect(not (a in MODEL_ARGS or a.startswith(tuple(f + "=" for f in MODEL_ARGS))),

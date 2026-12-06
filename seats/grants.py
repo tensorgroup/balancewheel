@@ -82,7 +82,7 @@ LEAD_SESSION_STORES = [".claude/projects", ".claude/sessions", ".claude/history.
 STORE_ENV_HOMES = [("CODEX_HOME", ("sessions", "history.jsonl", "session_index.jsonl")),
                    ("KIMI_CODE_HOME", ("sessions", "user-history", "session_index.jsonl", "file-history"))]
 # The keychain's services: a seat whose login is not in the keychain never asks them.
-KEYCHAIN_SERVICES = ("com.apple.SecurityServer", "com.apple.securityd", "com.apple.securityd.xpc")
+from lead.sandbox import KEYCHAIN_SERVICES  # noqa: E402  (one list for seats and leads)
 # The env a seat gets is an allowlist: these names, every LC_* name, and the adapter's env_keys.
 SEAT_ENV_ALLOW = ("PATH", "HOME", "TMPDIR", "LANG", "TERM")
 SEAT_ENV_PREFIX = "LC_"

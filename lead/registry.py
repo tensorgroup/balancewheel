@@ -66,7 +66,7 @@ def _lead_verification(state, lead, run, ports=None) -> str:
     ad = ADAPTERS.get(runtime)
     if ad is None:
         return "none"
-    which = sandbox.backend()
+    which = runtimes.backend_for(lead, sandbox.backend())
     states = []
     try:
         if runtimes.containment(lead, ad) == "bw":
