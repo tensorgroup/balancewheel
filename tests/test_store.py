@@ -1,4 +1,5 @@
 import hashlib, json, os, sys, tempfile, threading, time, unittest
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -484,10 +485,17 @@ class ReadFromHardening(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, self.dir, True)
         self.p = os.path.join(self.dir, "log.jsonl")
 
-    def test_deep_nesting_and_a_huge_integer_are_corrupt_not_an_exception(self):
-        for line in ('{"type": "x", "a": ' + "[" * 100000 + "]" * 100000 + "}", '{"type": "x", "n": ' + "9" * 5000 + "}"):
-            with open(self.p, "w") as f:
-                f.write(line + "\n")
+    def test_a_huge_integer_is_corrupt_not_an_exception(self):
+        with open(self.p, "w") as f:
+            f.write('{"type": "x", "n": ' + "9" * 5000 + "}\n")
+        self.assertEqual(store.read_from(self.p, 0).status, "corrupt")
+
+    def test_nesting_too_deep_to_parse_is_corrupt_not_an_exception(self):
+        # Python 3.14+ parses 100000-deep nesting; older ones raise RecursionError. Force the error so every
+        # version tests the catch.
+        with open(self.p, "w") as f:
+            f.write('{"type": "x", "a": [[[]]]}\n')
+        with mock.patch.object(store.json, "loads", side_effect=RecursionError("too deep")):
             self.assertEqual(store.read_from(self.p, 0).status, "corrupt")
 
     def test_one_line_longer_than_the_limit_is_corrupt(self):
