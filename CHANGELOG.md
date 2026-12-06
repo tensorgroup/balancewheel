@@ -13,6 +13,12 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (guard learned rules, part 2: rule shadow)
+
+- **Guard decision rows gain `argv_digest`** (the SHA-256 of the call's exact argument vector, computed before redaction; `null` for a call that cannot be learned) on every shell call. A row of a call that matches a learned rule gains `learned_shadow` (the rule id, while the rule is in rule shadow: the judge still decides) or, for an acting rule in an acting guard, `source: "learned"`, `decision: "allow"`, `judge_attempts: null`, and `learned_id`. Such a call gets no judge call; its reply reason is `a learned rule allows this exact call`. The broker's counts gain `learned`.
+- **`metrics/store.py` gains `read_from(path, offset)`**, the guard broker's tail read: complete lines from a byte offset, with a status (`ok`, `more`, `partial`, `corrupt`, `truncated`, `error`). The broker reads the log tail before each lift: a `forget` or another session's real stop of a rule's vector removes that rule, and a wrong mark, a corrupt line, or a truncated log stops every lift for the rest of the session.
+- **The guard code changes, so every guard key changes:** run `bw guard verify <runtime>` for each guarded runtime, and `bw guard verify pi --interactive` again at a terminal. `lead/sandbox.py` and the rules do not change, so the lead keys and the evidence keys stand.
+
 ### Added (panels read other repos: `"reads"` and `bw panel --read`)
 
 - **A panel request may name `"reads"`** (at most 4 absolute paths; each must be on the user's panel reads list). `bw panel --read DIR` (repeatable) is the user's own way, with no list entry. The panel stores each checked dir with its git common dir; `bw` checks them again before it builds the brief and at each seat launch, and passes `--read <dir>=<common dir>` to every seat it starts (round 1, stand-ins, and asks). A dir taken off the list, or one whose `.git` now names another repository, stops round 1 or fails the ask with `read dir: <reason>`. The panel record gains `"reads"` (the dirs, the home as `~`); the store keeps it.

@@ -181,6 +181,41 @@ def read_tail(path, since, cap=TAIL_CAP, chunk=TAIL_CHUNK):
     return Tail(kept, complete, None)
 
 
+READ_FROM_LIMIT = 4 * 1024 * 1024
+Read = namedtuple("Read", "events offset status")
+
+
+def read_from(path, offset, limit=READ_FROM_LIMIT):
+    """The events after byte `offset`, at most `limit` bytes, for a reader that follows a log (the guard
+    broker). `offset` in the result is after the last complete line read. `status`: ok; more (bytes past
+    `limit` remain); partial (the last line has no newline yet: a writer is mid-line, read it again
+    later); corrupt (a complete line that is not an event); truncated (the file is shorter than `offset`);
+    error (an OSError)."""
+    try:
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if size < offset:
+                return Read([], offset, "truncated")
+            f.seek(offset)
+            buf = f.read(min(limit, size - offset))
+    except FileNotFoundError:
+        return Read([], offset, "ok" if offset == 0 else "truncated")
+    except OSError:
+        return Read([], offset, "error")
+    end = buf.rfind(b"\n") + 1
+    events, pos = [], offset
+    for raw in buf[:end].split(b"\n")[:-1]:
+        if raw.strip():
+            e = _parse_line(raw)
+            if e is None:
+                return Read(events, pos, "corrupt")
+            events.append(e)
+        pos += len(raw) + 1
+    if offset + len(buf) < size:
+        return Read(events, pos, "more")
+    return Read(events, pos, "partial" if end < len(buf) else "ok")
+
+
 def locked(path):
     """Context manager: exclusive lock on <log>.lock for read-modify-append sequences (e.g. watch dedupe)."""
     import contextlib

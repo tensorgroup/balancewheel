@@ -115,6 +115,12 @@ Snapshot = namedtuple("Snapshot", "acting shadow offset")
 EMPTY = Snapshot({}, {}, 0)
 
 
+def nested_check(ctx):
+    """The rules' own nested-repo test for `ctx`, without an edit to rules.py (its hash is the rules version)."""
+    from .rules import _Env
+    return _Env(ctx).nested
+
+
 def within_judge_limits(call, worktree, home, rule):
     """True when the judge would take this call (no secret, inside its input limit), so a respelling of a
     learned vector cannot be lifted where the judge refuses the text."""
@@ -289,8 +295,12 @@ def _as_loaded(loaded):
     return {"decisions": list(loaded), "marks": [], "rules": []}
 
 
-def _digest(argv):
+def argv_digest_of(argv):
+    """argv_digest's hash for a vector already split."""
     return hashlib.sha256(json.dumps(list(argv)).encode()).hexdigest()
+
+
+_digest = argv_digest_of
 
 
 def _closed(loaded, current_keys):

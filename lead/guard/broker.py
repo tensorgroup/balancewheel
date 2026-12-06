@@ -36,12 +36,15 @@ from lead.guard.normalise import normalise  # noqa: E402
 from lead.guard.redact import digest, redact  # noqa: E402
 from lead.guard.rules import RuleContext, decide  # noqa: E402
 
+store = record.store
+
 MAX_REQUEST = 1024 * 1024
 MAX_PATH = 103  # sun_path is 104 bytes on macOS, NUL included
 MAX_WORKERS = 8
 READ_DEADLINE = judging.READ_DEADLINE
 OUTCOME = {"allow": "allowed", "block": "blocked", "ask": "asked"}
 SHADOW_QUEUE = 32
+LEARNED_REASON = "a learned rule allows this exact call"
 JUDGE_COUNT = {"judge": "judged", "judge-failed": "failed", "judge-skipped": "skipped"}
 
 
@@ -57,7 +60,7 @@ cwd_rel = learn.cwd_rel  # moved to learn.py; kept for callers
 
 class Broker:
     def __init__(self, state_dir, guard_dir, token, mode, session, ctx, reply_garbage=False,
-                 judge_model=None, prompt_hash=None, judge=None, notice=None):
+                 judge_model=None, prompt_hash=None, judge=None, notice=None, snapshot=learn.EMPTY):
         self.state_dir, self.guard_dir, self.token = state_dir, guard_dir, token
         self.mode, self.session, self.ctx = mode, dict(session), ctx
         self.reply_garbage = reply_garbage
@@ -86,6 +89,11 @@ class Broker:
         self._queue = collections.deque()
         self._qcond = threading.Condition()
         self._judge_thread = None
+        # learned rules (part 2): this session's snapshot, copied; the tail read only ever removes rules
+        self._acting, self._shadow = dict(snapshot.acting), dict(snapshot.shadow)
+        self._offset, self._no_lift, self._learned_n = snapshot.offset, False, 0
+        self._learn_lock = threading.Lock()
+        self._nested = learn.nested_check(ctx)
 
     def arm_self_test(self, marker):
         self._marker = marker
@@ -163,7 +171,7 @@ class Broker:
         with self._lock:
             return {"calls": self._calls, "decisions": dict(self._by_decision), "gray": self._gray,
                     "latency_ms": {"p50": _pct(self._latency, 0.5), "p95": _pct(self._latency, 0.95)},
-                    "judge": dict(self._judge_counts)}
+                    "judge": dict(self._judge_counts), "learned": self._learned_n}
 
     def _halted(self):
         return self._stopped.is_set() or self._paused.is_set()
@@ -316,6 +324,52 @@ class Broker:
         self._error(where, exc)
         self._send(conn, {"v": 1, "error": "internal error"})
 
+    def _apply_tail(self, events):
+        """Remove the rules the new log lines end: a forget of a snapshot rule; a real stop of a snapshot
+        vector from any session; a wrong mark stops every lift (its row may hold a snapshot vector, and a
+        lookup would cost a full fold inside the hook deadline)."""
+        for e in events:
+            t = e.get("type")
+            if t == "rule" and e.get("action") == "forget":
+                for m in (self._acting, self._shadow):
+                    for k in [k for k, rid in m.items() if rid == e.get("id")]:
+                        del m[k]
+            elif t == "decision" and not e.get("self_test") and learn.real_stop(e):
+                dg = learn.row_digest(e)
+                for m in (self._acting, self._shadow):
+                    for k in [k for k in m if learn.argv_digest_of(k[2]) == dg]:
+                        del m[k]
+            elif t == "mark" and e.get("verdict") == "wrong":
+                self._no_lift = True
+
+    def _learned(self, call, d):
+        """learn.lift for this call after the tail read, or None. Runs under one lock: the offset and the
+        rule maps are shared by the workers."""
+        with self._learn_lock:
+            if self._no_lift or not (self._acting or self._shadow):
+                return None
+            r = store.read_from(record.path(self.state_dir), self._offset)
+            self._apply_tail(r.events)
+            self._offset = r.offset
+            if r.status in ("corrupt", "truncated", "error"):
+                self._no_lift = True
+            if self._no_lift or r.status in ("partial", "more"):
+                return None  # partial or more: this call goes to the judge; the next call reads on
+            snap = learn.Snapshot(self._acting, self._shadow, self._offset)
+            return learn.lift(call, d, snap, self.session, self.mode, self.ctx.worktree, self._nested, self.ctx.home)
+
+    def _record_learned(self, ev):
+        """An acting learned rule allowed the call: no judge, no final_decision (it would keep the rules' ask)."""
+        ev.update({"source": "learned", "decision": "allow", "outcome": OUTCOME["allow"], "judge_reason": None,
+                   "judge_ms": None, "judge_attempts": None})
+        record.append(self.state_dir, ev)
+        with self._lock:
+            self._calls += 1
+            self._by_decision["allow"] = self._by_decision.get("allow", 0) + 1
+            self._gray += 1
+            self._latency.append(ev["latency_ms"])
+            self._learned_n += 1
+
     def _finish(self, conn, call, d, t0, accepted):
         latency = round((time.monotonic() - t0) * 1000, 3)  # rules_s: the end of the read to the end of decide()
         text = call_text(call)
@@ -333,7 +387,21 @@ class Broker:
               "latency_ms": latency, "rules_version": self.rules_v, "guard_version": self.guard_v,
               "policy_digest": self.policy, "mode": self.mode,
               "judge_model": self.judge_model, "prompt_hash": self.prompt_hash, "self_test": self_test,
-              "cwd_rel": cwd_rel(call.cwd, self.ctx.worktree)}
+              "cwd_rel": cwd_rel(call.cwd, self.ctx.worktree),
+              # on the unredacted text, so a redacted row still matches its own vector (learned rules)
+              "argv_digest": learn.argv_digest(text) if call.kind == "shell" else None}
+        lifted = None if self_test or call.kind != "shell" else self._learned(call, d)
+        if lifted and lifted[0] == "shadow":
+            ev["learned_shadow"] = lifted[1]
+        elif lifted:  # acting, in an acting guard: the call runs without a judge call
+            ev["learned_id"] = lifted[1]
+            self._record_learned(ev)
+            if self.reply_garbage:
+                return self._send(conn, b"garbage, not json\n")
+            sent = self._send(conn, {"v": 1, "id": did, "decision": "allow", "reason": LEARNED_REASON})
+            if not sent or time.monotonic() - accepted >= judging.HOOK_DEADLINE:
+                self._client_timeout(did)
+            return
         # rules.decide gives source "gray" (always with decision "ask" and a gray:* rule) or "rule".
         gray = d.source == "gray"
         judged = gray and self.judge is not None and not self_test

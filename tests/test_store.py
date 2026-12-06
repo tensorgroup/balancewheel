@@ -383,3 +383,47 @@ class FoundByRandomizedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadFrom(unittest.TestCase):
+    """store.read_from: the guard broker's tail read (learned rules, part 2)."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        self.p = os.path.join(self.dir, "log.jsonl")
+
+    def write(self, data):
+        with open(self.p, "ab") as f:
+            f.write(data)
+
+    def test_statuses(self):
+        r = store.read_from(self.p, 0)
+        self.assertEqual((r.events, r.offset, r.status), ([], 0, "ok"))  # no file yet
+        self.assertEqual(store.read_from(self.p, 5).status, "truncated")
+        self.write(b'{"type": "a"}\n{"type": "b"}\n')
+        r = store.read_from(self.p, 0)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["a", "b"], 28, "ok"))
+        r = store.read_from(self.p, 14)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["b"], 28, "ok"))
+        self.write(b'{"type": "c"')
+        r = store.read_from(self.p, 28)
+        self.assertEqual((r.events, r.offset, r.status), ([], 28, "partial"))
+        self.write(b'}\n')
+        r = store.read_from(self.p, 28)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["c"], 42, "ok"))
+        self.assertEqual(store.read_from(self.p, 99).status, "truncated")
+
+    def test_corrupt_and_more(self):
+        self.write(b'{"type": "a"}\nnot json\n{"type": "b"}\n')
+        r = store.read_from(self.p, 0)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["a"], 14, "corrupt"))
+        self.write(b"\n")  # a blank line is not corrupt
+        self.assertEqual(store.read_from(self.p, 23).status, "ok")
+        r = store.read_from(self.p, 0, limit=20)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["a"], 14, "more"))
+
+    def test_an_os_error(self):
+        os.mkdir(self.p)
+        self.assertEqual(store.read_from(self.p, 0).status, "error")
