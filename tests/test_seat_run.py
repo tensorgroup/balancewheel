@@ -738,6 +738,8 @@ class SeatRun(unittest.TestCase):
         self.assertEqual(spy.call_args.kwargs["installs"], ["codex"])
         self.assertEqual(adapters.CODEX.installs, ["codex"])
         self.assertEqual([n for n, a in adapters.SEAT_ADAPTERS.items() if a.installs], ["codex"])
+        self.assertEqual(spy.call_args.kwargs["tool_dirs"], adapters.CODEX.tool_dirs)
+        self.assertEqual([n for n, a in adapters.SEAT_ADAPTERS.items() if a.tool_dirs], ["pi"])
 
     def test_control_argv_trusts_project_files_for_pi(self):
         # pi -p loads no project-local file unless trusted: without the ignore flags alone, the control

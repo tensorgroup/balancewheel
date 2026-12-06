@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Fixed (pi seats on pi's own installer)
+
+- **A pi seat starts again when pi comes from pi's own installer (pi 1.7 and later).** That install links `~/.local/bin/pi` to a launcher in `~/.pi/agent/bin`, which runs a release under `~/.pi/agent/install`. bw does not let a seat read `~/.pi/agent`, because it holds pi's login and the lead's sessions. So the seat could not read the launcher, and every run failed with `Operation not permitted`. A seat adapter can now name home-relative tool dirs (`tool_dirs`). The pi adapter names `.pi/agent/bin` and `.pi/agent/install`, and bw drops a dir that holds a secret or a session store. This changes every seat key: run `bw seat verify --changed`.
+
 ### Fixed (guard state files)
 
 - **No lead can write bw's guard state files or their locks, also when the state dir lies inside a write grant** (a custom `state_dir` in a git common dir). `lead_grants` adds a last literal write deny on each guard file and its `.lock`. Before, only the read was denied there, so a lead could append a decision or a mark to `guard.jsonl`, or put a FIFO where bw takes a lock. bw's atomic JSON writer now makes its temp file with `mkstemp` (a random name, created exclusively), so a link planted at the old guessable name `<file>.<pid>.tmp` is never followed. This changes every lead's sandbox key: containment passes reset.

@@ -164,7 +164,7 @@ def _contained(config, state, seat, project, home, scratch, argv):
     env.update(adapter.home_env(home))
     seat_grants = grants.seat_grants(project, home, rg, state, scratch,
                                       credentials=[p for p, _, refreshes in adapter.credentials() if refreshes],
-                                      installs=adapter.installs, keychain=adapter.keychain,
+                                      installs=adapter.installs, keychain=adapter.keychain, tool_dirs=adapter.tool_dirs,
                                       deny_read=_extra_deny_reads(), attack_run=_attack_run(state, seat, time.time()))
     full, cleanup = sandbox.wrap(argv, seat_grants, backend, home_dir, scratch, {}, sandbox.denied_ports(config),
                                  allow_cwd=False)

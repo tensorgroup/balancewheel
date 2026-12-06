@@ -23,9 +23,9 @@ from seats import kimiconf, login, seed
 SeatAdapter = namedtuple("SeatAdapter",
     "argv resume_argv session_id usage_limit usage answer errors grants home_env credentials "
     "hook_files project_code inner_sandbox backend version_argv prompt_via ignore_flags env_keys tool_results "
-    "control_flags installs home_argv keychain seed_files seed_names own_login")
-# control_flags, installs, home_argv, keychain, seed_files, seed_names, own_login
-SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda seat, state, name: {}, (), False)
+    "control_flags installs home_argv keychain seed_files seed_names own_login tool_dirs")
+# control_flags, installs, home_argv, keychain, seed_files, seed_names, own_login, tool_dirs
+SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda seat, state, name: {}, (), False, ())
 # project_code(target, argv=()): the hostile project files present that `argv` would load. A file the
 # argv's ignore flags neutralize is not reported (ruling H-ignore); with no argv, every present file
 # is reported (fail closed).
@@ -35,6 +35,9 @@ SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda 
 # CLI that loads no project file by default without them (pi trusts project files only with --approve).
 # installs: commands whose install the seat reads, read only (seats.grants.seat_grants(..., installs=...)),
 # for a CLI linked into PATH from a package dir under the home that nono would deny (codex standalone).
+# tool_dirs: home-relative dirs the seat reads, read only, for a CLI whose install root also holds its
+# login or sessions, so `installs` refuses the root (pi's managed install: ~/.pi/agent holds auth.json and
+# sessions/; the launcher in bin/ runs a release under install/). Each one is checked like an install root.
 # home_argv(seat_home): flags bw puts right after the command name, for a CLI whose config dir moves by
 # a flag only (agy's --gemini_dir). keychain: the login lives in the macOS keychain, so the seat sandbox
 # leaves the keychain services reachable (seats.grants.ipc_denies).
@@ -622,6 +625,9 @@ PI = SeatAdapter(
     # pi -p loads no project-local file unless trusted (pi 1.6.0): checked 2026-11-23, the extension
     # loaded with --approve and did not load with neither flag.
     control_flags=["--approve"],
+    # pi >= 1.7 installs as ~/.local/bin/pi -> ~/.pi/agent/bin/pi, a launcher that runs
+    # ~/.pi/agent/install/releases/<version>; the seat reads those two dirs, never ~/.pi/agent itself.
+    tool_dirs=[".pi/agent/bin", ".pi/agent/install"],
 )
 
 

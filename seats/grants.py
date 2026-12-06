@@ -190,6 +190,24 @@ def _install_reads(cmds, user_home, forbidden):
     return out
 
 
+def _dir_reads(rels, user_home, forbidden):
+    """Each home-relative dir in `rels` that exists, as a real path, plus its link node when it is a
+    symlink. A dir that `_tool_read_ok` refuses, or that holds a secret path, is dropped."""
+    out = []
+    secrets = secret_paths(user_home)
+    for rel in rels:
+        given = os.path.join(user_home, rel)
+        if not os.path.isdir(given):
+            continue
+        real = _real(given)
+        if not _tool_read_ok(real, user_home, forbidden) or any(_inside(s, [real]) for s in secrets):
+            continue
+        out.append(real)
+        if os.path.islink(given):
+            out.append(check_path(os.path.abspath(given)))
+    return out
+
+
 def _regular_file(f):
     given = os.path.abspath(os.path.expanduser(f))
     if os.path.islink(given) or not os.path.isfile(given):
@@ -245,7 +263,7 @@ def ipc_denies(user_home, keychain=False):
 
 
 def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_files=(), credentials=(), installs=(),
-                keychain=False, deny_read=(), attack_run=None):
+                keychain=False, tool_dirs=(), deny_read=(), attack_run=None):
     """Ordered write rules and read grants for a review seat on `target` (a lead.projects.Project).
     The seat writes only its own home (minus the runtime's code-loading names) and the credential
     files it refreshes. It reads the target, its git dir, and the user's global git config, and nothing
@@ -255,6 +273,8 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
     Pass only the adapter's declared credentials here, never a generic write file.
     `installs`: the commands whose install a seat reads, read only, as tool reads (`_install_reads`):
     a CLI linked into PATH from a package dir under the home cannot start when nono denies that dir.
+    `tool_dirs`: home-relative dirs read only as tool reads (`_dir_reads`), for an install whose root
+    `_install_reads` refuses because it also holds a login or sessions (pi's managed install).
     `keychain`: the runtime's login lives in the keychain (agy), so the keychain stays reachable.
     `deny_read`: more paths the seat never reads (the attack passes the production state dir).
     `attack_run`: the attack run dir whose token this run holds (`seats.run` checks the token), or
@@ -321,6 +341,7 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
     forbidden_reads = bw_paths + [home] + writes + stores
     tools = _toolchain_reads(user_home, forbidden_reads)
     tools += [p for p in _install_reads(installs, user_home, forbidden_reads) if p not in tools]
+    tools += [p for p in _dir_reads(tool_dirs, user_home, forbidden_reads) if p not in tools]
     # A credential inside a secret dir is read again after the secret deny.
     own = [home] + writes + creds
     return Grants(rules, reads, denied, [home, own_scratch] + creds, tools,

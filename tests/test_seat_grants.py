@@ -6,7 +6,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from lead import sandbox  # noqa: E402
 from lead.projects import resolve_project  # noqa: E402
-from seats import grants  # noqa: E402
+from seats import adapters, grants  # noqa: E402
 
 GITENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
@@ -135,6 +135,32 @@ class SeatGrants(unittest.TestCase):
             g = self.grants(installs=["codex", "plain", "absent"])
         self.assertFalse([p for p in g.tool_read if p.startswith(str(fake_home / ".codex"))])
         self.assertEqual(sorted(g.tool_read), [str(fake_home / ".local/bin")])  # the toolchain dir only
+
+    def test_tool_dirs_read_the_pi_managed_install_and_never_its_root(self):
+        # pi >= 1.7: ~/.local/bin/pi -> ~/.pi/agent/bin/pi, a launcher that runs a release under
+        # ~/.pi/agent/install. ~/.pi/agent also holds auth.json and sessions/, so the root stays unread.
+        fake_home = self.root / "user"
+        agent = fake_home / ".pi" / "agent"
+        for d in ("bin", "install/releases/9.9.9", "sessions"):
+            (agent / d).mkdir(parents=True)
+        (agent / "auth.json").write_text("{}")
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}):
+            g = self.grants(tool_dirs=adapters.PI.tool_dirs + [".absent"])
+        self.assertIn(str(agent / "bin"), g.tool_read)
+        self.assertIn(str(agent / "install"), g.tool_read)
+        self.assertNotIn(str(agent), g.tool_read)
+        self.assertIn(str(agent / "sessions"), g.deny_read)
+        self.assertNotIn(str(agent / "install"), g.read)  # a tool read never lifts a secret deny
+
+    def test_a_tool_dir_holding_a_secret_or_a_store_is_dropped(self):
+        fake_home = self.root / "user"
+        agent = fake_home / ".pi" / "agent"
+        (agent / "sessions").mkdir(parents=True)
+        (agent / "auth.json").write_text("{}")
+        (fake_home / ".ssh" / "keys").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}):
+            g = self.grants(tool_dirs=[".pi/agent", ".pi", ".ssh/keys", ".ssh"])
+        self.assertFalse([p for p in g.tool_read if p.startswith((str(fake_home / ".pi"), str(fake_home / ".ssh")))])
 
     def test_cargo_registry_tokens_are_secrets(self):
         self.assertIn(".cargo/credentials", grants.SEAT_SECRET_READS)
