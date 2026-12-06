@@ -46,7 +46,7 @@ import uuid
 
 from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod
 from .handoff import build_handoff, checkpoint_dir, open_panels_section, protocol_text, split_prompt, write_first_prompt
-from .guard import broker as brk, gate, install as guard_install, judge_model, judging, launch
+from .guard import broker as brk, gate, install as guard_install, judge_model, judging, launch, trust as guard_trust
 from .guard.launch import GuardUnavailable
 from .guard.review import safe
 from .locks import RuntimeLock
@@ -801,22 +801,9 @@ def _guard_ready(ctx, lead_name):
     lead = ctx.config["leads"][lead_name]
     if not _guarded(lead):
         return None
-    try:
-        sandbox.refuse_overlap(ctx.state, [ctx.project.worktree])
-    except ValueError as e:
-        return f"the guard state dir must be outside the worktree: {e}"
-    # The git common dir is a write grant too. With the state dir inside it, the lead could change the guard
-    # clients it runs on every call, a temp file before bw renames it, or a lock (the sandbox denies only
-    # named files there). So a guarded lead does not start in that layout.
-    common = getattr(ctx.project, "common_dir", None)
-    try:
-        sandbox.refuse_overlap(ctx.state, [common] if isinstance(common, str) and common else [])
-    except ValueError as e:
-        return f"the guard state dir must be outside the git common dir, a lead write grant: {e}"
-    linked = sandbox.linked_guard_files(ctx.state)
-    if linked:
-        return ("a guard state file has another name (a hard or symbolic link), so a lead may have written it: "
-                + ", ".join(linked))
+    why = guard_trust.layout_problem(ctx.state, ctx.project)
+    if why:
+        return why
     if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # unreachable today: agy guard is bw-contained
         return "a guarded agy lead runs under bw sandbox with its own gemini dir; this lead does not"
     if lead["runtime"] == "kimi" and not guard_install.kimi_installed():

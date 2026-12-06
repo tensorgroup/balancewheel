@@ -580,3 +580,65 @@ class CandidatesPart2(unittest.TestCase):
                 continue  # a wrong mark also vetoes the vector for good
             self.log.row(session="s5", mark="right")
             self.assertEqual(self.suggested(), [ARGV], close)
+
+
+class AcceptAndForget(unittest.TestCase):
+    """learn.accept_check, write_rule, and forget (guard learned rules, part 2)."""
+
+    def setUp(self):
+        self.log = Log(self)
+        for s in ("s1", "s1", "s2"):
+            self.log.row(session=s, mark="right")
+
+    def cand(self):
+        (c,) = learn.candidates(self.log.loaded(), {KEY})["suggest"]
+        return c
+
+    def test_accept_and_reject_write_one_event(self):
+        ev, why = learn.write_rule(self.log.state, "accept", self.cand(), frozenset(), 1700000000)
+        self.assertIsNone(why)
+        self.assertEqual((ev["action"], ev["argv"], ev["key"], ev["project"], ev["cwd_rel"], len(ev["evidence"])),
+                         ("accept", list(ARGV), list(KEY[:2]), "app", ".", 3))
+        self.assertEqual(record.load(self.log.state)["rules"][0]["id"], ev["id"])
+        self.assertEqual(self.log.state_of(ev["id"]), "shadow")
+        log2 = Log(self)
+        for s in ("s1", "s1", "s2"):
+            log2.row(session=s, mark="right")
+        (c,) = learn.candidates(log2.loaded(), {KEY})["suggest"]
+        ev, why = learn.write_rule(log2.state, "reject", c, frozenset(), 1)
+        self.assertEqual(ev["action"], "reject")
+        self.assertEqual(learn.candidates(log2.loaded(), {KEY})["suggest"], [])
+
+    def test_a_stop_after_the_listing_refuses_the_accept(self):
+        c = self.cand()
+        self.log.row(session="s9", source="judge", decision="ask")  # lands before the accept is written
+        ev, why = learn.write_rule(self.log.state, "accept", c, frozenset(), 1)
+        self.assertIsNone(ev)
+        self.assertIn("no longer holds", why)
+        self.assertEqual(record.load(self.log.state)["rules"], [])
+
+    def test_the_accept_check(self):
+        c = self.cand()
+        self.assertIsNone(learn.accept_check(self.log.loaded(), c, frozenset()))
+        self.assertIn("eval call", learn.accept_check(self.log.loaded(), c, frozenset({ARGV})))
+        legacy = Log(self)
+        for s in ("s1", "s1", "s2"):
+            legacy.row(session=s, mark="right")
+        legacy.row(call="tool KEY=[REDACTED]", source="rule", decision="block", argv_digest=None)
+        r = record.load(legacy.state)
+        del r["decisions"][-1]["argv_digest"]  # a row from before the digest
+        self.assertIn("redacted row", learn.accept_check(r, c, frozenset()))
+        ev, _ = learn.write_rule(self.log.state, "accept", c, frozenset(), 1)
+        self.assertIn("already live", learn.accept_check(self.log.loaded(), c, frozenset()))
+        stopped = self.log.loaded()
+        stopped["rules"] = []
+        stopped["decisions"].append(dict(stopped["decisions"][0], id="zz", source="rule", decision="ask"))
+        self.assertIn("stopped or marked wrong", learn.accept_check(stopped, c, frozenset()))
+
+    def test_forget(self):
+        ev, _ = learn.write_rule(self.log.state, "accept", self.cand(), frozenset(), 1)
+        self.assertEqual(learn.forget(self.log.state, "ffffffffffff", 2), (None, "no learned rule ffffffffffff"))
+        got, why = learn.forget(self.log.state, ev["id"], 2)
+        self.assertEqual((got["action"], got["id"], why), ("forget", ev["id"], None))
+        self.assertEqual(self.log.state_of(ev["id"]), "forgotten")
+        self.assertIn("already forgotten", learn.forget(self.log.state, ev["id"], 3)[1])

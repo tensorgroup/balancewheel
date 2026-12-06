@@ -75,11 +75,13 @@
   bw guard verify <runtime> --interactive [--lead <lead>]
                                                   answer two real approval prompts (No, then Yes) at a terminal
   bw guard review [--profile P] [--recent 20] [--sample 5] [--list]
-                                                  audit stops and sampled allows, one evidence key at a time
+                                                  audit stops and sampled allows, one evidence key at a time;
+                                                  then accept or reject suggested learned rules (in a worktree)
   bw guard review --remark <decision-id>          mark a marked decision again (correct a wrong mark)
   bw guard eval [--runtime pi] [--json]           replay a synthetic set of calls through the rules and the judge;
                                                   exit 0 pass, 1 fail, 75 incomplete
   bw guard learned --candidates                   read-only: the exact calls marks would suggest as learned rules
+  bw guard forget <rule-id>                       remove a learned rule (shadow or acting)
 """
 import argparse
 import errno
@@ -599,7 +601,23 @@ def cmd_guard(a, config, state):
     if a.sub == "review" and a.remark:
         return guard_review.remark(state, a.remark)
     if a.sub == "review":
-        return guard_review.run(state, profile=a.profile, recent=a.recent, sample=a.sample, list_only=a.list)
+        outcome = {}
+        rc = guard_review.run(state, profile=a.profile, recent=a.recent, sample=a.sample, list_only=a.list,
+                              outcome=outcome)
+        if rc == 0 and not a.list and not outcome.get("quit") and outcome.get("key"):
+            try:
+                project = resolve_project(os.getcwd(), config)
+            except (ValueError, OSError):
+                project = None
+            return guard_review.suggest(state, config, project, outcome["key"])
+        return rc
+    if a.sub == "forget":
+        ev, why = guard_learn.forget(state, a.rule_id, time.time())
+        if ev is None:
+            print(safe(f"bw: {why}"), file=sys.stderr)
+            return 2
+        print(f"bw: forgot learned rule {a.rule_id}")
+        return 0
     if a.sub == "eval":
         return guard_eval.cli(config, state, a.runtime, as_json=a.json)
     if a.sub == "learned":
@@ -755,6 +773,7 @@ def main(argv=None):
     ev = gds.add_parser("eval"); ev.add_argument("--runtime", choices=["pi", "agy", "kimi"], default="pi")
     ev.add_argument("--json", action="store_true")
     lr = gds.add_parser("learned"); lr.add_argument("--candidates", action="store_true")
+    fg = gds.add_parser("forget"); fg.add_argument("rule_id", metavar="RULE_ID")
     tr = sub.add_parser("triage"); trs = tr.add_subparsers(dest="sub", required=True)
     for name in ("install", "uninstall"):
         trs.add_parser(name).add_argument("runtime", choices=["claude"])
@@ -797,7 +816,7 @@ def _dispatch(a):
         return cmd_setup(a)
     if a.cmd == "triage":  # touches only Claude Code's settings file, so it needs no config
         return cmd_triage(a)
-    if a.cmd == "guard" and a.sub not in ("review", "verify", "eval", "learned"):  # touches only the hooks file, so it needs no config
+    if a.cmd == "guard" and a.sub not in ("review", "verify", "eval", "learned", "forget"):  # touches only the hooks file, so it needs no config
         return cmd_guard(a, None, None)
     try:
         config = load_config()

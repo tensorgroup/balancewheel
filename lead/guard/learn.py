@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 from collections import Counter, defaultdict, namedtuple
 
@@ -364,6 +365,82 @@ def candidates(loaded, current_keys):
                 clusters[(len(a), i, a[:i] + a[i + 1:])].add(a)
         near += [{"key": k, "project": p, "cwd_rel": c, "argvs": sorted(v)} for v in clusters.values() if len(v) >= 2]
     return {"suggest": suggest, "near": near, "refused": dict(refused)}
+
+
+def _same(s, cand):
+    return (tuple(s["key"]), s["project"], s["cwd_rel"], tuple(s["argv"])) == \
+        (tuple(cand["key"]), cand["project"], cand["cwd_rel"], tuple(cand["argv"]))
+
+
+def accept_check(loaded, cand, eval_vecs):
+    """Why an accept of candidate `cand` (a candidates() suggestion) is refused, else None (the design's
+    "The accept check"): a live rule for the same call, an eval call that must stop with this vector, or
+    any logged decision, under any key, with this vector (or a redacted row from before the vector digest)
+    that a verdict stopped or a mark called wrong."""
+    argv = tuple(cand["argv"])
+    for st in fold(loaded, cand["key"]).values():
+        if st.state in ("shadow", "acting") and (st.project, st.cwd_rel, st.argv) == (cand["project"], cand["cwd_rel"], argv):
+            return f"rule {st.id} for this call is already live"
+    if argv in eval_vecs:
+        return "an eval call that must not be allowed has this exact vector"
+    dg = argv_digest_of(argv)
+    for d in review.real(_as_loaded(loaded)["decisions"]):
+        rd = row_digest(d)
+        if rd in (dg, REDACTED_ROW) and (real_stop(d) or (d.get("mark") or {}).get("verdict") == "wrong"):
+            what = "a redacted row" if rd == REDACTED_ROW else "this call"
+            return f"{what} was stopped or marked wrong (decision {d.get('id')})"
+    return None
+
+
+def _rule_event(action, rid, argv, project, cwd_rel, key, evidence, now):
+    return {"type": "rule", "v": 1, "id": rid, "action": action, "argv": list(argv), "project": project,
+            "cwd_rel": cwd_rel, "key": list(key[:2]), "evidence": list(evidence), "ts": float(now)}
+
+
+def write_rule(state, action, cand, eval_vecs, now):
+    """Append an accept or a reject of suggestion `cand` under the log's append lock: the log is read again
+    there, the suggestion must still hold, and an accept must pass accept_check, so no stop or wrong mark
+    can land between the check and the write. Returns (event, None) or (None, why)."""
+    why = []
+
+    def check(events, warnings, size, whole):
+        loaded = record.fold_events(events, warnings)
+        if not whole:
+            why.append("the guard log ends in a cut line")
+            return None
+        fresh = [s for s in candidates(loaded, {tuple(cand["key"])})["suggest"] if _same(s, cand)]
+        if not fresh:
+            why.append("the suggestion no longer holds (new evidence or a stop since it was listed)")
+            return None
+        if action == "accept":
+            w = accept_check(loaded, cand, eval_vecs)
+            if w:
+                why.append(w)
+                return None
+        return _rule_event(action, secrets.token_hex(6), cand["argv"], cand["project"], cand["cwd_rel"],
+                           cand["key"], fresh[0]["ids"], now)
+    ev = record.append_checked(state, check)
+    return ev, (why[0] if why else None)
+
+
+def forget(state, rid, now):
+    """Append a forget of live rule `rid` (the event carries the accept's id). Returns (event, None) or
+    (None, why)."""
+    why = []
+
+    def check(events, warnings, size, whole):
+        loaded = record.fold_events(events, warnings)
+        acc = next((r for r in loaded["rules"] if r["action"] == "accept" and r["id"] == rid), None)
+        if acc is None:
+            why.append(f"no learned rule {rid}")
+            return None
+        st = fold(loaded, tuple(acc["key"]) + (None,) * 4)[rid]
+        if st.state not in ("shadow", "acting"):
+            why.append(f"rule {rid} is already {st.state}")
+            return None
+        return _rule_event("forget", rid, acc["argv"], acc["project"], acc["cwd_rel"], acc["key"], [], now)
+    ev = record.append_checked(state, check)
+    return ev, (why[0] if why else None)
 
 
 def _argv_text(argv):

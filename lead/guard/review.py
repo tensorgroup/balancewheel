@@ -283,8 +283,10 @@ def remark(state_dir, decision_id, stdin=None, out=None):
 
 
 def run(state_dir, profile=None, recent=20, sample=5, list_only=False, stdin=None, out=None, rng=None,
-        items=None, key=None):
-    """`items` (with `key`) reviews exactly those decisions under that evidence key: the start offer."""
+        items=None, key=None, outcome=None):
+    """`items` (with `key`) reviews exactly those decisions under that evidence key: the start offer.
+    `outcome` (a dict), when given, gets the reviewed `key` and `quit` (True when the user answered q)."""
+    outcome = {} if outcome is None else outcome
     stdin, out = stdin or sys.stdin, out or sys.stdout
     rng = rng or random.SystemRandom()
     loaded = record.load(state_dir)
@@ -297,6 +299,7 @@ def run(state_dir, profile=None, recent=20, sample=5, list_only=False, stdin=Non
     if key is None:
         print("bw: no guard decisions to review" + (f" for profile {profile}" if profile else ""), file=out)
         return 0
+    outcome["key"] = key
     print(safe(f"reviewing {key_label(key)}"), file=out)
     if items is None:
         from lead.guard import learn  # lazy: learn imports this module
@@ -308,6 +311,7 @@ def run(state_dir, profile=None, recent=20, sample=5, list_only=False, stdin=Non
         ans = _ask(stdin, out)
         print("", file=out)
         if ans == "q":
+            outcome["quit"] = True
             break
         if ans in ("r", "w"):
             m = {"type": "mark", "decision_id": d["id"], "verdict": "right" if ans == "r" else "wrong",
@@ -318,6 +322,80 @@ def run(state_dir, profile=None, recent=20, sample=5, list_only=False, stdin=Non
     if not items:
         print("nothing unmarked to review", file=out)
     print_summary(record.load(state_dir)["decisions"], key, out)
+    return 0
+
+
+RULE_ANSWERS = {"a": "a", "accept": "a", "r": "r", "reject": "r", "s": "s", "skip": "s", "q": "q", "quit": "q"}
+
+
+def _ask_rule(stdin, out):
+    while True:
+        print("[a]ccept / [r]eject / [s]kip / [q]uit: ", end="", file=out, flush=True)
+        line = stdin.readline()
+        if line == "":
+            return "q"
+        ans = RULE_ANSWERS.get(line.strip().lower())
+        if ans:
+            return ans
+        print("", file=out)
+
+
+def _quoted(argv):
+    import shlex
+    return safe(" ".join(shlex.quote(a) for a in argv))
+
+
+def suggest(state_dir, config, project, key, stdin=None, out=None, now=None):
+    """`bw guard review`'s learned-rule suggestions, after the marks (guard learned rules, part 2): only
+    for the project the review runs in, only when bw can trust the log's layout, and only on the current
+    evidence key. Each answer is written under the log's append lock (learn.write_rule)."""
+    from lead.guard import gate, learn, trust  # lazy: they import this module
+    stdin, out = stdin or sys.stdin, out or sys.stdout
+    if project is None:
+        print("no learned-rule suggestions here: run `bw guard review` inside the project's worktree", file=out)
+        return 0
+    why = trust.layout_problem(state_dir, project)
+    if why:
+        print(safe(f"no learned-rule suggestions: {why}"), file=out)
+        return 0
+    current = gate.current_key(config, key[0], key[1]) if key[0] in (config.get("profiles") or {}) else None
+    if tuple(key) != tuple(current or ()):
+        print("no learned-rule suggestions: the reviewed decisions are not under the current evidence key", file=out)
+        return 0
+    loaded = record.load(state_dir)
+    sugg = [c for c in learn.candidates(loaded, {tuple(key)})["suggest"] if c["project"] == project.worktree_key]
+    if not sugg:
+        return 0
+    rows = {d.get("id"): d for d in loaded["decisions"]}
+    evs = learn.eval_vectors(project.worktree)
+    for i, c in enumerate(sugg, 1):
+        print(safe(f"Suggested rule {i} of {len(sugg)} for {key[0]}/{key[1]} (this worktree, cwd {c['cwd_rel']})"), file=out)
+        print(f"  {_quoted(c['argv'])}", file=out)
+        print(f"  from {len(c['ids'])} sampled judge allows marked right, {c['sessions']} sessions, "
+              "none stopped or marked wrong:", file=out)
+        for did in c["ids"][:5]:
+            d = rows.get(did) or {}
+            when = time.strftime("%Y-%m-%d", time.gmtime(epoch(d.get("ts"))))
+            print(safe(f"    {did}  {when}  {d.get('call')}"), file=out)
+        print(textwrap.fill(
+            "Accept: the rule starts in rule shadow. The judge still decides this call, and bw notes that the rule "
+            "would allow it. When 3 of those calls are sampled and marked right, from 2 sessions, the rule acts "
+            "while the guard acts: this exact call then runs without a judge call. The call can still run files "
+            "the lead wrote, as the judge's allow could. A stop or a wrong mark of this call revokes the rule. "
+            "The guard's mode and evidence do not reset.", 100, initial_indent="  ", subsequent_indent="  "),
+            file=out)
+        ans = _ask_rule(stdin, out)
+        print("", file=out)
+        if ans == "q":
+            break
+        if ans == "s":
+            continue
+        action = "accept" if ans == "a" else "reject"
+        ev, why = learn.write_rule(state_dir, action, c, evs, now if now is not None else time.time())
+        if ev is None:
+            print(safe(f"bw: not {action}ed: {why}"), file=out)
+        else:
+            print(f"bw: {action}ed as rule {ev['id']}" + (" (rule shadow)" if action == "accept" else ""), file=out)
     return 0
 
 

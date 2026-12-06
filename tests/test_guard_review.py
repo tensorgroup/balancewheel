@@ -374,6 +374,20 @@ class CliTests(unittest.TestCase):
         self.assertIn("cwd=a\\x1bb", r.stdout)
         self.assertNotIn("\x1b", r.stdout)
 
+    def test_guard_forget_and_review_list_never_suggest(self):
+        r = self.bw("guard", "forget", "ffffffffffff")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no learned rule ffffffffffff", r.stderr)
+        seed(self.state, [dec("a1", "allow", source="judge")])
+        r = self.bw("guard", "review", "--list")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("suggestions", r.stdout)  # suggest() prints a line whenever it runs and offers nothing
+        r = self.bw("guard", "review", inp="q\n")
+        self.assertNotIn("suggestions", r.stdout)
+        r = self.bw("guard", "review", inp="r\n")  # the marks end, so suggest() runs and says why it offers none
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("suggestions", r.stdout)
+
     def test_status_guard_lines_only_with_decisions(self):
         first = self.bw("status").stdout  # the example is auto with no judge: only the note, no evidence line
         self.assertNotIn("decisions ·", first)
@@ -478,3 +492,71 @@ class LearnedPools(unittest.TestCase):
         self.assertEqual((m["decision_id"], m["pool"], m["sampled"]), ("h1", "shadow", True))
         s = review.summary(record.load(self.state)["decisions"], KEY)
         self.assertEqual((s["reviewed"], s["sampled_allows"]), (0, 0))  # a pool mark fills no minimum
+
+
+class Suggest(unittest.TestCase):
+    """review.suggest: learned-rule suggestions after the marks (guard learned rules, part 2)."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        from tests import test_guard_learn as tl
+        self.tl = tl
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+        self.log = tl.Log(self)
+        for s in ("s1", "s1", "s2"):
+            self.log.row(session=s, mark="right", call="swiftlint ‮lint")
+        wt = os.path.join(self.tmp, "wt")
+        os.makedirs(wt)
+        self.project = SimpleNamespace(worktree_key="app", worktree=wt, common_dir=os.path.join(wt, ".git"))
+        self.cfg = {"profiles": {"product": {}}}
+        p = mock.patch("lead.guard.gate.current_key", lambda config, profile, runtime: tl.KEY)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_(self, answers, project="default", key=None):
+        out = io.StringIO()
+        review.suggest(self.log.state, self.cfg, self.project if project == "default" else project,
+                       key or self.tl.KEY, stdin=io.StringIO(answers), out=out, now=1700000000)
+        return out.getvalue(), record.load(self.log.state)["rules"]
+
+    def test_accept(self):
+        text, rules = self.run_("a\n")
+        self.assertIn("Suggested rule 1 of 1", text)
+        self.assertIn("rule shadow", text)
+        self.assertIn("\\u202e", text)  # a Cf character is escaped
+        self.assertNotIn("‮", text)
+        self.assertEqual([r["action"] for r in rules], ["accept"])
+
+    def test_reject(self):
+        self.assertEqual([r["action"] for r in self.run_("r\n")[1]], ["reject"])
+
+    def test_skip_quit_and_eof_write_nothing(self):
+        for answers in ("s\n", "q\n", "", "maybe\nq\n"):
+            self.assertEqual(self.run_(answers)[1], [], repr(answers))
+
+    def test_no_project_a_layout_problem_or_a_stale_key_write_nothing(self):
+        text, rules = self.run_("a\n", project=None)
+        self.assertIn("inside the project's worktree", text)
+        self.assertEqual(rules, [])
+        from types import SimpleNamespace
+        inside = SimpleNamespace(worktree_key="app", worktree=self.log.state, common_dir="/nonexistent/.git")
+        text, rules = self.run_("a\n", project=inside)
+        self.assertIn("outside the worktree", text)
+        self.assertEqual(rules, [])
+        text, rules = self.run_("a\n", key=self.tl.OLD)
+        self.assertIn("current evidence key", text)
+        self.assertEqual(rules, [])
+
+    def test_another_projects_candidate_is_not_offered(self):
+        from types import SimpleNamespace
+        other = SimpleNamespace(worktree_key="zzz", worktree=self.project.worktree, common_dir=self.project.common_dir)
+        text, rules = self.run_("a\n", project=other)
+        self.assertNotIn("Suggested rule", text)
+        self.assertEqual(rules, [])
+
+    def test_run_reports_quit_and_the_key(self):
+        outcome = {}
+        seed(self.tmp, [dec("a1", "allow", source="judge")])
+        review.run(self.tmp, stdin=io.StringIO("q\n"), out=io.StringIO(), rng=random.Random(1), outcome=outcome)
+        self.assertEqual((outcome["quit"], outcome["key"]), (True, KEY))
