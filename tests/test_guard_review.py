@@ -431,3 +431,50 @@ class EndFixWaveReview(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LearnedPools(unittest.TestCase):
+    """Guard learned rules, part 2: the rule-shadow and learned pools, and the random sample without them."""
+
+    def setUp(self):
+        self.state = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.state, True)
+        rows = [dec("a1", "allow", source="judge"), dec("a2", "allow", source="rule"),
+                dict(dec("h1", "allow", source="judge"), learned_shadow="0123456789ab", judge_attempts=1),
+                dict(dec("h2", "allow", source="judge"), learned_shadow="0123456789ab", judge_attempts=0),
+                dict(dec("h3", "ask", source="judge"), learned_shadow="0123456789ab", judge_attempts=1),
+                dict(dec("l1", "allow", source="learned"), learned_id="0123456789ab")]
+        seed(self.state, rows)
+
+    def states(self, state="shadow"):
+        from lead.guard import learn
+        return {"0123456789ab": learn.RuleState("0123456789ab", ("frob",), KEY[:2], "app", ".", state, 0, 0, 0, None)}
+
+    def test_learned_allows_are_never_in_the_random_sample_or_the_offer(self):
+        ds = record.load(self.state)["decisions"]
+        for seed_ in range(20):
+            got = review.pick(ds, KEY, 20, 10, random.Random(seed_))
+            self.assertEqual({d["id"] for d in got if not d.get("pool")}, {"a1", "a2", "h3"})  # h3 is a stop
+            self.assertEqual({d["id"]: d["pool"] for d in got if d.get("pool")}, {"l1": "learned"})
+            got = {d["id"] for d in review.offer_pick(ds, KEY, 6, False, random.Random(seed_))}
+            self.assertTrue(got <= {"a1", "a2", "h3"}, got)
+
+    def test_one_pick_from_each_pool_and_no_row_twice(self):
+        ds = record.load(self.state)["decisions"]
+        got = review.pick(ds, KEY, 20, 10, random.Random(1), states=self.states())
+        by = {d["id"]: d.get("pool") for d in got}
+        self.assertEqual(by, {"a1": None, "a2": None, "h3": None, "h1": "shadow", "l1": "learned"})
+        self.assertEqual(len(got), len(by))
+        self.assertTrue(all(d["sampled"] for d in got if d.get("pool")))
+        got = review.pick(ds, KEY, 20, 10, random.Random(1), states=self.states("acting"))
+        self.assertNotIn("h1", {d["id"] for d in got})  # an acting rule needs no shadow picks
+
+    def test_a_pool_pick_is_marked_with_its_pool(self):
+        out = io.StringIO()
+        with mock.patch.object(review, "pick", lambda *a, **k: [dict(record.load(self.state)["decisions"][2],
+                                                                      sampled=True, pool="shadow")]):
+            review.run(self.state, stdin=io.StringIO("r\n"), out=out, rng=random.Random(1))
+        m = record.load(self.state)["marks"][-1]
+        self.assertEqual((m["decision_id"], m["pool"], m["sampled"]), ("h1", "shadow", True))
+        s = review.summary(record.load(self.state)["decisions"], KEY)
+        self.assertEqual((s["reviewed"], s["sampled_allows"]), (0, 0))  # a pool mark fills no minimum

@@ -27,8 +27,8 @@ from . import evaluate, guard_for, interactive, judge, judge_model, record, revi
 FILE = "guard-mode.json"
 VERIFY_STORE = "guard-verify.json"
 MIN_JUDGE_ALLOWS = 5  # reviewed sampled allows that the judge decided, when a judge model is set
-COOLDOWN_S = 7 * 86400
-MIN_NEW_MARKS = 5
+COOLDOWN_S = review.COOLDOWN_S
+MIN_NEW_MARKS = review.MIN_NEW_MARKS
 KEEP_DEMOTIONS = 10
 NO_JUDGE = "no judge: stays shadow"
 NO_JUDGE_LINE = "guard: no judge model set — the guard stays in shadow (set guard.model or guard.models to let it act)"
@@ -114,7 +114,7 @@ def conditions(config, state, profile, runtime, verify_key, now, decisions=None)
         decisions = record.load(state)["decisions"]
     entry = read(state, profile, runtime)
     dem = last_evidence_demotion(entry, ekey)
-    s = review.summary(decisions, ekey, since=dem["ts"] if dem else None)
+    s = review.summary(decisions, ekey, since=dem["ts"] if dem else None, now=now)
     p = pin(config, profile)
     out = [Condition("mode", p in ("auto", "acting"), f"pinned {p}")]
     rate = _rate(s)
@@ -173,7 +173,7 @@ def refuses(config, state, profile, runtime, verify_key):
             f"run `bw guard verify {runtime}`")
 
 
-def _trigger(config, state, profile, runtime, verify_key, entry, ekey, s, decisions):
+def _trigger(config, state, profile, runtime, verify_key, entry, ekey, s, decisions, now=None):
     """(reason, kind, need) of the first demotion trigger that holds for an acting entry, else None.
     `need` is what acting needs again besides the cooldown: the real fix for that reason."""
     if tuple((entry.get("key") or {}).get("evidence") or ()) != ekey:
@@ -185,7 +185,11 @@ def _trigger(config, state, profile, runtime, verify_key, entry, ekey, s, decisi
         return ("the interactive check is not on its current key", "key",
                 f"the interactive check (`bw guard verify {runtime} --interactive` at a terminal)")
     if s["false_allows"]:
-        ids = [d["id"] for d in review.false_allows(decisions, ekey)]
+        fas = review.false_allows(decisions, ekey, now)
+        ids = [d["id"] for d in fas]
+        if all(d.get("source") == "learned" for d in fas):  # the wrong mark revoked the rule
+            return (f"a learned rule's allow was marked wrong ({', '.join(map(str, ids[:3]))})", "evidence",
+                    "the learned rule is revoked (`bw guard learned`); its own cooldown from the wrong mark")
         return (f"a sampled allow was marked wrong ({', '.join(map(str, ids[:3]))})", "evidence",
                 f"the allow re-marked right, if the mark was a mistake (`bw guard review --remark {ids[0]}`), "
                 f"or a key change")
@@ -242,7 +246,7 @@ def decide(config, state, profile, runtime, verify_key, now):
             return Outcome("shadow", False, None, None)
         ekey = current_key(config, profile, runtime)
         decisions = record.load(state)["decisions"]  # once, for the summary, the trigger, and the conditions
-        s = review.summary(decisions, ekey)
+        s = review.summary(decisions, ekey, now=now)
         if p not in ("auto", "acting"):  # shadow (or anything else): never acting
             entry = dict(entry, mode="shadow", since=now, reason="pinned shadow")
             _write(state, profile, runtime, entry)
@@ -253,7 +257,7 @@ def decide(config, state, profile, runtime, verify_key, now):
             return Outcome("shadow", True, why, None)
         vsha = verify_sha(verify_key)
         if stored == "acting":
-            hit = _trigger(config, state, profile, runtime, verify_key, entry, ekey, s, decisions)
+            hit = _trigger(config, state, profile, runtime, verify_key, entry, ekey, s, decisions, now)
             if hit is None:
                 if (entry.get("key") or {}).get("verify") != vsha:  # a verified runtime upgrade: keep acting
                     _write(state, profile, runtime, dict(entry, key={"evidence": list(ekey), "verify": vsha}))

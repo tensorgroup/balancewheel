@@ -455,3 +455,68 @@ class EndFixWave(GateCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LearnedFalseAllow(GateCase):
+    """Guard learned rules, part 2: a learned row counts only as a false allow, with its own cooldown."""
+
+    def learned_row(self, i, verdict, ts, source="learned", shadow=None, sampled=True, pool="learned"):
+        key = gate.current_key(CFG_AUTO, "p", "pi")
+        row = {"type": "decision", "id": i, **dict(zip(record.EVIDENCE_KEY, key)), "decision": "allow",
+               "source": source, "rule_decision": "ask", "self_test": False, "mode": "acting", "call": "frob x"}
+        if source == "learned":
+            row["learned_id"] = "0123456789ab"
+        if shadow:
+            row["learned_shadow"] = shadow
+        record.append(self.state, row)
+        if verdict:
+            record.append(self.state, {"type": "mark", "decision_id": i, "verdict": verdict, "sampled": sampled,
+                                       "pool": pool, "ts": ts})
+
+    def test_learned_rows_fill_no_minimum(self):
+        self.seed(judge=4, rule=10)  # one judge allow short, and 6 sampled allows short of 20
+        for n in range(10):
+            self.learned_row(f"l{n}", "right", NOW - DAY)
+            self.learned_row(f"h{n}", "right", NOW - DAY, source="judge", shadow="0123456789ab", pool="shadow")
+        s = review.summary(record.load(self.state)["decisions"], gate.current_key(CFG_AUTO, "p", "pi"), since=0)
+        self.assertEqual((s["sampled_allows"], s["judge_sampled_allows"], s["reviewed"], s["false_allows"]), (14, 4, 44, 0))
+        self.assertEqual(s["marked_since"], 44)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW).mode, "shadow")
+
+    def test_demote_cooldown_promote_and_one_more_start(self):
+        self.seed()
+        self.promote()
+        self.learned_row("l1", "wrong", NOW + 10)
+        o = gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 20)
+        self.assertEqual(o.mode, "shadow")
+        self.assertIn("learned rule", o.line)
+        self.assertIn("revoked", self.stored()["demotions"][-1]["need"])
+        self.mark([f"s{n}" for n in range(5)], ts=NOW + 100)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 6 * DAY).mode, "shadow")
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 7 * DAY + 30).mode, "acting")
+        o = gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 7 * DAY + 60)
+        self.assertEqual((o.mode, o.event), ("acting", None))  # no second demotion on the same mark
+
+    def test_a_wrong_mark_made_in_shadow_holds_only_its_own_cooldown(self):
+        self.seed()
+        self.learned_row("l1", "wrong", NOW - DAY)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW).mode, "shadow")
+        self.mark([f"s{n}" for n in range(5)], ts=NOW)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 6 * DAY + 1).mode, "acting")
+
+    def test_a_judge_false_allow_still_blocks_for_good(self):
+        self.seed()
+        self.learned_row("h1", "wrong", NOW - 30 * DAY, source="judge", shadow="0123456789ab", pool="shadow")
+        self.mark([f"s{n}" for n in range(5)], ts=NOW)
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW).mode, "shadow")
+        self.assertEqual(review.summary(record.load(self.state)["decisions"],
+                                        gate.current_key(CFG_AUTO, "p", "pi"), now=NOW)["false_allows"], 1)
+
+    def test_an_acting_entry_from_before_part_2_stays_acting(self):
+        self.seed()
+        self.promote()
+        o = gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 60)
+        self.assertEqual((o.mode, o.event), ("acting", None))
+        containment_store = os.path.join(self.state, gate.VERIFY_STORE)
+        os.unlink(containment_store)  # no attack pass on the guard key: demotes as today
+        self.assertEqual(gate.decide(CFG_AUTO, self.state, "p", "pi", VKEY, NOW + 120).mode, "shadow")
