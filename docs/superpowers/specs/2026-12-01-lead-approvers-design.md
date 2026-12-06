@@ -181,8 +181,10 @@ verification picks and keys each containment-requiring variant, not the first le
 ## Phase D — learning from marks (design later)
 
 Only sampled allows marked right are evidence (a stop marked right was a correct stop). A learned shape
-must bind hosts, paths, and argument structure, and it changes the rules version, which resets promotion
-evidence. Start with suggestions that the user confirms in `bw guard review`, not automatic rules.
+must bind hosts, paths, and argument structure. Start with suggestions that the user confirms in
+`bw guard review`, not automatic rules. An accepted rule first runs in rule shadow: it acts only after its
+own sampled marks, and it does not reset the promotion evidence (Billy, 2026-12-06: "rule shadow"; before,
+this spec said an accept resets the evidence). Design: `2026-12-05-guard-learned-rules-design.md`.
 
 ## Non-goals and known limits
 

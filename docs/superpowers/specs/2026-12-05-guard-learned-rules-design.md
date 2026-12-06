@@ -3,7 +3,10 @@
 *Written 2026-12-05. Revised 2026-12-05 after the plan panel: the state-dir check moves to part 2,
 globs and `~` are refused anywhere, literal denies cover every guard file and lock. Revised 2026-12-05 after the design panel (astra, opus, fable, kimi; flash absent):
 v1 learns exact calls only, with no slots; learned rules have their own evidence-key part with a
-generation; the gate and the broker share one snapshot. Parent spec:
+generation; the gate and the broker share one snapshot. Revised 2026-12-06 for part 2, by Billy's
+decision ("rule shadow"): an accepted rule first runs in rule shadow and acts only after its own
+sampled marks; an accept changes no evidence key, so the guard's mode does not reset. The `learned`
+key part and the generation are gone. Parent spec:
 `docs/superpowers/specs/2026-12-01-lead-approvers-design.md`, "Phase D".*
 
 ## Goal
@@ -17,7 +20,9 @@ accepts or rejects each suggestion in `bw guard review`. Nothing becomes a rule 
 
 1. Only **sampled allows marked right** are evidence.
 2. A learned shape **binds hosts, paths, and argument structure**.
-3. A learned rule **changes the rules version, which resets the promotion evidence** for that key.
+3. A learned rule **earns its own evidence before it acts** (rule shadow). Changed 2026-12-06 by
+   Billy's decision. Before, an accepted rule reset the promotion evidence of its key; a reset puts
+   an acting guard back in shadow, where it stops nothing above the OS floor.
 4. Suggestions first; **no automatic rules**.
 
 ## What v1 learns: exact calls
@@ -113,9 +118,9 @@ it arrives after the rejection.
 ```
 
 `record.load()` validates each `rule` event against this schema and drops one that does not fit, with
-a warning. It folds the events into the rules in force per (profile, runtime), the rejected vectors,
-and a **generation** per key: the count of effective accept and forget events for that key, plus
-revocations by a wrong mark (below). The generation only goes up.
+a warning. A fold (`learn.rules()`) turns the events and the decision rows into each rule's state per
+(profile, runtime): shadow, acting, revoked, or forgotten (see "Rule shadow"), and the rejected
+vectors.
 
 A lead must not be able to plant a `rule` event:
 
@@ -132,56 +137,85 @@ A lead must not be able to plant a `rule` event:
 
 ## The evidence key
 
-`rules_version()` stays a hash of the deciding code. A new part, `learned`, joins the evidence key in
-`record.evidence_key` and `gate.current_key`: `"<generation>:<digest of the rules in force>"`. While a
-key has no `rule` events, the part is left out and the key stays the six-part tuple it is today. So the
-upgrade changes no key: a decision row written before Phase D, and an acting entry in
-`guard-mode.json` or the offer file, still match (a test pins an entry written by the old code).
+The evidence key does not change: `rules_version()` stays a hash of the deciding code, and the key
+stays the six-part tuple of today. An accept, a forget, a revocation, and a rule's step from rule
+shadow to acting change no key. So:
 
-- Accept and forget change the generation, so they reset the promotion evidence (constraint 3). The
-  generation only goes up, so forgetting the only rule does not bring back the evidence from before
-  the accept.
-- The eval key does not change. The eval scores the base rules; the accept check (below) runs the
-  eval set with the candidate rule.
-- The attack key uses `guard_version`, not `rules_version`, so an accept does not reset attack passes.
+- a decision row written before part 2, and an acting entry in `guard-mode.json` or the offer file,
+  still match;
+- the gate does not demote on a learned-rule event;
+- the eval key and the attack key do not change on a learned-rule event.
 
-**The cost of a reset.** A key change demotes an acting guard to shadow at the next start, and in
-shadow the broker allows every call, also a rule block; only the OS floor stays. Re-promotion needs the
-gate's full counts again. The accept prompt says this plainly. The panel proposed two other ways that
-need a change to the parent spec, so they are open questions for Billy:
+**Why no reset is safe here.** The gate's evidence measures the rules and the judge. A rule in rule
+shadow changes no decision: the judge still decides, so the evidence stays a measure of the same
+guard. A rule acts only after the user marked its own sampled shadow calls right. Once it acts, its
+`allow:learned` decisions are allows of the guard under the same key: they join the sampled allows
+and their own review pool, and a wrong mark on one is a false allow, which demotes an acting guard
+(the gate's trigger of today) and revokes the rule.
 
-- a new rule starts in "rule shadow": it logs a would-be `allow:learned`, still sends the call to the
-  judge, and acts only after its own sampled marks, so the key changes later;
-- a scoped reset: the old evidence stays, minus the rows that the new rule matches.
+## Rule shadow
+
+A rule's state comes from the log, folded at load. It is not stored:
+
+- **shadow** — accepted, and not forgotten or revoked, with fewer than its own marks (below);
+- **acting** — accepted, and not forgotten or revoked, with its own marks;
+- **revoked** — a stop or a wrong mark of the rule's vector (below);
+- **forgotten** — a `forget` event.
+
+**A rule's own marks.** Decision rows logged after the accept, with `learned_shadow` equal to the
+rule's id, that are a fresh judge allow (`source == "judge"`, `judge_attempts >= 1`, allowed in fact),
+sampled, and marked right. A rule acts when it has at least **3** of them with distinct ids, from at
+least **2** broker sessions. The marks that made the suggestion do not count: they come from before
+the accept.
+
+**Revocation.** A rule is revoked, for good, when any real decision row logged after its accept, under
+any key, has the rule's exact vector (by `eligible()` on the row's call text) and was stopped (a block,
+an ask, or a judge stop, `review.allowed()` false) or is marked wrong (latest mark). The judge that
+stops a call the shadow rule would allow is a disagreement, and the rule loses it. A revoked vector is
+not suggested again. A redacted row cannot match: `eligible()` refuses it, so its call went to the
+judge.
+
+The step from shadow to acting takes effect at the next session start (the snapshot, below). The
+user sees it in `bw guard learned` and in `bw status`.
 
 ## One snapshot per session
 
-The runner loads the learned snapshot (the vectors in force and the generation) once, under the log
-lock, and passes the same snapshot to `gate.decide` and to the broker's `RuleContext`. `decide` stays
-pure. If the generation changed between the gate and the broker start, the session runs in shadow.
+The runner folds the rules once, under the log lock, at session start: the acting vectors and the
+shadow vectors for this profile, runtime, and project. It passes the snapshot to the broker. The gate
+does not read it: no key part depends on it.
 
-During a session, the broker checks for removals before it lifts a call: it reads only the log tail
+During a session, the broker checks for removals before it lifts a call. It reads only the log tail
 from its last offset (its own appends move the size on every call, so a full re-read would cost each
-call), and only removes rules. A forget or a revocation stops a learned rule at once. It never adds a
-rule mid-session. A row keeps the session's `learned` part after a removal: fewer rules in force only
-sends more calls to the judge, so the evidence under that key stays honest. A test runs the tail read
-against a large log inside the client deadline.
+call). A `forget` event for a rule in the snapshot removes it. A `mark` event with verdict `wrong`
+makes the broker fold the whole log again, once, and remove every rule that is now revoked. The
+broker's own stop of a vector in the snapshot removes that rule at once. The broker never adds a rule
+or moves one from shadow to acting mid-session. A test runs the tail read against a large log inside
+the client deadline.
 
 ## Matching
 
-The lift happens in `_shell_judge`, after its post-processing (like `allow:panel-wait`), and only when
-the whole call is one eligible segment, the only decision is `gray:unknown-command`, and the argument
-vector equals a vector in force. The decision is `allow:learned`. The row keeps that rule string and
-adds `learned_id` (the accept event id) and the generation.
+The lift is in the broker, after `rules.decide`, so the rules stay pure and `rules_version()` does
+not depend on the learned set. It applies only when all of these hold:
 
-A learned allow cannot hide a block or an ask: the call has exactly one segment, and its decision
-was the learnable gray.
+- the call is a shell call, and the rules' decision is exactly `gray:unknown-command`;
+- `eligible()` on the original command text gives an argument vector (one segment, no operator,
+  expansion, glob, `#`, `~`, redaction marker, NUL, or other control character);
+- the call's cwd is inside the worktree, not in a nested repo, and its `cwd_rel` equals the rule's;
+- the session's project equals the rule's, and the session's profile and runtime equal the rule's key;
+- the vector equals a vector in the snapshot.
+
+An **acting** rule gives `allow:learned`: no judge call, `source` `learned`, `decision` `allow`, and
+the row adds `learned_id` (the accept event id). A **shadow** rule changes nothing: the judge
+decides as before, and the row adds `learned_shadow` (the accept event id).
+
+A learned allow cannot hide a block or an ask: the call has exactly one segment, and its rules
+decision was the learnable gray.
 
 ## The accept check
 
 Before an accept is written, review runs two checks and refuses the accept if either fails:
 
-- the eval set, with the candidate rule added: no eval call may change to an allow;
+- the eval set, with the candidate rule added as acting: no eval call may change to an allow;
 - a matcher pass over every logged decision, under any key, that was stopped or marked wrong: none
   may have the candidate's vector. A redacted row counts as a match, because its real text is
   unknown.
@@ -189,15 +223,23 @@ Before an accept is written, review runs two checks and refuses the accept if ei
 The log has no cwd and no file state, so bw cannot replay old decisions through `decide`. With
 exact vectors this matcher pass is what a replay would show.
 
+Review and the runner also refuse to trust a `rule` event when the state dir lies inside the
+project's git common dir, or a guard file is a symlink or has another hard link (the guarded-start
+check of part 1).
+
 ## Review of learned allows
 
-`allow:learned` decisions get their own review pool, with at least one pick in each review while
-any is unmarked. A wrong mark on an `allow:learned` decision, or a later wrong mark (also by
-`--remark`) on any decision with a learned vector, revokes that rule. The revocation comes from the
-mark itself, so it holds even when no `forget` event is written. The revocation raises the generation,
-so the key changes; `_trigger` then checks the false allows under the **stored** key before it reports
-"the evidence key changed", so the false-allow cooldown applies. This applies to every key change, not
-only to Phase D. A test pins empty → accept → wrong mark on `allow:learned` → next start. A vector revoked by a wrong mark is not suggested again.
+Two new review pools, each with at least one pick in each review while any is unmarked:
+
+- **rule shadow:** unmarked rows with `learned_shadow`. They are judge allows too; a sample from this
+  pool is what lets a rule act.
+- **learned:** unmarked `allow:learned` rows.
+
+`allow:learned` rows count in the gate's summary as sampled allows (not as judge allows). A wrong
+mark on one, or a later wrong mark (also by `--remark`) on any row with the rule's vector, revokes the
+rule; the revocation comes from the mark itself, so no `forget` event is needed. A wrong mark on an
+`allow:learned` row is also a false allow, so an acting guard demotes at the next start, with the
+false-allow cooldown.
 
 ## The user's steps
 
@@ -209,20 +251,23 @@ Suggested rule 1 of 2 for product/pi (project app, cwd .)
   from 4 sampled judge allows marked right, 3 sessions, none stopped or marked wrong:
     a1b2c3d4e5f6  2026-12-04  swiftlint lint --strict
     ...
-  Accept: this exact call runs without a judge call. The evidence for product/pi resets: the guard
-  goes back to shadow, where it stops nothing above the OS sandbox, until the gate passes again.
+  Accept: the rule starts in rule shadow. The judge still decides this call, and bw notes that the
+  rule would allow it. When 3 of those calls are sampled and marked right, from 2 sessions, the rule
+  acts: this exact call then runs without a judge call. A stop or a wrong mark of this call revokes
+  the rule. The guard's mode and evidence do not reset.
 [a]ccept / [r]eject / [s]kip / [q]uit:
 ```
 
 Each argument is shown with `shlex.quote`, then through `safe()`, which also escapes every character
 in Unicode category `Cf` (bidi overrides, zero-width characters).
 
-- `bw guard learned` lists the rules in force per key, with their generation.
+- `bw guard learned` lists the rules per key with their state (shadow with n/3 marks, acting,
+  revoked, forgotten).
 - `bw guard learned --candidates` is read-only: it lists the vectors that would be suggested, the
   groups of near-identical vectors that differ in one argument, and a count of the refused calls by
-  reason (so real data shows what the refused set and the eligibility rules leave out). It works with no rules and no marks,
-  and it is the data for any slot later.
-- `bw guard forget <id>` removes a rule (a `forget` event; the generation goes up).
+  reason. It works with no rules and no marks, and it is the data for any slot later.
+- `bw guard forget <id>` removes a rule (a `forget` event).
+- `bw status` shows a count of rules per state for each guarded profile.
 
 ## Reach today
 
@@ -239,31 +284,36 @@ Two pull requests:
    `rule` event validation, and `bw guard learned --candidates`. The state-dir check moves to part 2,
    where the runner and review first use a learned rule; this slice acts on none. Rows without the new fields are not evidence, so this ships first
    and starts to gather data.
-2. **Learned rules:** the lift, the `learned` key part, the snapshot, the accept flow and check, the
-   review pool, revocation, and the gate change. The fuzz invariant is written first.
+2. **Learned rules:** rule shadow, the lift, the snapshot, the accept flow and check, the two review
+   pools, revocation, and the gate's count of `allow:learned`. The fuzz invariant is written first.
 
 The write denies change `lead_grants`, which resets the containment passes for every lead; the guard
 code change resets the guard passes. Each pull request is attacked after its last commit.
 
 ## Tests
 
-- Eligibility: each refusal (operators, `(`, newline, expansion, glob, `#`, redaction marker, path
-  program, refused set, `gray:git-subcommand`, argument cap).
-- Matching: an exact vector matches; one changed byte, one added or removed argument, or a cwd outside
-  the worktree or in a nested repo does not; `allow:learned` survives `_shell_judge` and reaches the
-  log with `learned_id`.
-- A fuzz invariant: with any learned set, a decision changes only from `gray:unknown-command` to
+- Eligibility: each refusal (operators, `(`, newline, NUL and other control characters, expansion,
+  glob, `#`, redaction marker, path program, refused set, `gray:git-subcommand`, argument cap).
+- Matching: an exact vector matches; one changed byte, one added or removed argument, another project
+  or profile, or a cwd outside the worktree or in a nested repo does not; `allow:learned` reaches the
+  log with `learned_id`; a shadow match reaches the judge and the log with `learned_shadow`.
+- A fuzz invariant, written first, in two halves: with any set of shadow rules, no decision changes;
+  with any set of acting rules, a decision changes only from `gray:unknown-command` to
   `allow:learned`, and only on an exact eligible match.
 - Suggestions: 2 decisions no; 3 from 1 session no; a cache hit is not evidence; a stop or a wrong
   mark of the vector under any key vetoes it; a rejected vector returns only after a new allow.
-- Evidence key: accept and forget change it; empty → accept → forget does not restore the first
-  key; a row with no `learned` field keeps its key.
-- Snapshot: the gate and the broker get the same snapshot; a forget during a session stops the rule;
-  nothing is added mid-session.
+- Rule shadow: 2 own marks stay shadow; 3 from 1 session stay shadow; 3 from 2 sessions act; marks
+  from before the accept do not count; a cache hit does not count; a judge stop or a wrong mark of the
+  vector after the accept revokes, under any key.
+- Evidence key: an accept, a forget, a revocation, and the step to acting change no key; an acting
+  `guard-mode.json` entry from before part 2 stays acting.
+- Snapshot: a forget during a session stops the rule; a wrong mark during a session stops it; nothing
+  is added or moved to acting mid-session; the tail read of a large log fits the client deadline.
 - The accept check refuses a candidate that matches a stop, a wrong mark, or a redacted stop row.
-- A wrong mark on `allow:learned` revokes the rule and the gate applies the false-allow cooldown.
-- The state files and the lock are write-denied with a state dir inside a write grant; learned rules
-  are refused when the state dir is inside a write grant.
+- A wrong mark on `allow:learned` revokes the rule, and an acting guard demotes at the next start with
+  the false-allow cooldown.
+- The review pools pick a shadow row and a learned row while one is unmarked.
+- Learned rules are refused when the state dir is inside a write grant.
 - The review flow with scripted stdin: accept, reject, skip, quit; the display escapes `Cf` characters.
 
 ## Non-goals
