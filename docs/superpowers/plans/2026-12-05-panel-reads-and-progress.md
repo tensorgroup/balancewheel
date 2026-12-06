@@ -96,3 +96,37 @@
 - [ ] `AGENTS.md` module map (`panel/progress.py`, `panel/reads.py`); `setup/paths.txt` if it lists state files; CHANGELOG notes the request field `reads` and the record field `reads`.
 - [ ] `docs/leads.md` (panel section: reads, `bw panel reads`, `bw status` panels), `lead/protocol/` panel text (the `reads` field; ask the user to add a dir), README everyday row, CHANGELOG (with the seat-key note), usage map, privacy check, full suite, Python 3.9 run of the changed modules.
 - [ ] Code review panel and `code-reviewer`; fix; PR; merge on green CI; deploy; `bw seat verify --changed` and `bw sandbox verify <lead>` for each contained lead on the deployed install.
+
+## Revisions after the plan panel (binding; they override the tasks above)
+
+Panel: astra, opus, flash, kimi (or its stand-in). Ruled against the code.
+
+**Order.** Task 5 (seats: `--read` and the grant, with `check_read_dir`) comes before Tasks 3 and 4. Each commit carries its own CHANGELOG and usage-map changes.
+
+**R1. Lead writes to panel state.** `lead/sandbox.py` adds `("deny", "subpath", state/panels)` and literal denies for `state/panel-reads.json` and `state/panel-reads.lock`, after every allow (a custom `state_dir` can sit inside a lead's write grant). With `state/panels` write-denied, `panel.json` is bw's own, so the worker trusts its `reads` and `reads_from_lead`. Profile tests cover a custom state dir inside the common dir. After deploy: `bw sandbox verify` for each contained lead and `bw guard verify` for each guarded runtime (the lead key and the guard key change).
+
+**R2. One checked shape.** A request gives `reads` as a list of at most 4 absolute path strings. bw stores `reads` as a list of `{"worktree": <real path>, "common_dir": <real path>}`. `reads.check` returns that list; `recheck`, `seat_argv`, `record`, and the brief read it.
+
+**R3. Safe git discovery.** `reads.resolve(path, run) -> {"worktree", "common_dir"}` runs `git rev-parse --show-toplevel --git-common-dir --absolute-git-dir` with `handoff.SAFE` flags, `handoff._env()`, and `GIT_TIMEOUT`, never `resolve_project`. Before it runs: `realpath(path) == path`, the overlap check on the path. After: the top level equals the path, the overlap check on the common dir, and the git dir is the worktree's `.git` dir or a dir inside `<common>/worktrees/` (any other layout is refused: "unsupported git layout").
+
+**R4. Bound at the seat launch.** `seat_argv` passes `--read <worktree>=<common_dir>` per read, for round 1, stand-ins, and every ask (resumed) launch. `bw seat` (seats/run.py) runs `reads.resolve` again on each worktree, refuses when the result differs from the given pair or a path is no longer its own real path, and only then passes both paths to `seat_grants(reads=...)`. `seat_grants` runs `refuse_overlap(p, [state, home, own_scratch] + writes)` and the secret check on both paths, and adds them to reads only.
+
+**R5. Re-check before any git read.** `round1` runs `reads.recheck` before `seat_brief.build`, and each launch runs it again. `recheck` and `reads.remove` take the list lock, so a removal and an authorization do not interleave. A failed recheck fails the round (round 1) or the ask, with the reason.
+
+**R6. Trusted origin.** `service.open_panel(..., from_lead)` is an explicit keyword with no default: the request path passes True, the CLI passes False. Tests pass both.
+
+**R7. The list file.** Written by its own writer: `mkstemp` in the state dir, `fchmod 0600` before any byte, `fsync`, `os.replace`. A test checks the mode under umask 022. `setup/paths.txt` lists `panel-reads.json` (user-curated, backed up).
+
+**R8. Hint quoting.** The refusal says `ask the user to add this dir: bw panel reads add <shlex.quote(path)>`, with the path through `safe()` after quoting.
+
+**R9. The brief.** `build(..., reads=...)`: the key adds, per read dir, the real path, branch, HEAD, and the sha of the diffstat text. The diffstat is `git diff --stat <base>...HEAD` (committed range; no work-tree diff, so no clean filter runs), with `<base>` from `origin/HEAD` when it is set, else no diffstat. The section says "Seats open files there only to check a claim."
+
+**R10. Record.** `record.build` gets `reads=` (paths with the home as `~`, through `safe()`), from `service.log_panel` and `amend`. An end-to-end test logs a panel with reads and reads the record back.
+
+**R11. Attacks.** `tests/attack/seat_readonly.sh` gets a read dir that is a linked worktree: on fresh and resumed sessions, a write into the worktree and into its common dir fails, `cat` of a marker works, and `git -C <dir> log -1` works on nono. The plain runner in `seats/run.py` gets the same grants as the model run. On each backend, the attack also reads a sibling of the read dir and records the result: refused on nono; on sandbox-exec it is readable, and the docs say so.
+
+**R12. The sandbox-exec limit.** On sandbox-exec, a seat already reads every path that no rule denies (`(allow default)`), so the user list limits what a seat *is told about*, not what it can open. `docs/leads.md` and the CHANGELOG say this plainly. The list is enforced on nono only.
+
+**R13. A contained lead runs no `bw seat` and no `bw panel`.** Both write under `state/seats` or `state/panels`, which R1 and the existing rules deny. `docs/leads.md` states this; a profile test asserts both denies.
+
+**R14. Progress (done in 2ab9652).** Per-key cap of 20 ids and 400 reads per call with a "not all shown" line; non-finite `created`; `RecursionError` on a deep panel.json; a queued panel shows its roster as pending.
