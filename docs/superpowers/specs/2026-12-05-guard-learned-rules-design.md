@@ -1,6 +1,7 @@
 # Guard rule suggestions from marks (lead approvers, Phase D) — design
 
-*Written 2026-12-05. Revised 2026-12-05 after the design panel (astra, opus, fable, kimi; flash absent):
+*Written 2026-12-05. Revised 2026-12-05 after the plan panel: the state-dir check moves to part 2,
+globs and `~` are refused anywhere, one regex deny covers every guard file. Revised 2026-12-05 after the design panel (astra, opus, fable, kimi; flash absent):
 v1 learns exact calls only, with no slots; learned rules have their own evidence-key part with a
 generation; the gate and the broker share one snapshot. Parent spec:
 `docs/superpowers/specs/2026-12-01-lead-approvers-design.md`, "Phase D".*
@@ -44,13 +45,15 @@ text** (not on the segments after the guard's own processing):
 
 - `lex()` gives exactly one segment and no operator token: no `|`, `||`, `|&`, `&&`, `;`, `&`,
   `(`, `)`, newline, or redirection;
-- no word holds an expansion (`$`, backtick), an assignment prefix, or an unquoted glob character
-  (`*`, `?`, `[`);
-- the text holds no `#` (the lexer drops a comment, and the judge would see it);
+- no word holds an expansion (`$`, backtick) or an assignment prefix;
+- the text holds no `#` (the lexer drops a comment, and the judge would see it), no `~` (the lexer
+  expands it), and no glob character (`*`, `?`, `[`), quoted or not: the lexer keeps one quote flag
+  per word, so a mixed word cannot be told apart, and refusing is cheap;
 - the text holds no redaction marker (redaction changed it, so it is not the real call);
 - the program is a bare name (not a path such as `./x` or `/usr/bin/x`);
 - the program is not in the refused set (below);
-- at most 12 arguments, and at most the judge's size limit;
+- at most 12 arguments (the judge's size limit is met by every evidence row, because evidence needs
+  a fresh judge verdict, and the judge refuses an input over its limit);
 - the call's rules decision is `gray:unknown-command`. `gray:git-subcommand` is not learnable: an
   unknown git subcommand can be an alias, and a `!` alias runs a shell command.
 
@@ -112,8 +115,10 @@ revocations by a wrong mark (below). The generation only goes up.
 
 A lead must not be able to plant a `rule` event:
 
-- Phase D adds last-position write denies in `lead_grants` on each guard state file and on
-  `guard.jsonl.lock`, as for `state/seats`, before the rename-node loop.
+- Phase D adds a last-position write deny in `lead_grants` on every `guard*` name in the state dir
+  (a Seatbelt regex: the files, their `.lock` files, and the atomic writer's `<name>.<pid>.tmp`), as
+  for `state/seats`, before the rename-node loop. A hard link made from inside a write grant may still
+  reach the log's inode, which is one more reason for the state-dir check below.
 - A `rule` event written before Phase D was never trusted. So the runner and `bw guard review` use
   learned rules only when the state dir is outside every write grant that `lead_grants` would give a
   configured project (`record.load()` has no config, so the check is not there). When the state dir is
@@ -223,9 +228,10 @@ the candidates report ships with it.
 
 Two pull requests:
 
-1. **Data first, no change to any decision:** the `judge_attempts` and `cwd_rel` row fields, the write
-   denies on the guard files and the lock, `rule` event validation, the state-dir check, and
-   `bw guard learned --candidates`. Rows without the new fields are not evidence, so this ships first
+1. **Data first, no change to any decision:** the `judge_attempts` and `cwd_rel` row fields, a write
+   deny on every `guard*` name in the state dir (files, locks, and the atomic writer's temp files),
+   `rule` event validation, and `bw guard learned --candidates`. The state-dir check moves to part 2,
+   where the runner and review first use a learned rule; this slice acts on none. Rows without the new fields are not evidence, so this ships first
    and starts to gather data.
 2. **Learned rules:** the lift, the `learned` key part, the snapshot, the accept flow and check, the
    review pool, revocation, and the gate change. The fuzz invariant is written first.
