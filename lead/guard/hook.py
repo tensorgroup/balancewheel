@@ -159,7 +159,15 @@ def run():
         return answer("block", "guard unavailable: " + why)
 
 
+CLIENT_DEADLINE = 20  # s: the whole client, well inside the runtimes' 60 s hook timeout (a timeout is an allow, measured 2026-12-05)
+
+
 def main():
+    # SIGALRM ends this process at CLIENT_DEADLINE (its default action); hook.sh then answers a deny. A process
+    # may always signal itself, also under the strict signal rule of a guarded lead, where a watchdog
+    # process could not signal this one (measured 2026-12-05).
+    import signal
+    signal.alarm(CLIENT_DEADLINE)
     try:
         out = run()
     except BaseException as exc:  # last resort: a hook that dies silently has no opinion, so fail closed
