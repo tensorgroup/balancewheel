@@ -55,7 +55,7 @@
 - Test: `tests/test_sandbox.py`
 
 **Interfaces:**
-- Produces: a new rule kind `"regex"`. `lead_grants(...).rules` gets `("deny", "regex", "^" + re.escape(<real state>) + "/guard[^/]*$")` last among the denies, beside `state/seats`. It covers every guard file, its `.lock` (`gate.py:87`, `offer.py:33`, `evaluate.py:212`), and the atomic writer's `<name>.<pid>.tmp` (`paths.py:23`). The Seatbelt renderer writes it as `(deny file-write* (regex #"<pattern>"))`, also in the nono raw rules; the rename-node loop and every path helper skip regex rules.
+- Produces: `lead_grants(...).rules` gets `("deny", "literal", <state>/<name>)` and `<state>/<name>.lock` for each name in `GUARD_STATE`, last among the denies beside `state/seats` (no regex: `test_seatbelt_profile_ipc_and_no_regex` pins that). `lead.paths.write_json_atomic` makes its temp with `tempfile.mkstemp` in the same dir. (Revised during the build.)
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_guard_state_write_denied_last_in_both_backends`: modelled on `test_seat_state_write_denied_last_in_both_backends` (n9, `tests/test_sandbox.py:258`): state dir `self.common/bw-state`, the regex rule is after every allow in `seatbelt_profile` and in `nono_profile(...)["unsafe_macos_seatbelt_rules"]`.

@@ -272,6 +272,26 @@ class Grants(unittest.TestCase):
         allows = [i for i, r in enumerate(raw) if r.startswith("(allow file-write*")]
         self.assertGreater(raw.index(rule), max(allows) if allows else -1)
 
+    def test_guard_state_write_denied_last_in_both_backends(self):
+        # As n9: a custom state_dir in a linked worktree's git common dir. A literal deny on each guard file
+        # and its .lock, after every allow (a profile holds no regex rule).
+        self.state = Path(self.common) / "bw-state"; self.state.mkdir()
+        g = self.grants(self.wt)
+        st = os.path.realpath(str(self.state))
+        last_allow = max(i for i, r in enumerate(g.rules) if r[0] == "allow")
+        prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
+        raw = sandbox.nono_profile(g, str(self.root / "scratch"))["unsafe_macos_seatbelt_rules"]
+        raw_allows = [i for i, r in enumerate(raw) if r.startswith("(allow file-write*")]
+        names = [n + x for n in sandbox.GUARD_STATE for x in ("", ".lock")]
+        self.assertIn("guard-mode.json.lock", names)
+        for name in names:
+            path = os.path.join(st, name)
+            self.assertGreater(g.rules.index(("deny", "literal", path)), last_allow, name)
+            rule = f'(deny file-write* (literal "{path}"))'
+            self.assertGreater(prof.index(rule), max(prof.index(f'(allow file-write* (subpath "{p}"))')
+                                                     for a, k, p in g.rules if a == "allow" and k == "subpath"))
+            self.assertGreater(raw.index(rule), max(raw_allows) if raw_allows else -1)
+
     def test_lead_grants_deny_task_marker_and_record(self):
         # A lead in a task worktree cannot forge its bw-task marker or edit bw's record of task worktrees.
         g = self.grants(self.wt)
@@ -647,6 +667,22 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         self.sh(self.wt, f"echo x > {self.state}/seats/planted; mkdir {self.state}/seats/homes")
         self.assertFalse((self.state / "seats" / "planted").exists())
         self.assertFalse((self.state / "seats" / "homes").exists())
+
+    def test_guard_state_unwritable_with_the_state_dir_in_the_git_common_dir(self):
+        self.state = self.repo / ".git" / "bw-state"; self.state.mkdir(parents=True)
+        log = self.state / "guard.jsonl"; log.write_text('{"type": "decision"}\n')
+        self.assert_denied(self.wt, f"echo x >> {log}", log)
+        self.sh(self.wt, f"true > {self.state}/guard-mode.json.lock; mkfifo {self.state}/guard-offer.json.lock;"
+                         f" mv {log} {self.state}/g2; echo x > {self.state}/guard-offer.json; echo ok > {self.wt}/inside")
+        for planted in ("guard-mode.json.lock", "guard-offer.json.lock", "g2", "guard-offer.json"):
+            self.assertFalse(os.path.lexists(self.state / planted), planted)
+        self.assertEqual(log.read_text(), '{"type": "decision"}\n')
+        self.assertEqual((self.wt / "inside").read_text(), "ok\n")
+        # A hard link from the worktree to the log is refused too: Seatbelt checks the link's source path
+        # (measured 2026-12-05 on sandbox-exec and nono).
+        self.sh(self.wt, f"ln {log} {self.wt}/l && echo x >> {self.wt}/l")
+        self.assertFalse(os.path.lexists(self.wt / "l"))
+        self.assertEqual(log.read_text(), '{"type": "decision"}\n')
 
     def test_linked_commondir_and_gitdir_pointers_denied(self):
         admin = self.repo / ".git" / "worktrees" / "wt"

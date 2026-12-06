@@ -1,7 +1,7 @@
 # Guard rule suggestions from marks (lead approvers, Phase D) — design
 
 *Written 2026-12-05. Revised 2026-12-05 after the plan panel: the state-dir check moves to part 2,
-globs and `~` are refused anywhere, one regex deny covers every guard file. Revised 2026-12-05 after the design panel (astra, opus, fable, kimi; flash absent):
+globs and `~` are refused anywhere, literal denies cover every guard file and lock. Revised 2026-12-05 after the design panel (astra, opus, fable, kimi; flash absent):
 v1 learns exact calls only, with no slots; learned rules have their own evidence-key part with a
 generation; the gate and the broker share one snapshot. Parent spec:
 `docs/superpowers/specs/2026-12-01-lead-approvers-design.md`, "Phase D".*
@@ -115,10 +115,11 @@ revocations by a wrong mark (below). The generation only goes up.
 
 A lead must not be able to plant a `rule` event:
 
-- Phase D adds a last-position write deny in `lead_grants` on every `guard*` name in the state dir
-  (a Seatbelt regex: the files, their `.lock` files, and the atomic writer's `<name>.<pid>.tmp`), as
-  for `state/seats`, before the rename-node loop. A hard link made from inside a write grant may still
-  reach the log's inode, which is one more reason for the state-dir check below.
+- Phase D adds last-position literal write denies in `lead_grants` on each guard state file and its
+  `.lock`, as for `state/seats`, before the rename-node loop (a profile holds no regex rule, by an
+  older test). bw's atomic writer makes its temp file with `mkstemp` (a random name, `O_EXCL`), so a
+  link planted at a guessable temp name is never followed. A hard link from a write grant to the log is refused
+  too: Seatbelt checks the link's source path (measured 2026-12-05 on sandbox-exec and nono).
 - A `rule` event written before Phase D was never trusted. So the runner and `bw guard review` use
   learned rules only when the state dir is outside every write grant that `lead_grants` would give a
   configured project (`record.load()` has no config, so the check is not there). When the state dir is
@@ -228,8 +229,8 @@ the candidates report ships with it.
 
 Two pull requests:
 
-1. **Data first, no change to any decision:** the `judge_attempts` and `cwd_rel` row fields, a write
-   deny on every `guard*` name in the state dir (files, locks, and the atomic writer's temp files),
+1. **Data first, no change to any decision:** the `judge_attempts` and `cwd_rel` row fields, write
+   denies on the guard files and their locks, an atomic writer with a random temp name,
    `rule` event validation, and `bw guard learned --candidates`. The state-dir check moves to part 2,
    where the runner and review first use a learned rule; this slice acts on none. Rows without the new fields are not evidence, so this ships first
    and starts to gather data.

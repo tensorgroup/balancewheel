@@ -269,6 +269,10 @@ def lead_grants(project, runtime, state_dir):
     # bw's record of task worktrees and its lock: a lead must not mark another folder for removal.
     rules += [("deny", "subpath", os.path.join(state, "worktrees")),
               ("deny", "subpath", os.path.join(state, "worktrees.lock.d"))]
+    # bw's guard log, its state files, and their locks: a lead must not plant a decision, a mark, or a rule,
+    # or a link or FIFO where bw opens next. (bw's atomic writer makes its temp file with mkstemp: a random
+    # name, O_EXCL, so no planted link is followed. A profile holds no regex rule.)
+    rules += [("deny", "literal", os.path.join(state, n + x)) for n in GUARD_STATE for x in ("", ".lock")]
     # Seatbelt checks a rename against the renamed path only, not the names inside it: a lead could move a
     # writable dir out, change a denied name inside it, and move it back (reproduced 2026-12-05 on
     # ~/.kimi-code and on a worktree). So the node of every write root, and of every dir between a root

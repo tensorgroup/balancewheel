@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Fixed (guard state files)
+
+- **No lead can write bw's guard state files or their locks, also when the state dir lies inside a write grant** (a custom `state_dir` in a git common dir). `lead_grants` adds a last literal write deny on each guard file and its `.lock`. Before, only the read was denied there, so a lead could append a decision or a mark to `guard.jsonl`, or put a FIFO where bw takes a lock. bw's atomic JSON writer now makes its temp file with `mkstemp` (a random name, created exclusively), so a link planted at the old guessable name `<file>.<pid>.tmp` is never followed. This changes every lead's sandbox key: containment passes reset.
+
 ### Added (guard learned rules, part 1: the data)
 
 - **Two new fields on each guard decision row in `guard.jsonl`.** `judge_attempts`: how many judge children ran for a gray call (1 for a fresh verdict, 2 after a retry, 0 for a cache hit or a skipped judge, `null` for a call the rules decided). `cwd_rel`: the call's cwd relative to the worktree (`.` at its root, `null` outside it). Learned rules (Phase D) count only rows with a fresh verdict, and bind a rule to its cwd. Older rows have neither field and are never evidence.
