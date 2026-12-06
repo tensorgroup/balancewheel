@@ -15,7 +15,7 @@ not against the prose.
 
 ### Fixed (the guard client deadline)
 
-- **A stalled agy or Kimi guard client is denied again.** The 20 s watchdog in `hook.sh` could not kill the client under a guarded lead's strict signal rule (the two are siblings), so a stalled client reached the runtime's 60 s timeout, which runs the call. The client (`hook.py`) now ends itself with `SIGALRM` at 20 s, and `hook.sh` answers a deny. The test runs it under the sandbox with the strict rule.
+- **A stalled agy or Kimi guard client is denied again.** The 20 s watchdog in `hook.sh` could not kill the client under a guarded lead's strict signal rule (the two are siblings), so a stalled client reached the runtime's 60 s timeout, which runs the call. The client (`hook.py`) now ends itself with `SIGALRM` at 20 s, and `hook.sh` answers a deny. It arms the timer before its imports, with the default action and the signal unblocked, so a disposition the runtime passes down cannot outlast it; only the interpreter's own start runs before the timer. The test runs it under the sandbox with the strict rule, also with `SIGALRM` ignored and blocked at the start, and checks that the client ended on the alarm (exit 142).
 
 ### Added (agy under the guard)
 

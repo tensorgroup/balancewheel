@@ -12,6 +12,19 @@ the deadline is "allow plus a marker line" in shadow and "deny" in acting. It is
 opinion) only when BW_GUARD_MODE is unset; BW_GUARD_MODE set with the socket or token missing
 is a failure. Python 3.9+ standard library only. bw copies this file to a dir no lead can write.
 """
+CLIENT_DEADLINE = 20  # s: the whole client, well inside the runtimes' 60 s hook timeout (a timeout is an allow)
+
+if __name__ == "__main__":
+    # First, before the other imports: SIGALRM ends this process at CLIENT_DEADLINE, and hook.sh then
+    # answers a deny. A process may always signal itself, also under a guarded lead's strict signal rule,
+    # where a watchdog process could not signal this one (measured 2026-12-05). The default action and an
+    # unblocked signal are set here, because a disposition or mask inherited from the runtime would
+    # otherwise outlast the deadline. Only the interpreter's own start runs before this line.
+    import signal
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGALRM])
+    signal.alarm(CLIENT_DEADLINE)
+
 import json
 import os
 import socket
@@ -159,15 +172,7 @@ def run():
         return answer("block", "guard unavailable: " + why)
 
 
-CLIENT_DEADLINE = 20  # s: the whole client, well inside the runtimes' 60 s hook timeout (a timeout is an allow, measured 2026-12-05)
-
-
 def main():
-    # SIGALRM ends this process at CLIENT_DEADLINE (its default action); hook.sh then answers a deny. A process
-    # may always signal itself, also under the strict signal rule of a guarded lead, where a watchdog
-    # process could not signal this one (measured 2026-12-05).
-    import signal
-    signal.alarm(CLIENT_DEADLINE)
     try:
         out = run()
     except BaseException as exc:  # last resort: a hook that dies silently has no opinion, so fail closed
