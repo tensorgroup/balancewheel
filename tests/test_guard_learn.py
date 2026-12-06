@@ -242,3 +242,77 @@ class Candidates(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lift(unittest.TestCase):
+    """learn.lift (part 2): the one function the broker, the eval check, and the fuzz test call."""
+
+    def setUp(self):
+        from lead.guard.normalise import Call
+        from lead.guard.rules import RuleContext, _Env
+        self.Call = Call
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="bw-lift-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.wt = os.path.join(self.tmp, "wt")
+        os.makedirs(os.path.join(self.wt, "src", "inner", ".git"))
+        self.ctx = RuleContext(worktree=self.wt, git_dir=os.path.join(self.wt, ".git"),
+                               common_dir=os.path.join(self.wt, ".git"), home=os.path.join(self.tmp, "home"),
+                               protected_branches=["main"], deploy_commands=[], push_dest=lambda r, s: None,
+                               is_pristine=lambda p: True)
+        self.nested = _Env(self.ctx).nested
+        self.snap = learn.Snapshot({("app", ".", ("swiftlint", "lint", "--strict")): "aaaaaaaaaaaa"},
+                                   {("app", ".", ("frob", "x")): "bbbbbbbbbbbb"}, 0)
+
+    def lift(self, cmd, cwd=None, project="app", mode="acting", snap=None):
+        from lead.guard.rules import decide
+        call = self.Call("pi", "bash", "shell", cmd, (), None, {}, cwd or self.wt, self.wt)
+        return learn.lift(call, decide(call, self.ctx), snap or self.snap, {"project": project}, mode,
+                          self.wt, self.nested, self.ctx.home)
+
+    def test_an_exact_acting_match(self):
+        self.assertEqual(self.lift("swiftlint lint --strict"), ("acting", "aaaaaaaaaaaa"))
+        self.assertEqual(self.lift("swiftlint 'lint' --strict"), ("acting", "aaaaaaaaaaaa"))
+
+    def test_a_shadow_match(self):
+        self.assertEqual(self.lift("frob x"), ("shadow", "bbbbbbbbbbbb"))
+
+    def test_guard_shadow_mode_never_acts(self):
+        self.assertEqual(self.lift("swiftlint lint --strict", mode="shadow"), ("shadow", "aaaaaaaaaaaa"))
+
+    def test_no_match(self):
+        for cmd in ("swiftlint lint --strictx", "swiftlint lint", "swiftlint lint --strict -v", "swiftlint  lint --strict;",
+                    "swiftlint lint --strict | cat", "swiftlint lint --strict \x01", "git frob x"):
+            self.assertIsNone(self.lift(cmd), cmd)
+        self.assertIsNone(self.lift("swiftlint lint --strict", project="other"))
+        self.assertIsNone(self.lift("swiftlint lint --strict", cwd=os.path.join(self.wt, "src")))
+        self.assertIsNone(self.lift("swiftlint lint --strict", cwd=self.tmp))
+
+    def test_a_nested_repo_does_not_match(self):
+        snap = learn.Snapshot({("app", "src/inner", ("swiftlint", "lint")): "cccccccccccc"}, {}, 0)
+        self.assertIsNone(self.lift("swiftlint lint", cwd=os.path.join(self.wt, "src", "inner"), snap=snap))
+
+    def test_a_text_over_the_judge_limit_does_not_match(self):
+        pad = "'" + "'" * 0 + "lint" + "'"
+        long = "swiftlint " + "''" * 2100 + "lint --strict"  # empty quotes: the same vector, a 4 KiB text
+        self.assertEqual(learn.eligible(long)[0], ("swiftlint", "lint", "--strict"))
+        self.assertIsNone(self.lift(long))
+        self.assertEqual(self.lift("swiftlint " + pad + " --strict"), ("acting", "aaaaaaaaaaaa"))
+
+    def test_a_secret_in_the_text_does_not_match(self):
+        snap = learn.Snapshot({("app", ".", ("tool", "AKIAABCDEFGHIJKLMNOP")): "dddddddddddd"}, {}, 0)
+        self.assertIsNone(self.lift("tool AKIAABCDEFGHIJKLMNOP", snap=snap))
+
+    def test_an_empty_snapshot_matches_nothing(self):
+        self.assertIsNone(self.lift("swiftlint lint --strict", snap=learn.EMPTY))
+
+
+class Digest(unittest.TestCase):
+    def test_control_characters_are_refused(self):
+        for text in ("tool a\x01", "tool \x00", "tool \x7f", "tool \x85", "tool a\tb"):
+            self.assertEqual(learn.eligible(text), (None, "control"), repr(text))
+
+    def test_argv_digest_ignores_quoting(self):
+        self.assertEqual(learn.argv_digest("swiftlint 'lint'"), learn.argv_digest("swiftlint lint"))
+        self.assertNotEqual(learn.argv_digest("swiftlint lint"), learn.argv_digest("swiftlint lint2"))
+        self.assertIsNone(learn.argv_digest("a | b"))
+        self.assertIsNone(learn.argv_digest(None))

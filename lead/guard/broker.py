@@ -30,7 +30,7 @@ import uuid
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 
-from lead.guard import guard_version, judging, record, rules_version  # noqa: E402
+from lead.guard import guard_version, judging, learn, record, rules_version  # noqa: E402
 from lead.guard.judge import call_text  # noqa: E402
 from lead.guard.normalise import normalise  # noqa: E402
 from lead.guard.redact import digest, redact  # noqa: E402
@@ -52,17 +52,7 @@ def _pct(vals, q):
     return vals[min(len(vals) - 1, int(round(q * (len(vals) - 1))))]
 
 
-def cwd_rel(cwd, worktree):
-    """The call's cwd relative to the worktree ("." at its root), or None outside it or when unknown."""
-    if not cwd or not worktree or "\x00" in cwd:  # a NUL: realpath raises on 3.10+, keeps it on 3.9
-        return None
-    try:  # as normalise._real: a malformed cwd (a NUL) must not turn a decision into an internal error
-        cwd, wt = os.path.realpath(cwd), os.path.realpath(worktree)
-    except (OSError, ValueError):
-        return None
-    if cwd == wt:
-        return "."
-    return os.path.relpath(cwd, wt) if cwd.startswith(wt + os.sep) else None
+cwd_rel = learn.cwd_rel  # moved to learn.py; kept for callers
 
 
 class Broker:

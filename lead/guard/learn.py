@@ -5,11 +5,14 @@ A learned rule is one exact argument vector, bound to a key, a project, and a cw
 today) decides nothing: it says which calls are eligible and which vectors marks would suggest.
 The design is docs/superpowers/specs/2026-12-05-guard-learned-rules-design.md.
 """
+import hashlib
+import json
+import os
 import re
 import shlex
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, namedtuple
 
-from . import lexer, record, review
+from . import judge, lexer, record, review
 
 LEARNABLE = ("gray:unknown-command",)
 MAX_ARGS = 12
@@ -74,9 +77,70 @@ def eligible(text):
         return None, "shell-word"
     if argv[0].casefold() in REFUSED:
         return None, "refused-program"
+    if any(_control(c) for c in text):
+        return None, "control"  # NUL and other control characters (after the checks above keep their reasons)
     if len(argv) - 1 > MAX_ARGS:
         return None, "too-many-args"
     return argv, None
+
+
+def _control(c):
+    o = ord(c)
+    return o < 0x20 or o == 0x7f or 0x80 <= o < 0xa0
+
+
+def argv_digest(text):
+    """The SHA-256 of the eligible vector of `text` (JSON), or None when `text` is not eligible. The
+    broker computes it on the call text before redaction, so a redacted row still matches its own vector."""
+    argv = eligible(text)[0] if isinstance(text, str) else None
+    return None if argv is None else hashlib.sha256(json.dumps(list(argv)).encode()).hexdigest()
+
+
+def cwd_rel(cwd, worktree):
+    """The call's cwd relative to the worktree ("." at its root), or None outside it or when unknown."""
+    if not cwd or not worktree or "\x00" in cwd:  # a NUL: realpath raises on 3.10+, keeps it on 3.9
+        return None
+    try:  # as normalise._real: a malformed cwd (a NUL) must not turn a decision into an internal error
+        cwd, wt = os.path.realpath(cwd), os.path.realpath(worktree)
+    except (OSError, ValueError):
+        return None
+    if cwd == wt:
+        return "."
+    return os.path.relpath(cwd, wt) if cwd.startswith(wt + os.sep) else None
+
+
+# One session's learned rules: `acting` and `shadow` map (project, cwd_rel, argv) to the rule id, and
+# `offset` is the log size when the runner folded them (the broker reads the tail from there).
+Snapshot = namedtuple("Snapshot", "acting shadow offset")
+EMPTY = Snapshot({}, {}, 0)
+
+
+def within_judge_limits(call, worktree, home, rule):
+    """True when the judge would take this call (no secret, inside its input limit), so a respelling of a
+    learned vector cannot be lifted where the judge refuses the text."""
+    return judge.prepare(call, worktree, home, rule)[0] is not None
+
+
+def lift(call, d, snapshot, session, mode, worktree, nested, home=None):
+    """("acting", id), ("shadow", id), or None for one call after `rules.decide` gave `d`. Only an
+    exact eligible one-segment shell call whose rules decision is the learnable gray matches; an acting
+    rule acts only while the guard acts (in guard shadow it is a shadow match). `nested(cwd)` says
+    whether the cwd is in a repo nested in the worktree."""
+    if not (snapshot.acting or snapshot.shadow):
+        return None
+    if call.kind != "shell" or d.source != "gray" or d.decision != "ask" or d.rule not in LEARNABLE:
+        return None
+    argv = eligible(call.command or "")[0]
+    if argv is None:
+        return None
+    rel = cwd_rel(call.cwd, worktree)
+    if rel is None or nested(call.cwd):
+        return None
+    k = (session.get("project"), rel, argv)
+    rid, state = (snapshot.acting[k], "acting") if k in snapshot.acting else (snapshot.shadow.get(k), "shadow")
+    if rid is None or not within_judge_limits(call, worktree, home, d.rule):
+        return None
+    return ("acting" if state == "acting" and mode == "acting" else "shadow", rid)
 
 
 MIN_DECISIONS = 3
