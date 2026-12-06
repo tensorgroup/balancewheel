@@ -13,7 +13,16 @@ from . import lexer, record, review
 
 LEARNABLE = ("gray:unknown-command",)
 MAX_ARGS = 12
-_PROGRAM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+_PROGRAM = re.compile(r"[a-z0-9][a-z0-9._+-]*")  # fullmatch; lower case only (see "program-case")
+# Shell reserved words and builtins that change the shell or run a word as code: never a learned program.
+SHELL_WORDS = frozenset((
+    "if", "then", "else", "elif", "fi", "case", "esac", "for", "while", "until", "do", "done", "select",
+    "function", "coproc", "in", "!", "{", "}", "[[", "]]",
+    "source", "alias", "unalias", "trap", "export", "set", "unset", "declare", "typeset", "local", "readonly",
+    "shopt", "enable", "hash", "ulimit", "umask", "cd", "pushd", "popd", "eval", "let", "read", "mapfile",
+    "readarray", "fc", "history", "bind", "complete", "compgen", "disown", "wait", "kill", "jobs", "fg", "bg",
+    "suspend", "logout", "exit", "return", "shift", "getopts", "printf", "echo", "test",
+))
 
 # Programs that act outside the OS floor or the machine, or turn any argument into code. A floor, not
 # a proof (the design's "The refused set"). Casefolded: the default macOS volume ignores case.
@@ -22,12 +31,13 @@ REFUSED = frozenset(n.casefold() for n in (
     "command", "builtin", "exec", "env", "xargs", "sudo", "doas", "timeout", "nohup", "nice", "stdbuf",
     "time", "caffeinate", "script", "watch", "parallel",
     # interpreters and shells the rules do not already handle
-    "osascript", "awk", "php", "lua", "Rscript", "deno", "bun", "tsx", "ts-node", "ksh", "dash", "fish", "pwsh",
+    "osascript", "awk", "gawk", "mawk", "nawk", "php", "lua", "Rscript", "deno", "bun", "tsx", "ts-node", "ksh",
+    "dash", "fish", "pwsh", "csh", "tcsh",
     # fetch-and-run and installers
-    "npx", "uvx", "bunx", "pnpm", "yarn", "pip", "pipx", "uv", "brew",
+    "npx", "uvx", "bunx", "pnpm", "yarn", "pip", "pip3", "pipx", "uv", "brew",
     # network and remote-effect tools
-    "ssh", "scp", "sftp", "rsync", "curl", "wget", "http", "xh", "aria2c", "nc", "open", "aws", "gcloud", "az",
-    "fly", "vercel", "helm", "kubectl",
+    "ssh", "scp", "sftp", "rsync", "curl", "wget", "http", "https", "xh", "aria2c", "nc", "ncat", "netcat",
+    "socat", "telnet", "open", "aws", "gcloud", "az", "fly", "vercel", "helm", "kubectl",
     # the rules decide their known subcommands; an unknown one is not learned (a git alias can run a shell)
     "gh", "git",
 ))
@@ -55,8 +65,13 @@ def eligible(text):
     if any(t.unexpanded for t in toks):
         return None, "expansion"
     argv = tuple(t.text for t in toks)
-    if not _PROGRAM.match(argv[0]):
+    if argv[0] != argv[0].lower():
+        # the default macOS volume ignores case: `Python3` runs python3, which the rules match case-sensitively
+        return None, "program-case"
+    if not _PROGRAM.fullmatch(argv[0]):
         return None, "program-path"  # a path, an assignment prefix, or an odd name
+    if argv[0] in SHELL_WORDS:
+        return None, "shell-word"
     if argv[0].casefold() in REFUSED:
         return None, "refused-program"
     if len(argv) - 1 > MAX_ARGS:
@@ -68,13 +83,6 @@ MIN_DECISIONS = 3
 MIN_SESSIONS = 2
 
 
-def _unique(decisions):
-    seen, out = set(), []
-    for d in review.real(decisions):
-        if d.get("id") not in seen:
-            seen.add(d.get("id"))
-            out.append(d)
-    return out
 
 
 def _judged(d):
@@ -87,7 +95,8 @@ def _evidence(d, argv, current_keys):
     m = d.get("mark") or {}
     return (argv is not None and record.evidence_key(d) in current_keys and d.get("rule") in LEARNABLE
             and _judged(d) and review.allowed(d) and m.get("sampled") is True and m.get("verdict") == "right"
-            and isinstance(d.get("cwd_rel"), str) and isinstance(d.get("project"), str))
+            and isinstance(d.get("cwd_rel"), str) and isinstance(d.get("project"), str)
+            and isinstance(d.get("session_id"), str) and bool(d.get("session_id")))
 
 
 def candidates(decisions, current_keys):
@@ -98,10 +107,14 @@ def candidates(decisions, current_keys):
              learnable calls under a current key (marked or not): the data for any slot later;
     refused: reason -> count over the same calls, for the ones that are not eligible.
     Rejections and the redacted-row veto belong to part 2."""
-    ds = _unique(decisions)
-    argvs = {d.get("id"): eligible(d.get("call") or "") for d in ds}
-    veto = {argvs[d.get("id")][0] for d in ds
+    ds = review.real(decisions)
+    # a vector stopped or marked wrong in any row vetoes it; an id seen twice is never evidence (record.load
+    # folds marks into one of the rows, so which row is real cannot be told)
+    ids = Counter(d.get("id") for d in ds)
+    veto = {eligible(d.get("call") or "")[0] for d in ds
             if not review.allowed(d) or (d.get("mark") or {}).get("verdict") == "wrong"}
+    ds = [d for d in ds if isinstance(d.get("id"), str) and d.get("id") and ids[d.get("id")] == 1]
+    argvs = {d.get("id"): eligible(d.get("call") or "") for d in ds}
     groups = defaultdict(lambda: {"ids": [], "sessions": set()})
     observed, refused = defaultdict(set), Counter()
     for d in ds:

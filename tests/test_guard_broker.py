@@ -871,9 +871,6 @@ class StandaloneServeTests(unittest.TestCase):
             self.seen_from("--on-judge-failure", "ask")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 
 def judged_allow(argv, timeout, **kw):
@@ -908,3 +905,12 @@ class LearnedRowFieldTests(BrokerBase):
         rows = self.decisions()
         self.assertEqual([(d["source"], d["judge_attempts"]) for d in rows],
                          [("judge", 1), ("judge", 0), ("rule", None)])
+
+    def test_a_nul_in_the_cwd_keeps_the_decision(self):
+        r = self.ask_in("ls", self.wt + "/a\x00b")
+        self.assertIn(r.get("decision"), ("allow", "ask", "block"), r)
+        self.assertIsNone(self.decisions()[-1]["cwd_rel"])
+
+
+if __name__ == "__main__":
+    unittest.main()

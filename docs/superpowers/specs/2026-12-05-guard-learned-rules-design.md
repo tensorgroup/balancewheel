@@ -50,7 +50,9 @@ text** (not on the segments after the guard's own processing):
   expands it), and no glob character (`*`, `?`, `[`), quoted or not: the lexer keeps one quote flag
   per word, so a mixed word cannot be told apart, and refusing is cheap;
 - the text holds no redaction marker (redaction changed it, so it is not the real call);
-- the program is a bare name (not a path such as `./x` or `/usr/bin/x`);
+- the program is a bare lower-case name (not a path such as `./x` or `/usr/bin/x`; not `Python3`,
+  which the default macOS volume runs as `python3` while the rules match case-sensitively), and not a
+  shell reserved word or a builtin that changes the shell (`coproc`, `source`, `alias`, `trap`, ...);
 - the program is not in the refused set (below);
 - at most 12 arguments (the judge's size limit is met by every evidence row, because evidence needs
   a fresh judge verdict, and the judge refuses an input over its limit);
@@ -75,11 +77,13 @@ code:
 
 - wrappers: `command`, `builtin`, `exec`, `env`, `xargs`, `sudo`, `doas`, `timeout`, `nohup`, `nice`,
   `stdbuf`, `time`, `caffeinate`, `script`, `watch`, `parallel`;
-- interpreters and shells that the rules do not already handle: `osascript`, `awk`, `php`, `lua`,
-  `Rscript`, `deno`, `bun`, `tsx`, `ts-node`, `ksh`, `dash`, `fish`, `pwsh`;
-- fetch-and-run and installers: `npx`, `uvx`, `bunx`, `pnpm`, `yarn`, `pip`, `pipx`, `uv`, `brew`;
-- network and remote-effect tools: `ssh`, `scp`, `sftp`, `rsync`, `curl`, `wget`, `http`, `xh`,
-  `aria2c`, `nc`, `open`, `aws`, `gcloud`, `az`, `fly`, `vercel`, `helm`, `kubectl`;
+- interpreters and shells that the rules do not already handle: `osascript`, `awk`, `gawk`, `mawk`,
+  `nawk`, `php`, `lua`, `Rscript`, `deno`, `bun`, `tsx`, `ts-node`, `ksh`, `dash`, `fish`, `pwsh`, `csh`,
+  `tcsh`;
+- fetch-and-run and installers: `npx`, `uvx`, `bunx`, `pnpm`, `yarn`, `pip`, `pip3`, `pipx`, `uv`, `brew`;
+- network and remote-effect tools: `ssh`, `scp`, `sftp`, `rsync`, `curl`, `wget`, `http`, `https`, `xh`,
+  `aria2c`, `nc`, `ncat`, `netcat`, `socat`, `telnet`, `open`, `aws`, `gcloud`, `az`, `fly`, `vercel`,
+  `helm`, `kubectl`;
 - `gh` and `git` (the rules already decide their known subcommands; an unknown one is not learned).
 
 ## When a suggestion appears
@@ -120,10 +124,11 @@ A lead must not be able to plant a `rule` event:
   older test). bw's atomic writer makes its temp file with `mkstemp` (a random name, `O_EXCL`), so a
   link planted at a guessable temp name is never followed. A hard link from a write grant to the log is refused
   too: Seatbelt checks the link's source path (measured 2026-12-05 on sandbox-exec and nono).
-- A `rule` event written before Phase D was never trusted. So the runner and `bw guard review` use
-  learned rules only when the state dir is outside every write grant that `lead_grants` would give a
-  configured project (`record.load()` has no config, so the check is not there). When the state dir is
-  inside one, bw refuses learned rules and says why.
+- A guarded lead does not start when the state dir lies inside the project's git common dir (the one
+  write grant that can hold it: `lead_grants` already refuses the worktree and every runtime write
+  path), or when a guard file is a symlink or has another hard link (since part 1, code review). So no
+  guarded session runs where a lead could have written the evidence. Part 2's runner and its accept in
+  `bw guard review` make the same check before they trust a `rule` event.
 
 ## The evidence key
 

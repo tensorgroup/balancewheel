@@ -770,6 +770,28 @@ class GuardRunner(RunnerCase):
         self.assertIn("overlaps", p.stdout.read())
         self.assertIsNone(self.fake("b"))
 
+    def test_state_dir_inside_a_linked_worktrees_git_common_dir_is_refused(self):
+        # A linked worktree: the common dir is outside the worktree and is a write grant.
+        from types import SimpleNamespace
+        common = self.repo.parent / "main" / ".git"; common.mkdir(parents=True)
+        wt = self.repo.parent / "linked"; wt.mkdir()
+        lead = {"runtime": "pi", "autonomy": "guard", "autonomy_source": "config", "plan": "x"}
+        ctx = SimpleNamespace(config={"leads": {"lb": lead}}, state=str(common / "bw-state"),
+                              project=SimpleNamespace(worktree=str(wt), common_dir=str(common), worktree_key="k",
+                                                      profile="p"))
+        why = runner._guard_ready(ctx, "lb")
+        self.assertIsNotNone(why)
+        self.assertIn("git common dir", why)
+
+    def test_a_linked_guard_log_exits_7(self):
+        self.state.mkdir(parents=True, exist_ok=True)
+        log = self.state / "guard.jsonl"; log.write_text("")
+        os.link(log, self.state.parent / "elsewhere")
+        p = self.start("--use", "lb", "--guard", "pi")
+        self.assertEqual(p.wait(15), 7)
+        self.assertIn("guard.jsonl", p.stdout.read())
+        self.assertIsNone(self.fake("b"))
+
     def test_stale_socket_from_a_killed_run_does_not_stop_the_next_start(self):
         gdir = self.state / "guard" / self.key()
         gdir.mkdir(parents=True)

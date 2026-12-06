@@ -56,7 +56,10 @@ def cwd_rel(cwd, worktree):
     """The call's cwd relative to the worktree ("." at its root), or None outside it or when unknown."""
     if not cwd or not worktree:
         return None
-    cwd, wt = os.path.realpath(cwd), os.path.realpath(worktree)
+    try:  # as normalise._real: a malformed cwd (a NUL) must not turn a decision into an internal error
+        cwd, wt = os.path.realpath(cwd), os.path.realpath(worktree)
+    except (OSError, ValueError):
+        return None
     if cwd == wt:
         return "."
     return os.path.relpath(cwd, wt) if cwd.startswith(wt + os.sep) else None

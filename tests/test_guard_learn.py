@@ -34,9 +34,11 @@ class Eligible(unittest.TestCase):
             "unparsed": ["echo 'a"],
             "operator": ["a | b", "a && b", "a; b", "a &", "(a)", "a\nb", "a > f"],
             "expansion": ["echo $HOME", "echo `x`"],
-            "program-path": ["./x", "/usr/bin/x", "X=1 tool"],
-            "refused-program": ["curl https://example.com", "CURL https://example.com", "Git frob",
-                                "timeout 5 tool", "gh pr view 12"],
+            "program-path": ["./x", "/usr/bin/x", "x=1 tool", "'tool\n' a"],
+            "refused-program": ["curl https://example.com", "timeout 5 tool", "gh pr view 12", "pip3 install x",
+                                "gawk 1", "socat a b"],
+            "program-case": ["CURL https://example.com", "Git frob", "Python3 -c x", "BASH b.sh", "Node -e x"],
+            "shell-word": ["coproc tool", "source x", "function f", "alias x=y"],
             "too-many-args": ["tool " + " ".join(str(i) for i in range(13))],
             "empty": ["", "   "],
         }
@@ -62,7 +64,8 @@ class ValidRule(unittest.TestCase):
     def test_invalid(self):
         bad = [dict(argv="swiftlint lint"), dict(argv=[]), dict(argv=["a", 1]), dict(key=["product"]),
                dict(action="grant"), dict(id="xyz"), dict(v=2), dict(v=True), dict(ts="2026-12-05T00:00:00Z"),
-               dict(ts=True), dict(ts=math.inf), dict(project=None), dict(cwd_rel=3), dict(evidence="a")]
+               dict(ts=True), dict(ts=math.inf), dict(ts=math.nan), dict(project=None), dict(cwd_rel=3),
+               dict(evidence="a"), dict(id="0123456789ab\n")]
         for kw in bad:
             self.assertIsNotNone(record.valid_rule(rule_event(**kw)), kw)
         e = rule_event(); del e["id"]
@@ -85,13 +88,14 @@ class LoadRules(unittest.TestCase):
         self.assertEqual(len(warn), 1)
         self.assertNotIn("\x1b", warn[0])
 
+    def test_a_huge_int_ts_is_valid_and_does_not_crash_load(self):
+        record.append(self.state, rule_event(ts=10 ** 400))
+        self.assertEqual(len(record.load(self.state)["rules"]), 1)
+
     def test_round_trip_keeps_the_numeric_ts(self):
         record.append(self.state, rule_event(ts=1700000000.25))
         self.assertEqual(record.load(self.state)["rules"][0]["ts"], 1700000000.25)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 KEY = ("product", "pi", "r1", "d1", "test/judge", "h1")
@@ -157,9 +161,16 @@ class Candidates(unittest.TestCase):
     def test_self_test_is_not_evidence(self):
         self.assertEqual(self.suggested(three()[:2] + [dec(session="s2", self_test=True)]), [])
 
-    def test_duplicate_ids_count_once(self):
-        a, b = dec(session="s1"), dec(session="s2")
-        self.assertEqual(self.suggested([a, b, dict(b)]), [])
+    def test_a_duplicated_id_is_not_evidence(self):
+        a, b, c = three()
+        self.assertEqual(self.suggested([a, b, c, dict(c)]), [])
+
+    def test_a_veto_on_a_duplicate_row_still_counts(self):
+        a, b, c = three()
+        self.assertEqual(self.suggested([a, b, c, dec(session="s3"), dict(c, mark={"verdict": "wrong", "sampled": True})]), [])
+
+    def test_a_missing_session_id_is_not_a_session(self):
+        self.assertEqual(self.suggested(three()[:2] + [dec(session=None)]), [])
 
     def test_a_stop_of_the_vector_under_any_key_vetoes(self):
         self.assertEqual(self.suggested(three() + [dec(key=OLD, decision="block", rule="block:x", mark=None)]), [])
@@ -216,3 +227,7 @@ class Candidates(unittest.TestCase):
         out = io.StringIO()
         learn.print_candidates(self.run_([]), out)
         self.assertIn("no evidence yet", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

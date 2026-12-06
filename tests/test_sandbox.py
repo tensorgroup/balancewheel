@@ -673,8 +673,9 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         log = self.state / "guard.jsonl"; log.write_text('{"type": "decision"}\n')
         self.assert_denied(self.wt, f"echo x >> {log}", log)
         self.sh(self.wt, f"true > {self.state}/guard-mode.json.lock; mkfifo {self.state}/guard-offer.json.lock;"
-                         f" mv {log} {self.state}/g2; echo x > {self.state}/guard-offer.json; echo ok > {self.wt}/inside")
-        for planted in ("guard-mode.json.lock", "guard-offer.json.lock", "g2", "guard-offer.json"):
+                         f" mv {log} {self.state}/g2; echo x > {self.state}/guard-offer.json;"
+                         f" echo '{{}}' > {self.wt}/x; mv {self.wt}/x {self.state}/guard-mode.json; echo ok > {self.wt}/inside")
+        for planted in ("guard-mode.json.lock", "guard-offer.json.lock", "g2", "guard-offer.json", "guard-mode.json"):
             self.assertFalse(os.path.lexists(self.state / planted), planted)
         self.assertEqual(log.read_text(), '{"type": "decision"}\n')
         self.assertEqual((self.wt / "inside").read_text(), "ok\n")

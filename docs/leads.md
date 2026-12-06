@@ -203,7 +203,8 @@ once for each bw-contained lead runtime.
   runtime version). An agy lead in `guard` or `bypass` runs under `bw sandbox` (since 2026-12-05; see
   "agy under the guard" below). `bw status` prints a `guard:` line
   per evidence key, and `bw lead` exits 7 when a guarded lead cannot start: the state dir
-  overlaps the worktree, the socket path is over the length limit, the runtime's hook is not
+  overlaps the worktree or lies inside the git common dir, a guard state file is a link (since
+  2026-12-05), the socket path is over the length limit, the runtime's hook is not
   installed, the guard clients could not be copied, the start-time self-test fails, or Node 22.6+
   is missing (a guarded pi lead needs it). Two per-profile keys steer the rules:
   `protected_branches` (default `main`, `master`; a push or a fetch into one asks) and

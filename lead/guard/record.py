@@ -64,7 +64,7 @@ def load(state_dir):
             "errors": errors, "warnings": warnings, "rules": rules}
 
 
-_RULE_ID = re.compile(r"^[0-9a-f]{12}$")
+_RULE_ID = re.compile(r"[0-9a-f]{12}")
 
 
 def _strs(v, n=None):
@@ -77,14 +77,16 @@ def valid_rule(e):
     checks = (
         (e.get("type") == "rule", "type is not rule"),
         (type(e.get("v")) is int and e.get("v") == 1, "v is not 1"),
-        (isinstance(e.get("id"), str) and bool(_RULE_ID.match(e.get("id"))), "id is not 12 hex"),
+        (isinstance(e.get("id"), str) and bool(_RULE_ID.fullmatch(e.get("id"))), "id is not 12 hex"),
         (e.get("action") in ("accept", "reject", "forget"), "unknown action"),
         (_strs(e.get("argv")) and bool(e.get("argv")), "argv is not a non-empty list of strings"),
         (isinstance(e.get("project"), str), "project is not a string"),
         (isinstance(e.get("cwd_rel"), str), "cwd_rel is not a string"),
         (_strs(e.get("key"), 2), "key is not two strings"),
         (_strs(e.get("evidence")), "evidence is not a list of strings"),
-        (type(e.get("ts")) in (int, float) and math.isfinite(e.get("ts")), "ts is not a finite number"),
+        # an int is finite (math.isfinite overflows on a huge one); a float must not be inf or nan
+        (type(e.get("ts")) is int or (type(e.get("ts")) is float and math.isfinite(e.get("ts"))),
+         "ts is not a finite number"),
     )
     return next((why for ok, why in checks if not ok), None)
 

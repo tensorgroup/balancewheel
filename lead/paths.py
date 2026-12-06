@@ -22,6 +22,12 @@ def state_dir(config=None):
     return (config or load_config())["state_dir"]
 
 
+def _umask():
+    m = os.umask(0)
+    os.umask(m)
+    return m
+
+
 def write_json_atomic(path, obj):
     """Temp file in the same directory, then rename: readers never see a partial file. The temp file has a
     random name and is created exclusively (mkstemp), so a link or FIFO planted at a guessable name is never
@@ -30,6 +36,7 @@ def write_json_atomic(path, obj):
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=os.path.basename(path) + ".", suffix=".tmp")
     try:
+        os.fchmod(fd, 0o666 & ~_umask())  # the mode open() gave before: a user-chosen output stays readable
         with os.fdopen(fd, "w") as f:
             json.dump(obj, f)
         os.replace(tmp, path)

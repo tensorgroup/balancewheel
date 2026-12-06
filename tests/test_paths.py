@@ -28,6 +28,14 @@ class WriteJsonAtomic(unittest.TestCase):
         with open(self.path) as f:
             self.assertEqual(json.load(f), {"a": 1})
 
+    def test_the_file_mode_follows_the_umask(self):
+        old = os.umask(0o022)
+        try:
+            paths.write_json_atomic(self.path, {"a": 1})
+        finally:
+            os.umask(old)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o644)
+
     def test_a_failed_write_removes_its_temp(self):
         with mock.patch("lead.paths.json.dump", side_effect=ValueError("boom")):
             with self.assertRaises(ValueError):

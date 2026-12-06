@@ -770,6 +770,18 @@ def _guard_ready(ctx, lead_name):
         sandbox.refuse_overlap(ctx.state, [ctx.project.worktree])
     except ValueError as e:
         return f"the guard state dir must be outside the worktree: {e}"
+    # The git common dir is a write grant too. With the state dir inside it, the lead could change the guard
+    # clients it runs on every call, a temp file before bw renames it, or a lock (the sandbox denies only
+    # named files there). So a guarded lead does not start in that layout.
+    common = getattr(ctx.project, "common_dir", None)
+    try:
+        sandbox.refuse_overlap(ctx.state, [common] if isinstance(common, str) and common else [])
+    except ValueError as e:
+        return f"the guard state dir must be outside the git common dir, a lead write grant: {e}"
+    linked = sandbox.linked_guard_files(ctx.state)
+    if linked:
+        return ("a guard state file has another name (a hard or symbolic link), so a lead may have written it: "
+                + ", ".join(linked))
     if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # unreachable today: agy guard is bw-contained
         return "a guarded agy lead runs under bw sandbox with its own gemini dir; this lead does not"
     if lead["runtime"] == "kimi" and not guard_install.kimi_installed():
