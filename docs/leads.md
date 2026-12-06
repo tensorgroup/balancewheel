@@ -1,6 +1,6 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05 (latest): `bw seat --read` lets a seat read another repo; `bw status` and the cockpit
+*Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
 show open panels ("bw status"). Updated 2026-12-05
 (earlier): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
 worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (earlier): learned rules, part 1 ("Learned rules: the data"): new row fields, the
@@ -68,6 +68,7 @@ outside a git worktree it shows `bw status`.
     bw guard install kimi    # add the guard's hook block to Kimi's config.toml (uninstall: bw guard uninstall kimi)
     bw panel <checkpoint> [target]  # convene a review panel (your lead does this for you; see below)
     bw panel status [<panel-id>]    # open panels of this worktree (also: ask, log, amend)
+    bw panel reads [add|rm <dir>]   # the repos a lead's panel may let seats read (yours; a lead cannot change it)
     bw seat list             # seats, their verification, and caps (the panel runs seats; you rarely run one)
     bw seat <id> "prompt"    # run one read-only seat by hand
     bw seat <id> --read DIR "prompt"  # the seat may also read another repo (never write it; at most 4)

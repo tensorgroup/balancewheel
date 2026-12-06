@@ -30,7 +30,7 @@ seeded files in a seat home (`seed.py`), a seat's own login (`login.py`), the ot
 the seat briefs (`templates/`, `render.py`), the roster and stand-ins (`roster.py`), the worker that runs round 1 (`run.py`), merging
 and counts (`merge.py`), the record (`record.py`), state and the lead's view (`state.py`), request
 files (`channel.py`), the service with its watchdog (`service.py`), the open-panel rows for `bw status` and the
-cockpit (`progress.py`), and the command line (`cli.py`);
+cockpit (`progress.py`), the user's list of repos seats may read (`reads.py`), and the command line (`cli.py`);
 `packs/` holds `bw pack export` (`export.py`). `bin/bw-panel-wait` is the wait helper a lead runs, and `lead/protocol/panel.md` is the lead's
 instruction text. `claude/` holds the Claude Code live-pane plugin (`claude/live-pane`, TypeScript with its own
 tests). `bw` must run from a checkout no lead edits.

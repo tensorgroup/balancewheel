@@ -101,6 +101,7 @@ def denied_ports(config=None):
 # Where `bw seat verify` runs its attacks: each run dir holds a copy of a seat's login while it runs.
 # A lead never reads it, and a seat reads only its own attack's target and home (seats.grants).
 SEAT_ATTACK_ROOT = os.path.join("~", ".cache", "bw-seat-attack")
+PANEL_READS_FILES = ("panel-reads.json", "panel-reads.lock")  # panel.reads FILE and LOCK
 # bw's guard log and guard state files under state_dir: a lead never reads them
 GUARD_STATE = ("guard.jsonl", "guard-mode.json", "guard-verify.json", "guard-eval.json", "guard-offer.json",
                "guard-interactive.json")
@@ -289,6 +290,11 @@ def lead_grants(project, runtime, state_dir):
     # or a link or FIFO where bw opens next. (bw's atomic writer makes its temp file with mkstemp: a random
     # name, O_EXCL, so no planted link is followed. A profile holds no regex rule.)
     rules += [("deny", "literal", os.path.join(state, n + x)) for n in GUARD_STATE for x in ("", ".lock")]
+    # The panels' state (a planted panel.json would name read dirs the user never allowed) and the user's
+    # list of repos seats may read, with its lock (2026-12-05): bw's own, even when a custom state_dir lies
+    # inside a write grant.
+    rules.append(("deny", "subpath", os.path.join(state, "panels")))
+    rules += [("deny", "literal", os.path.join(state, n)) for n in PANEL_READS_FILES]
     # Seatbelt checks a rename against the renamed path only, not the names inside it: a lead could move a
     # writable dir out, change a denied name inside it, and move it back (reproduced 2026-12-05 on
     # ~/.kimi-code and on a worktree). So the node of every write root, and of every dir between a root
@@ -322,6 +328,7 @@ def lead_grants(project, runtime, state_dir):
     # project's redacted calls and judge reasons): never readable by a lead, except its own view
     # (which holds its panels' view dirs and the wait helper).
     denied = [os.path.join(state, "sealed"), os.path.join(state, "inbox.jsonl"), views, os.path.join(state, "panels")]
+    denied += [os.path.join(state, n) for n in PANEL_READS_FILES]  # a lead neither reads the list nor holds its lock
     denied += [os.path.join(state, n + x) for n in GUARD_STATE for x in ("", ".lock")]  # a lock, too: no contention
     # All of bw's seat state (homes and logins hold a seat's own OAuth login; staging may hold staged
     # token bytes; a lead that opened the login lock could hold it), and the seat attack's run dirs.

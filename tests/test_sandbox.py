@@ -292,6 +292,27 @@ class Grants(unittest.TestCase):
                                                      for a, k, p in g.rules if a == "allow" and k == "subpath"))
             self.assertGreater(raw.index(rule), max(raw_allows) if raw_allows else -1)
 
+    def test_panel_state_and_the_reads_list_write_and_read_denied_last(self):
+        # A custom state_dir inside a linked worktree's git common dir (as above): a lead must not plant a
+        # panel.json naming read dirs, nor edit, read, or lock the user's list of repos seats may read.
+        self.state = Path(self.common) / "bw-state"; self.state.mkdir()
+        g = self.grants(self.wt)
+        st = os.path.realpath(str(self.state))
+        last_allow = max(i for i, r in enumerate(g.rules) if r[0] == "allow")
+        prof = sandbox.seatbelt_profile(g, str(self.root / "scratch"))
+        raw = sandbox.nono_profile(g, str(self.root / "scratch"))["unsafe_macos_seatbelt_rules"]
+        raw_allows = [i for i, r in enumerate(raw) if r.startswith("(allow file-write*")]
+        cases = [("subpath", os.path.join(st, "panels"))] + [("literal", os.path.join(st, n))
+                                                            for n in ("panel-reads.json", "panel-reads.lock")]
+        for kind, path in cases:
+            self.assertGreater(g.rules.index(("deny", kind, path)), last_allow, path)
+            rule = f'(deny file-write* ({kind} "{path}"))'
+            self.assertGreater(prof.index(rule), max(prof.index(f'(allow file-write* (subpath "{p}"))')
+                                                     for a, k, p in g.rules if a == "allow" and k == "subpath"))
+            self.assertGreater(raw.index(rule), max(raw_allows) if raw_allows else -1)
+        for n in ("panel-reads.json", "panel-reads.lock", "panels"):
+            self.assertIn(os.path.join(st, n), g.deny_read)
+
     def test_lead_grants_deny_task_marker_and_record(self):
         # A lead in a task worktree cannot forge its bw-task marker or edit bw's record of task worktrees.
         g = self.grants(self.wt)
@@ -366,8 +387,10 @@ class Grants(unittest.TestCase):
                      "".join(sandbox.nono_profile(g, str(self.root / "scratch"))["unsafe_macos_seatbelt_rules"])):
             self.assertIn(f'(deny file-read* (subpath "{panels}"))', prof)
             self.assertIn(f'(allow file-read* (subpath "{own}"))', prof)
-        for _, _, path in g.rules:  # no write grant covers a work dir either
-            self.assertFalse(panels == path or panels.startswith(path.rstrip("/") + "/"), path)
+        for action, _, path in g.rules:  # no write grant covers a work dir either (a deny may name it)
+            if action == "allow":
+                self.assertFalse(panels == path or panels.startswith(path.rstrip("/") + "/"), path)
+        self.assertIn(("deny", "subpath", panels), g.rules)
 
     def test_nono_profile_shape(self):
         p = sandbox.nono_profile(self.grants(self.wt), str(self.root / "scratch"))

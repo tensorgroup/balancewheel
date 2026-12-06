@@ -5,6 +5,7 @@
     bw panel log <panel-id> < verdicts.json
     bw panel amend <panel-id> < patch.json
     bw panel status [<panel-id>]
+    bw panel reads [add <dir> | rm <dir>]
 
 Output goes to the given streams only. Exit 0; 1 when a foreground run failed; 2 on a usage error
 or a refused request (the message on stderr, prefixed `bw panel:`).
@@ -19,7 +20,7 @@ import time
 
 from lead.guard.review import safe
 from lead.projects import resolve_project
-from panel import channel, run, service
+from panel import channel, reads, run, service
 from panel import state as pstate
 
 SUBCOMMANDS = ("ask", "log", "amend", "status")
@@ -259,6 +260,27 @@ def _status(a, state, project, out, err) -> int:
     return 0
 
 
+def _reads(argv, state, out, err) -> int:
+    """`bw panel reads`: list; `add <dir>`: check it fully, then list it; `rm <dir>`: take it off."""
+    try:
+        if not argv:
+            listed = reads.load(state)
+            _say(out, "\n".join(safe(d) for d in listed) if listed else
+                 "bw: no repo is on the panel reads list (bw panel reads add <dir>)")
+            return 0
+        if len(argv) != 2 or argv[0] not in ("add", "rm"):
+            return _refuse(err, "usage error: bw panel reads [add <dir> | rm <dir>]")
+        if argv[0] == "add":
+            _say(out, f"bw: seats may read {safe(reads.add(state, argv[1]))} when a panel names it")
+            return 0
+        if reads.remove(state, argv[1]):
+            _say(out, f"bw: removed {safe(argv[1])} from the panel reads list")
+            return 0
+        return _refuse(err, f"{safe(argv[1])} is not on the panel reads list")
+    except (ValueError, OSError) as e:
+        return _refuse(err, safe(str(e)))
+
+
 def main(argv, config, state, out=None, err=None, jobs=None, stdin=None) -> int:
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
@@ -266,6 +288,8 @@ def main(argv, config, state, out=None, err=None, jobs=None, stdin=None) -> int:
     if wants_help(argv):
         out.write(USAGE)
         return 0
+    if argv and argv[0] == "reads":  # the user's list: no project needed
+        return _reads(argv[1:], state, out, err)
     top, ask, one, status = _parsers()
     try:
         sub = argv[0] if argv and argv[0] in SUBCOMMANDS else None

@@ -37,7 +37,9 @@
                                                   current (--force: replace a hand-edited block, after a backup)
   bw setup claude-pane [--remove]                 install the live pane plugin for Claude Code from this checkout
                                                   (--remove: take out only what this setup added)
-  bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"   run one read-only seat (the panel runs seats for you)
+  bw seat <id> [-b] [-r] [-d DIR] [--read DIR]... [--deep] "prompt"
+                                                  run one read-only seat (the panel runs seats for you);
+                                                  --read lets it read another repo, never write it
   bw seat list [--json]                           seats, verification, caps
   bw seat verify [<id>...] [--all]                attack-test each seat (no ids: every reachable seat),
                                                   record a pass per seat id (--changed: only those without one)
@@ -56,6 +58,7 @@
   bw panel log <panel-id> < verdicts.json         log the panel with your verdicts
   bw panel amend <panel-id> < patch.json          amend a logged panel
   bw panel status [<panel-id>]                    open panels of this worktree
+  bw panel reads [add <dir> | rm <dir>]           the repos a lead's panel may let seats read (yours)
   bw improve                                      what bw has seen of how you work, as changes worth making
   bw improve note "<text>"                        add your own note on what got in the way
   bw improve done <key>                           dealt with: it returns only on new evidence (a note never)
