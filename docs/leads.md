@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
+*Updated 2026-12-06: learned rules, part 2 ("Learned rules: rule shadow"): `bw guard review` suggests
+rules, `bw guard learned` lists them, `bw guard forget`. Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
 show open panels ("bw status"). Updated 2026-12-05
 (earlier): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
 worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (earlier): learned rules, part 1 ("Learned rules: the data"): new row fields, the
@@ -63,7 +64,8 @@ outside a git worktree it shows `bw status`.
     bw sandbox verify <rt>   # attack-test a bw-contained runtime (pi, kimi; codex and agy leads that bw contains)
     bw guard review          # audit the guard's stops and sampled allows, one evidence key at a time
     bw guard review --remark <id>  # mark a decision again, to correct a wrong mark
-    bw guard learned --candidates  # read-only: the exact calls your marks would suggest as learned rules
+    bw guard learned         # the learned rules and their state (--candidates: what your marks would suggest)
+    bw guard forget <id>     # remove a learned rule
     bw guard verify <rt>     # attack-test the guard on a runtime (pi, kimi, agy) and record a pass
     bw guard install kimi    # add the guard's hook block to Kimi's config.toml (uninstall: bw guard uninstall kimi)
     bw panel <checkpoint> [target]  # convene a review panel (your lead does this for you; see below)
@@ -310,6 +312,34 @@ lists the dirs (`"reads"`, the home as `~`).
       wrapper, an installer, a network tool, `gh`, or `git`.
     Rows from before this version have neither field and are never evidence. The design is
     `docs/superpowers/specs/2026-12-05-guard-learned-rules-design.md`.
+  - **Learned rules: rule shadow (since 2026-12-06).** After the marks, `bw guard review` (run inside
+    the project's worktree) offers each candidate above as a suggested rule. You answer
+    `[a]ccept / [r]eject / [s]kip / [q]uit`. Nothing becomes a rule without your accept.
+    - **Rule shadow.** An accepted rule changes no decision at first. The judge still decides the call,
+      and the row notes that the rule would allow it. Later reviews pick one of those calls for each
+      such rule. When 3 of them are marked right, from 2 sessions, under the current evidence key,
+      the rule acts from the next session on.
+    - **Acting.** While the guard itself acts, that exact call (the same program and arguments after
+      unquoting, the same worktree, cwd, profile, and runtime, a text the judge would take) runs
+      with no judge call. In guard shadow, every rule stays in rule shadow. An acting rule's calls
+      get their own review pick; they never fill the gate's minimums.
+    - **Revoked, for good.** A real stop of the vector (a rule block or ask, or a fresh judge stop;
+      not a judge failure, skip, cached verdict, or client timeout), or a wrong mark on a row with it,
+      after the accept, under any key or worktree. A running session stops the rule at its next call;
+      a wrong mark stops every learned rule in running sessions. A wrong mark on an acting rule's
+      call is a false allow: an acting guard demotes, and after 7 days and 5 new marks from that
+      mark, it no longer holds the gate closed.
+    - **What does not reset.** No learned-rule event changes the evidence key, so the guard's mode
+      and evidence stay. A key change (rules, policy, judge model, or prompt) puts each acting rule
+      back in rule shadow until it has 3 own marks under the new key.
+    - **Limits.** A rule binds one worktree path: a worktree at a new path starts with none, and a worktree
+      made again at the same path gets the old rules back. The program a rule
+      names can still run files the lead wrote, as the judge's allow could. A stop or wrong mark
+      that lands during one call reaches a running session at its next call.
+    - **A skipped log line.** A line in `guard.jsonl` that bw cannot read (a cut write) may be a stop that
+      revoked a rule. While one is there, sessions start with no learned rules and accepts are refused;
+      `bw` names the line. Fix or remove it to turn learned rules on again.
+    - `bw guard learned` lists each rule's state; `bw guard forget <id>` removes one.
   - **After upgrading.** pi and Kimi leads need `bw sandbox verify` again (the adapter hash
     changed); run `bw guard verify pi` once to record a guard pass, and `bw guard verify pi --interactive`
     once at a terminal (the guard key changed in 2026-11-23); and launch a Claude

@@ -71,10 +71,15 @@ def read_events(path):
     p = Path(path)
     if not p.exists():
         return [], []
+    return parse_events(p.read_bytes())
+
+
+def parse_events(data):
+    """(events, warnings) from a log's bytes: read_events's parse, for a caller that holds the bytes."""
     events, warnings = [], []
     # append() writes UTF-8. Decode with replacement so a write cut inside a multibyte character
     # becomes an unparseable last line (skipped with a warning) instead of a UnicodeDecodeError.
-    lines = p.read_bytes().decode("utf-8", errors="replace").split("\n")
+    lines = data.decode("utf-8", errors="replace").split("\n")
     last_index = max((i for i, l in enumerate(lines) if l.strip()), default=-1)
     for i, line in enumerate(lines):
         if not line.strip():
@@ -124,8 +129,8 @@ def _parse_line(raw):
     if not line.strip():
         return None
     try:
-        obj = json.loads(line)
-    except json.JSONDecodeError:
+        obj = json.loads(line, parse_int=json_int)
+    except (ValueError, RecursionError):  # as parse_events: a json_int refusal, or nesting too deep to parse
         return None
     if not isinstance(obj, dict) or not isinstance(obj.get("type"), str):
         return None
@@ -179,6 +184,43 @@ def read_tail(path, since, cap=TAIL_CAP, chunk=TAIL_CHUNK):
         if t is not None and t >= since:  # 0.0 is a time
             kept.append(e)
     return Tail(kept, complete, None)
+
+
+READ_FROM_LIMIT = 4 * 1024 * 1024
+Read = namedtuple("Read", "events offset status")
+
+
+def read_from(path, offset, limit=READ_FROM_LIMIT):
+    """The events after byte `offset`, at most `limit` bytes, for a reader that follows a log (the guard
+    broker). `offset` in the result is after the last complete line read. `status`: ok; more (bytes past
+    `limit` remain); partial (the last line has no newline yet: a writer is mid-line, read it again
+    later); corrupt (a complete line that is not an event, or one line longer than `limit`); truncated (the file is shorter than `offset`);
+    error (an OSError)."""
+    try:
+        with open(path, "rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            if size < offset:
+                return Read([], offset, "truncated")
+            f.seek(offset)
+            buf = f.read(min(limit, size - offset))
+    except FileNotFoundError:
+        return Read([], offset, "ok" if offset == 0 else "truncated")
+    except OSError:
+        return Read([], offset, "error")
+    end = buf.rfind(b"\n") + 1
+    if end == 0 and offset + len(buf) < size:
+        return Read([], offset, "corrupt")  # one line longer than `limit`: no later read could pass it
+    events, pos = [], offset
+    for raw in buf[:end].split(b"\n")[:-1]:
+        if raw.strip():
+            e = _parse_line(raw)
+            if e is None:
+                return Read(events, pos, "corrupt")
+            events.append(e)
+        pos += len(raw) + 1
+    if offset + len(buf) < size:
+        return Read(events, pos, "more")
+    return Read(events, pos, "partial" if end < len(buf) else "ok")
 
 
 def locked(path):
@@ -378,6 +420,42 @@ def load(path):
     return {"usage": usage, "panels": panels, "watches": watches, "events": events, "warnings": warnings,
             "sessions": sessions, "leads": leads, "ratings": ratings, "guards": guards, "guard_modes": guard_modes, "asks": asks,
             "answers": answers, "panel_runs": panel_runs, "runs": runs}
+
+
+def append_checked(path, fn, offset=0):
+    """Read the log from byte `offset` and append at most one event under the lock append() takes (an flock
+    on the log file itself), so no other append lands between the read and the write. `fn(data, size)` runs
+    under the lock with the bytes after `offset` (b"" when the file is shorter) and the file's byte size;
+    it returns the event to append, or None for nothing. Keep `fn` short: every append waits for it. A
+    caller that checks the whole log does the slow part before, then passes the size it read as `offset`.
+    Returns the appended event (with its ts), or None."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a+b") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            size = os.fstat(f.fileno()).st_size
+            data = b""
+            if size > offset:
+                f.seek(offset)
+                data = f.read(size - offset)
+            event = fn(data, size)
+            if event is None:
+                return None
+            event = dict(event)
+            event.setdefault("ts", now_ts())
+            if size and not _ends_with_newline(f, size):
+                f.write(b"\n")
+            f.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8", errors="replace"))
+            f.flush()
+            return event
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def _ends_with_newline(f, size):
+    f.seek(size - 1)
+    return f.read(1) == b"\n"
 
 
 def append(path, event):

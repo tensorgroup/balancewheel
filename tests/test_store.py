@@ -1,4 +1,4 @@
-import hashlib, json, os, sys, tempfile, threading, unittest
+import hashlib, json, os, sys, tempfile, threading, time, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -379,6 +379,122 @@ class FoundByRandomizedTests(unittest.TestCase):
             for bad in (5, "x", [], {}, [1], {"a": []}, True, 1.5):
                 data = self.load_events({"type": "panel", "id": "p", "ts": "t", field: bad})
                 self.assertEqual(len(data["panels"]), 1, (field, bad))
+
+
+
+class ReadFrom(unittest.TestCase):
+    """store.read_from: the guard broker's tail read (learned rules, part 2)."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        self.p = os.path.join(self.dir, "log.jsonl")
+
+    def write(self, data):
+        with open(self.p, "ab") as f:
+            f.write(data)
+
+    def test_statuses(self):
+        r = store.read_from(self.p, 0)
+        self.assertEqual((r.events, r.offset, r.status), ([], 0, "ok"))  # no file yet
+        self.assertEqual(store.read_from(self.p, 5).status, "truncated")
+        self.write(b'{"type": "a"}\n{"type": "b"}\n')
+        r = store.read_from(self.p, 0)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["a", "b"], 28, "ok"))
+        r = store.read_from(self.p, 14)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["b"], 28, "ok"))
+        self.write(b'{"type": "c"')
+        r = store.read_from(self.p, 28)
+        self.assertEqual((r.events, r.offset, r.status), ([], 28, "partial"))
+        self.write(b'}\n')
+        r = store.read_from(self.p, 28)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["c"], 42, "ok"))
+        self.assertEqual(store.read_from(self.p, 99).status, "truncated")
+
+    def test_corrupt_and_more(self):
+        self.write(b'{"type": "a"}\nnot json\n{"type": "b"}\n')
+        r = store.read_from(self.p, 0)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["a"], 14, "corrupt"))
+        self.write(b"\n")  # a blank line is not corrupt
+        self.assertEqual(store.read_from(self.p, 23).status, "ok")
+        r = store.read_from(self.p, 0, limit=20)
+        self.assertEqual(([e["type"] for e in r.events], r.offset, r.status), (["a"], 14, "more"))
+
+    def test_an_os_error(self):
+        os.mkdir(self.p)
+        self.assertEqual(store.read_from(self.p, 0).status, "error")
+
+
+class AppendChecked(unittest.TestCase):
+    """store.append_checked holds append()'s own lock (guard learned rules, part 2)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        self.p = os.path.join(self.dir, "log.jsonl")
+
+    def test_a_concurrent_append_lands_after_the_checked_event(self):
+        store.append(self.p, {"type": "a"})
+        started = threading.Event()
+
+        def other():
+            started.wait(5)
+            store.append(self.p, {"type": "stop"})
+
+        t = threading.Thread(target=other)
+        t.start()
+
+        def check(data, size):
+            started.set()
+            time.sleep(0.3)  # the other append waits for this lock
+            self.assertEqual([e["type"] for e in store.parse_events(data)[0]], ["a"])
+            return {"type": "accept"}
+
+        got = store.append_checked(self.p, check)
+        t.join()
+        self.assertEqual(got["type"], "accept")
+        self.assertEqual([e["type"] for e in store.read_events(self.p)[0]], ["a", "accept", "stop"])
+
+    def test_none_appends_nothing_and_a_cut_line_is_reported_and_repaired(self):
+        store.append(self.p, {"type": "a"})
+        seen = []
+        size = os.path.getsize(self.p)
+        self.assertIsNone(store.append_checked(self.p, lambda data, n: seen.append((data, n))))
+        self.assertEqual(seen, [(open(self.p, "rb").read(), size)])
+        with open(self.p, "ab") as f:
+            f.write(b'{"type": "cut"')
+        store.append_checked(self.p, lambda data, n: seen.append(data) or {"type": "b"}, offset=size)
+        self.assertEqual(seen[-1], b'{"type": "cut"')  # only the bytes after the offset
+        events, warnings = store.read_events(self.p)
+        self.assertEqual([e["type"] for e in events], ["a", "b"])  # the cut line is repaired, then skipped
+
+    def test_an_offset_past_the_end_gives_no_bytes(self):
+        store.append(self.p, {"type": "a"})
+        seen = []
+        store.append_checked(self.p, lambda data, n: seen.append((data, n)), offset=10 ** 6)
+        self.assertEqual(seen, [(b"", os.path.getsize(self.p))])
+
+
+class ReadFromHardening(unittest.TestCase):
+    """read_from parses as parse_events does, and a line longer than the limit is corrupt (code panel)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.dir, True)
+        self.p = os.path.join(self.dir, "log.jsonl")
+
+    def test_deep_nesting_and_a_huge_integer_are_corrupt_not_an_exception(self):
+        for line in ('{"type": "x", "a": ' + "[" * 100000 + "]" * 100000 + "}", '{"type": "x", "n": ' + "9" * 5000 + "}"):
+            with open(self.p, "w") as f:
+                f.write(line + "\n")
+            self.assertEqual(store.read_from(self.p, 0).status, "corrupt")
+
+    def test_one_line_longer_than_the_limit_is_corrupt(self):
+        with open(self.p, "w") as f:
+            f.write(json.dumps({"type": "x", "pad": "y" * 100}) + "\n")
+        r = store.read_from(self.p, 0, limit=20)
+        self.assertEqual((r.status, r.offset, r.events), ("corrupt", 0, []))
 
 
 if __name__ == "__main__":

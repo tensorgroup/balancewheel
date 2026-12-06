@@ -285,6 +285,13 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(record.load(self.state)["marks"][-1],
                          {**record.load(self.state)["marks"][-1], "verdict": "right", "sampled": True, "remark": True})
 
+    def test_remark_keeps_the_pool(self):
+        seed(self.state, [dec("a1", "allow", source="judge")],
+             [{"decision_id": "a1", "verdict": "wrong", "sampled": True, "pool": "shadow"}])
+        review.remark(self.state, "a1", stdin=io.StringIO("r\n"), out=io.StringIO())
+        last = record.load(self.state)["marks"][-1]
+        self.assertEqual((last["verdict"], last["pool"], last["remark"]), ("right", "shadow", True))
+
     def test_remark_quit_writes_nothing_and_unknown_or_unmarked_ids_fail(self):
         seed(self.state, [dec("a1", "allow"), dec("s1")], [{"decision_id": "a1", "verdict": "wrong", "sampled": True}])
         self.assertEqual(review.remark(self.state, "a1", stdin=io.StringIO("q\n"), out=io.StringIO()), 0)
@@ -349,7 +356,9 @@ class CliTests(unittest.TestCase):
         r = self.bw("guard", "learned", "--candidates")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("no evidence yet", r.stdout)
-        self.assertEqual(self.bw("guard", "learned").returncode, 2)
+        r = self.bw("guard", "learned")  # part 2: no flag lists the rules (part 1 refused with exit 2)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no learned rules", r.stdout)
         from tests import test_guard_learn as tl
         from lead.guard import gate
         from lead.paths import load_config
@@ -366,6 +375,36 @@ class CliTests(unittest.TestCase):
         self.assertIn("\\u202elint", r.stdout)
         self.assertIn("cwd=a\\x1bb", r.stdout)
         self.assertNotIn("\x1b", r.stdout)
+
+    def test_guard_learned_lists_rules_and_status_counts_them(self):
+        from lead.paths import load_config
+        loaded = load_config(self.env["BALANCEWHEEL_CONFIG"])
+        prof = next(iter(loaded["profiles"]))
+        for rid, argv in (("0123456789ab", ["swiftlint", "lint"]), ("222222222222", ["frob"])):
+            record.append(self.state, {"type": "rule", "v": 1, "id": rid, "action": "accept", "argv": argv,
+                                       "project": "app", "cwd_rel": ".", "key": [prof, "pi"], "evidence": [], "ts": 1})
+        record.append(self.state, {"type": "rule", "v": 1, "id": "222222222222", "action": "forget", "argv": ["frob"],
+                                   "project": "app", "cwd_rel": ".", "key": [prof, "pi"], "evidence": [], "ts": 2})
+        r = self.bw("guard", "learned")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{prof}/pi:", r.stdout)
+        self.assertIn("0123456789ab  shadow 0/3 own marks, 0/2 sessions  swiftlint lint", r.stdout)
+        self.assertIn("222222222222  forgotten  frob", r.stdout)
+        self.assertIn(f"learned rules for profile {prof}: 1 shadow, 1 forgotten", self.bw("status").stdout)
+
+    def test_guard_forget_and_review_list_never_suggest(self):
+        r = self.bw("guard", "forget", "ffffffffffff")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no learned rule ffffffffffff", r.stderr)
+        seed(self.state, [dec("a1", "allow", source="judge")])
+        r = self.bw("guard", "review", "--list")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("suggestions", r.stdout)  # suggest() prints a line whenever it runs and offers nothing
+        r = self.bw("guard", "review", inp="q\n")
+        self.assertNotIn("suggestions", r.stdout)
+        r = self.bw("guard", "review", inp="r\n")  # the marks end, so suggest() runs and says why it offers none
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("suggestions", r.stdout)
 
     def test_status_guard_lines_only_with_decisions(self):
         first = self.bw("status").stdout  # the example is auto with no judge: only the note, no evidence line
@@ -420,6 +459,132 @@ class EndFixWaveReview(unittest.TestCase):
         review.show({"id": "x", "decision": "allow", "outcome": "client-timeout", "judge_reason": "fine\x1b"}, out, 1, 1)
         self.assertIn("outcome=client-timeout", out.getvalue())
         self.assertIn("judge: fine\\x1b", out.getvalue())
+
+
+
+class LearnedPools(unittest.TestCase):
+    """Guard learned rules, part 2: the rule-shadow and learned pools, and the random sample without them."""
+
+    def setUp(self):
+        self.state = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.state, True)
+        rows = [dec("a1", "allow", source="judge"), dec("a2", "allow", source="rule"),
+                dict(dec("h1", "allow", source="judge"), learned_shadow="0123456789ab", judge_attempts=1),
+                dict(dec("h2", "allow", source="judge"), learned_shadow="0123456789ab", judge_attempts=0),
+                dict(dec("h3", "ask", source="judge"), learned_shadow="0123456789ab", judge_attempts=1),
+                dict(dec("l1", "allow", source="learned"), learned_id="0123456789ab")]
+        seed(self.state, rows)
+
+    def states(self, state="shadow"):
+        from lead.guard import learn
+        return {"0123456789ab": learn.RuleState("0123456789ab", ("frob",), KEY[:2], "app", ".", state, 0, 0, 0, None)}
+
+    def test_learned_allows_are_never_in_the_random_sample_or_the_offer(self):
+        ds = record.load(self.state)["decisions"]
+        for seed_ in range(20):
+            got = review.pick(ds, KEY, 20, 10, random.Random(seed_))
+            self.assertEqual({d["id"] for d in got if not d.get("pool")}, {"a1", "a2", "h3"})  # h3 is a stop
+            self.assertEqual({d["id"]: d["pool"] for d in got if d.get("pool")}, {"l1": "learned"})
+            got = {d["id"] for d in review.offer_pick(ds, KEY, 6, False, random.Random(seed_))}
+            self.assertTrue(got <= {"a1", "a2", "h3"}, got)
+
+    def test_one_pick_from_each_pool_and_no_row_twice(self):
+        ds = record.load(self.state)["decisions"]
+        got = review.pick(ds, KEY, 20, 10, random.Random(1), states=self.states())
+        by = {d["id"]: d.get("pool") for d in got}
+        self.assertEqual(by, {"a1": None, "a2": None, "h3": None, "h1": "shadow", "l1": "learned"})
+        self.assertEqual(len(got), len(by))
+        self.assertTrue(all(d["sampled"] for d in got if d.get("pool")))
+        got = review.pick(ds, KEY, 20, 10, random.Random(1), states=self.states("acting"))
+        self.assertNotIn("h1", {d["id"] for d in got})  # an acting rule needs no shadow picks
+
+    def test_a_pool_pick_is_marked_with_its_pool(self):
+        out = io.StringIO()
+        with mock.patch.object(review, "pick", lambda *a, **k: [dict(record.load(self.state)["decisions"][2],
+                                                                      sampled=True, pool="shadow")]):
+            review.run(self.state, stdin=io.StringIO("r\n"), out=out, rng=random.Random(1))
+        m = record.load(self.state)["marks"][-1]
+        self.assertEqual((m["decision_id"], m["pool"], m["sampled"]), ("h1", "shadow", True))
+        s = review.summary(record.load(self.state)["decisions"], KEY)
+        self.assertEqual((s["reviewed"], s["sampled_allows"]), (0, 0))  # a pool mark fills no minimum
+
+
+class Suggest(unittest.TestCase):
+    """review.suggest: learned-rule suggestions after the marks (guard learned rules, part 2)."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        from tests import test_guard_learn as tl
+        self.tl = tl
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+        self.log = tl.Log(self)
+        for s in ("s1", "s1", "s2"):
+            self.log.row(session=s, mark="right", call="swiftlint ‮lint")
+        wt = os.path.join(self.tmp, "wt")
+        os.makedirs(wt)
+        self.project = SimpleNamespace(worktree_key="app", worktree=wt, common_dir=os.path.join(wt, ".git"),
+                                       profile=tl.KEY[0])
+        self.cfg = {"profiles": {"product": {}}}
+        p = mock.patch("lead.guard.gate.current_key", lambda config, profile, runtime: tl.KEY)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_(self, answers, project="default", key=None):
+        out = io.StringIO()
+        review.suggest(self.log.state, self.cfg, self.project if project == "default" else project,
+                       key or self.tl.KEY, stdin=io.StringIO(answers), out=out, now=1700000000)
+        return out.getvalue(), record.load(self.log.state)["rules"]
+
+    def test_accept(self):
+        text, rules = self.run_("a\n")
+        self.assertIn("Suggested rule 1 of 1", text)
+        self.assertIn("rule shadow", text)
+        self.assertIn("\\u202e", text)  # a Cf character is escaped
+        self.assertNotIn("‮", text)
+        self.assertEqual([r["action"] for r in rules], ["accept"])
+
+    def test_reject(self):
+        self.assertEqual([r["action"] for r in self.run_("r\n")[1]], ["reject"])
+
+    def test_skip_quit_and_eof_write_nothing(self):
+        for answers in ("s\n", "q\n", "", "maybe\nq\n"):
+            self.assertEqual(self.run_(answers)[1], [], repr(answers))
+
+    def test_no_project_a_layout_problem_or_a_stale_key_write_nothing(self):
+        text, rules = self.run_("a\n", project=None)
+        self.assertIn("inside the project's worktree", text)
+        self.assertEqual(rules, [])
+        from types import SimpleNamespace
+        inside = SimpleNamespace(worktree_key="app", worktree=self.log.state, common_dir="/nonexistent/.git",
+                                 profile=self.tl.KEY[0])
+        text, rules = self.run_("a\n", project=inside)
+        self.assertIn("outside the worktree", text)
+        self.assertEqual(rules, [])
+        text, rules = self.run_("a\n", key=self.tl.OLD)
+        self.assertIn("current evidence key", text)
+        self.assertEqual(rules, [])
+
+    def test_a_worktree_of_another_profile_gets_no_suggestion(self):
+        from types import SimpleNamespace
+        moved = SimpleNamespace(**{**vars(self.project), "profile": "other"})
+        text, rules = self.run_("a\n", project=moved)
+        self.assertIn("run profile other", text)
+        self.assertEqual(rules, [])
+
+    def test_another_projects_candidate_is_not_offered(self):
+        from types import SimpleNamespace
+        other = SimpleNamespace(worktree_key="zzz", worktree=self.project.worktree, common_dir=self.project.common_dir,
+                                profile=self.tl.KEY[0])
+        text, rules = self.run_("a\n", project=other)
+        self.assertNotIn("Suggested rule", text)
+        self.assertEqual(rules, [])
+
+    def test_run_reports_quit_and_the_key(self):
+        outcome = {}
+        seed(self.tmp, [dec("a1", "allow", source="judge")])
+        review.run(self.tmp, stdin=io.StringIO("q\n"), out=io.StringIO(), rng=random.Random(1), outcome=outcome)
+        self.assertEqual((outcome["quit"], outcome["key"]), (True, KEY))
 
 
 if __name__ == "__main__":

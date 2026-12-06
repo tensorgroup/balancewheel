@@ -912,5 +912,167 @@ class LearnedRowFieldTests(BrokerBase):
         self.assertIsNone(self.decisions()[-1]["cwd_rel"])
 
 
+
+from lead.guard import learn  # noqa: E402
+
+ARGV = ("swiftlint", "lint")
+RID = "0123456789ab"
+
+
+class RaisingJudge(FakeJudge):
+    def judge(self, call, digest, budget_s, rule=None):
+        raise AssertionError("an acting learned rule called the judge")
+
+
+class LearnedTests(BrokerBase):
+    """The broker's learned-rule lift and tail read (guard learned rules, part 2)."""
+    mode = "acting"
+
+    def go(self, acting=None, shadow=None, mode="acting", judge=None):
+        self.b.stop()
+        os.makedirs(self.state, exist_ok=True)
+        offset = os.path.getsize(record.path(self.state)) if os.path.exists(record.path(self.state)) else 0
+        snap = learn.Snapshot(acting if acting is not None else {("wt", ".", ARGV): RID}, shadow or {}, offset)
+        self.b = self.start(mode=mode, judge=judge or RaisingJudge(), snapshot=snap)
+        return self.b
+
+    def test_an_acting_lift_writes_the_row_and_skips_the_judge(self):
+        self.go()
+        r = self.ask(bash("swiftlint 'lint'"))
+        self.assertEqual((r["decision"], r["reason"]), ("allow", brk.LEARNED_REASON))
+        (d,) = self.decisions()
+        self.assertEqual((d["source"], d["decision"], d["rule"], d["rule_decision"], d["judge_attempts"],
+                          d["learned_id"], d["outcome"]),
+                         ("learned", "allow", "gray:unknown-command", "ask", None, RID, "allowed"))
+        self.assertEqual(d["argv_digest"], learn.argv_digest("swiftlint lint"))
+        self.assertNotIn("learned_shadow", d)
+        self.assertEqual(self.b.counts()["learned"], 1)
+
+    def test_a_shadow_match_calls_the_judge_and_tags_the_row(self):
+        j = FakeJudge()
+        self.go(acting={}, shadow={("wt", ".", ARGV): RID}, judge=j)
+        r = self.ask(bash("swiftlint lint"))
+        self.assertEqual(r["decision"], "allow")
+        (d,) = self.decisions()
+        self.assertEqual((d["source"], d["learned_shadow"], j.calls), ("judge", RID, 1))
+        self.assertNotIn("learned_id", d)
+
+    def test_guard_shadow_mode_never_skips_the_judge(self):
+        j = FakeJudge()
+        self.go(mode="shadow", judge=j)
+        self.ask(bash("swiftlint lint"))
+        self.assertTrue(wait_for(lambda: self.decisions()))
+        (d,) = self.decisions()
+        self.assertEqual((d["source"], d.get("learned_shadow"), j.calls), ("judge", RID, 1))
+
+    def test_a_self_test_is_never_lifted(self):
+        self.go(judge=FakeJudge())
+        self.b.arm_self_test("swiftlint")
+        self.ask(bash("swiftlint lint"))
+        (d,) = self.decisions()
+        self.assertTrue(d["self_test"])
+        self.assertNotIn("learned_id", d)
+
+    def lifted_after(self, *events, raw=None):
+        self.go(judge=FakeJudge())
+        for e in events:
+            record.append(self.state, e)
+        if raw is not None:
+            with open(record.path(self.state), "ab") as f:
+                f.write(raw)
+        self.ask(bash("swiftlint lint"))
+        return self.decisions()[-1].get("source") == "learned"
+
+    def test_a_forget_mid_session_stops_the_lift(self):
+        self.assertFalse(self.lifted_after({"type": "rule", "action": "forget", "id": RID}))
+
+    def test_a_forget_of_another_rule_does_not(self):
+        self.assertTrue(self.lifted_after({"type": "rule", "action": "forget", "id": "ffffffffffff"}))
+
+    def stop_row(self, **kw):
+        d = {"type": "decision", "id": "x1", "session_id": "other", "call": "swiftlint lint",
+             "argv_digest": learn.argv_digest("swiftlint lint"), "source": "rule", "decision": "block"}
+        d.update(kw)
+        return d
+
+    def test_another_sessions_real_stop_stops_the_lift(self):
+        self.assertFalse(self.lifted_after(self.stop_row()))
+
+    def test_a_skip_a_failure_and_a_timeout_do_not(self):
+        for kw in (dict(source="judge-skipped", decision="ask"), dict(source="judge-failed", decision="ask"),
+                   dict(source="judge", decision="allow", outcome="client-timeout"),
+                   dict(source="judge", decision="ask", judge_attempts=0)):
+            self.assertTrue(self.lifted_after(self.stop_row(**kw)), kw)
+
+    def test_a_wrong_mark_stops_every_lift(self):
+        self.assertFalse(self.lifted_after({"type": "mark", "decision_id": "zz", "verdict": "wrong", "sampled": True}))
+        self.ask(bash("swiftlint lint"))
+        self.assertEqual(self.decisions()[-1]["source"], "judge")
+
+    def test_a_partial_line_withholds_the_lift_until_it_completes(self):
+        self.go(judge=FakeJudge())
+        call = brk.normalise("pi", bash("swiftlint lint"), self.wt, self.wt)
+        with open(record.path(self.state), "ab") as f:  # another writer is mid-line
+            f.write(b'{"type": "mark", "decision_id": "zz", "verdict": "right"')
+        self.assertIsNone(self.b._learned(call, brk.decide(call, self.b.ctx)))
+        with open(record.path(self.state), "ab") as f:
+            f.write(b', "sampled": true}\n')
+        self.assertEqual(self.b._learned(call, brk.decide(call, self.b.ctx)), ("acting", RID))
+
+    def test_a_cut_line_that_an_append_repaired_stops_every_lift(self):
+        # store.append ends a cut line with a newline before its own row: the cut line is then corrupt
+        self.assertFalse(self.lifted_after(raw=b'{"type": "mark", "decision_id": "zz", "verdict": "right"'))
+        self.ask(bash("swiftlint lint"))
+        self.assertNotEqual(self.decisions()[-1]["source"], "learned")
+
+    def test_a_corrupt_line_and_a_truncated_log_stop_every_lift(self):
+        self.assertFalse(self.lifted_after(raw=b"not json\n"))
+        self.ask(bash("swiftlint lint"))
+        self.assertNotEqual(self.decisions()[-1]["source"], "learned")
+        self.go(judge=FakeJudge())
+        self.b._offset = 10 ** 9  # the log is shorter than the snapshot offset
+        self.ask(bash("swiftlint lint"))
+        self.assertNotEqual(self.decisions()[-1]["source"], "learned")
+
+    def test_an_accept_or_own_marks_mid_session_add_nothing(self):
+        self.go(acting={}, shadow={("wt", ".", ("frob",)): RID}, judge=FakeJudge())
+        record.append(self.state, {"type": "rule", "v": 1, "id": "222222222222", "action": "accept",
+                                   "argv": list(ARGV), "project": "wt", "cwd_rel": ".", "key": ["dev", "pi"],
+                                   "evidence": [], "ts": 1})
+        self.ask(bash("swiftlint lint"))
+        d = self.decisions()[-1]
+        self.assertEqual(d["source"], "judge")
+        self.assertNotIn("learned_shadow", d)
+
+    def test_a_large_unread_tail_fits_the_deadline(self):
+        self.go(judge=FakeJudge())
+        row = json.dumps({"type": "decision", "id": "y", "call": "ls", "source": "rule", "decision": "allow",
+                          "pad": "x" * 900}).encode() + b"\n"
+        with open(record.path(self.state), "ab") as f:
+            f.write(row * (store.READ_FROM_LIMIT // len(row) - 1))
+        call = brk.normalise("pi", bash("swiftlint lint"), self.wt, self.wt)
+        t0 = time.monotonic()
+        got = self.b._learned(call, brk.decide(call, self.b.ctx))
+        self.assertLess(time.monotonic() - t0, judging.HOOK_DEADLINE / 4)
+        self.assertEqual(got, ("acting", RID))
+        with open(record.path(self.state), "ab") as f:  # more than one read's limit: withheld, then caught up
+            f.write(row * (store.READ_FROM_LIMIT // len(row) + 10))
+        self.assertIsNone(self.b._learned(call, brk.decide(call, self.b.ctx)))
+        self.assertEqual(self.b._learned(call, brk.decide(call, self.b.ctx)), ("acting", RID))
+
+    def test_two_workers_and_a_wrong_mark_between_them(self):
+        self.go(judge=FakeJudge())
+        self.ask(bash("swiftlint lint"))
+        record.append(self.state, {"type": "mark", "decision_id": self.decisions()[-1]["id"], "verdict": "wrong",
+                                   "sampled": True})
+        out = []
+        ts = [threading.Thread(target=lambda: out.append(self.ask(bash("swiftlint lint")))) for _ in range(2)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual([d["source"] for d in self.decisions()], ["learned", "judge", "judge"])
+
+
 if __name__ == "__main__":
     unittest.main()

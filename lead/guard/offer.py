@@ -87,8 +87,10 @@ def maybe_offer(config, state, profile, stdin, out, now, rng=None):
     acting = mode == "acting"
     dem = gate.last_evidence_demotion(entry, key)
     needs_marks = dem is not None and review.summary(decisions, key, since=dem["ts"])["marked_since"] < gate.MIN_NEW_MARKS
+    # a learned rule's false allow waits for new marks too (its own cooldown), demotion or not
+    needs_marks = needs_marks or any(d.get("source") == "learned" for d in review.false_allows(decisions, key, now))
     pending = len(review.offer_pick(decisions, key, AFTER if acting else BEFORE, acting, rng))
-    n = due(config, state, profile, review.summary(decisions, key), mode, pending, now, needs_marks=needs_marks,
+    n = due(config, state, profile, review.summary(decisions, key, now=now), mode, pending, now, needs_marks=needs_marks,
             runtime=runtime)
     if not n:
         return

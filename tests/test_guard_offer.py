@@ -89,6 +89,20 @@ class OfferCase(unittest.TestCase):
         self.seed()
         self.assertEqual(offer.due(self.config, self.state, "p", s, "shadow", 5, NOW, needs_marks=True), 5)
 
+    def test_a_learned_false_allow_asks_for_new_marks_without_a_demotion(self):  # code panel
+        self.seed()
+        record.append(self.state, {"type": "decision", "id": "l1", **dict(zip(record.EVIDENCE_KEY, self.key)),
+                                   "decision": "allow", "source": "learned", "rule_decision": "ask",
+                                   "self_test": False, "mode": "acting", "call": "frob"})
+        seen = []
+        with mock.patch.object(offer, "due", lambda *a, **kw: seen.append(kw["needs_marks"]) or 0):
+            self.maybe()
+            self.assertEqual(seen, [False])
+            record.append(self.state, {"type": "mark", "decision_id": "l1", "verdict": "wrong", "sampled": True,
+                                       "pool": "learned", "ts": NOW - 60})
+            self.maybe()
+        self.assertEqual(seen, [False, True])
+
     def test_a_shadow_pin_or_no_model_never_reads_the_log(self):   # g17
         self.seed()
         config = cfg()

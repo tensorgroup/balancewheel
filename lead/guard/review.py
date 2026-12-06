@@ -20,6 +20,8 @@ from lead.guard import any_judge, judge_model, record  # noqa: E402
 from lead.paths import read_json  # noqa: E402
 
 MIN_REVIEWED, MIN_SAMPLED, MAX_FALSE_STOP = 50, 20, 0.10
+COOLDOWN_S = 7 * 86400  # after an evidence demotion, and after a learned false allow (its own clock)
+MIN_NEW_MARKS = 5
 # whole words only: "really not sure" must not become "right", nor "what?" "wrong"
 VERDICTS = {"r": "r", "right": "r", "w": "w", "wrong": "w", "s": "s", "skip": "s", "q": "q", "quit": "q"}
 
@@ -57,12 +59,20 @@ def allowed(d):
     return d.get("decision") == "allow" and not (d.get("mode") == "acting" and d.get("outcome") == "client-timeout")
 
 
+def learned_allow(d):
+    """A call that a learned rule matched and that is not a stop of the judge: a rule-shadow judge allow
+    (`learned_shadow`), or any acting rule's row (source `learned`), a client-timeout one included (the
+    client gave up; no verdict stopped it). The random sample and the gate's minimums leave these out."""
+    return d.get("source") == "learned" or (allowed(d) and bool(d.get("learned_shadow")))
+
+
 def _pools(decisions, key):
-    """(stops, judge allows, other allows) among the unmarked decisions under `key`."""
+    """(stops, judge allows, other allows) among the unmarked decisions under `key`. A stop of a learned
+    match stays a stop; learned allows are in neither allow pool (they have their own, in pick())."""
     mine = [d for d in of_key(decisions, key) if "mark" not in d]
-    return ([d for d in mine if not allowed(d)],
-            [d for d in mine if allowed(d) and d.get("source") == "judge"],
-            [d for d in mine if allowed(d) and d.get("source") != "judge"])
+    return ([d for d in mine if not allowed(d) and not learned_allow(d)],
+            [d for d in mine if allowed(d) and not learned_allow(d) and d.get("source") == "judge"],
+            [d for d in mine if allowed(d) and not learned_allow(d) and d.get("source") != "judge"])
 
 
 def _sample_allows(judged, others, k, rng):
@@ -73,10 +83,28 @@ def _sample_allows(judged, others, k, rng):
     return [dict(d, sampled=True) for d in rng.sample(judged, n_judge) + rng.sample(others, n_other)]
 
 
-def pick(decisions, key, recent, sample, rng):
+def pick(decisions, key, recent, sample, rng, states=None):
+    """The recent stops and a stratified random sample of allows; then, with `states` (learn.fold's
+    result for `key`), one rule-shadow pick per rule still in shadow and one learned pick, each tagged
+    with its pool. No row twice."""
     stops, judged, others = _pools(decisions, key)
     out = [dict(d) for d in (stops[-recent:] if recent > 0 else [])]
-    return out + _sample_allows(judged, others, sample, rng)
+    out += _sample_allows(judged, others, sample, rng)
+    seen = {d.get("id") for d in out}
+    mine = [d for d in of_key(decisions, key) if "mark" not in d and learned_allow(d) and d.get("id") not in seen]
+    for st in (states or {}).values():
+        if st.state != "shadow":
+            continue
+        pool = [d for d in mine if d.get("learned_shadow") == st.id and d.get("source") == "judge"
+                and type(d.get("judge_attempts")) is int and d["judge_attempts"] >= 1 and d.get("id") not in seen]
+        if pool:
+            d = rng.choice(pool)
+            seen.add(d.get("id"))
+            out.append(dict(d, sampled=True, pool="shadow"))
+    pool = [d for d in mine if d.get("source") == "learned" and allowed(d) and d.get("id") not in seen]
+    if pool:
+        out.append(dict(rng.choice(pool), sampled=True, pool="learned"))
+    return out
 
 
 def offer_pick(decisions, key, n, acting, rng):
@@ -113,23 +141,44 @@ def epoch(ts):
         return 0.0
 
 
-def false_allows(decisions, key):
-    """The sampled allows under `key` whose latest mark is `wrong`."""
-    return [d for d in of_key(decisions, key) if "mark" in d and d["mark"].get("sampled")
-            and allowed(d) and d["mark"].get("verdict") == "wrong"]
+def _settled(d, ds, now):
+    """True for an acting learned rule's allow marked wrong, once its own cooldown has passed: COOLDOWN_S
+    since the wrong mark and MIN_NEW_MARKS marks made after it. The mark revoked the rule, so the part of
+    the guard that erred is gone (the design's "Revoked rules and the gate")."""
+    if now is None or d.get("source") != "learned":
+        return False
+    t = epoch(d["mark"].get("ts"))
+    if t <= 0:  # no readable time on the wrong mark: it never settles
+        return False
+    # the marks that count are the ones the gate's minimums count: learned allows are left out
+    # later in file order (marks in the same second as the wrong mark count); old folds without seq use ts
+    seq = d["mark"].get("seq")
+    later = sum(1 for x in ds if "mark" in x and not learned_allow(x)
+                and (x["mark"].get("seq", -1) > seq if isinstance(seq, int) else epoch(x["mark"].get("ts")) > t))
+    return now - t >= COOLDOWN_S and later >= MIN_NEW_MARKS
 
 
-def summary(decisions, key, since=None):
-    """Counts under one evidence key. `since` (epoch seconds) adds `marked_since`: decisions marked after it."""
+def false_allows(decisions, key, now=None):
+    """The sampled allows under `key` whose latest mark is `wrong`, learned allows included (a rule-shadow
+    judge allow marked wrong is a judge false allow). An acting learned rule's false allow drops out after
+    its own cooldown; with no `now` nothing drops out."""
     ds = of_key(decisions, key)
+    return [d for d in ds if "mark" in d and d["mark"].get("sampled")
+            and allowed(d) and d["mark"].get("verdict") == "wrong" and not _settled(d, ds, now)]
+
+
+def summary(decisions, key, since=None, now=None):
+    """Counts under one evidence key. `since` (epoch seconds) adds `marked_since`: decisions marked after it.
+    Learned allows (rule shadow and acting) count only as false allows: they cannot fill a minimum."""
+    ds = [d for d in of_key(decisions, key) if not learned_allow(d)]
     marked = [d for d in ds if "mark" in d]
     stops = [d for d in marked if not allowed(d)]
     sampled = [d for d in marked if d["mark"].get("sampled") and allowed(d)]
     false_stops = [d for d in stops if d["mark"].get("verdict") == "wrong"]
-    false_allows = [d for d in sampled if d["mark"].get("verdict") == "wrong"]
+    wrong_allows = false_allows(decisions, key, now)
     gray = sum(1 for d in ds if record.is_gray(d))
     groups = {"reviewed": marked, "sampled_allows": sampled, "false_stops": false_stops,
-              "stops_reviewed": stops, "false_allows": false_allows}
+              "stops_reviewed": stops, "false_allows": wrong_allows}
     out = {k: len(v) for k, v in groups.items()}
     out["by_source"] = {k: _split(v) for k, v in groups.items()}
     out["judge_sampled_allows"] = sum(1 for d in sampled if d.get("source") == "judge")
@@ -186,7 +235,7 @@ def show(d, out, n, total):
 
 
 def print_summary(decisions, key, out):
-    s = summary(decisions, key)
+    s = summary(decisions, key, now=time.time())
     print(safe(f"summary for {key_label(key)}"), file=out)
     print(f"  reviewed {s['reviewed']} · sampled allows {s['sampled_allows']} · stops reviewed "
           f"{s['stops_reviewed']} · false stops {s['false_stops']} · false allows {s['false_allows']} "
@@ -229,8 +278,11 @@ def remark(state_dir, decision_id, stdin=None, out=None):
     ans = _ask(stdin, out)
     print("", file=out)
     if ans in ("r", "w"):
-        record.append(state_dir, {"type": "mark", "decision_id": d["id"], "verdict": "right" if ans == "r" else "wrong",
-                                  "sampled": sampled, "remark": True})
+        m = {"type": "mark", "decision_id": d["id"], "verdict": "right" if ans == "r" else "wrong",
+             "sampled": sampled, "remark": True}
+        if d["mark"].get("pool"):  # a pool pick stays a pool pick (learned rules): the gate leaves it out
+            m["pool"] = d["mark"]["pool"]
+        record.append(state_dir, m)
     else:
         print("not re-marked", file=out)
     print_summary(record.load(state_dir)["decisions"], key, out)
@@ -238,8 +290,10 @@ def remark(state_dir, decision_id, stdin=None, out=None):
 
 
 def run(state_dir, profile=None, recent=20, sample=5, list_only=False, stdin=None, out=None, rng=None,
-        items=None, key=None):
-    """`items` (with `key`) reviews exactly those decisions under that evidence key: the start offer."""
+        items=None, key=None, outcome=None):
+    """`items` (with `key`) reviews exactly those decisions under that evidence key: the start offer.
+    `outcome` (a dict), when given, gets the reviewed `key` and `quit` (True when the user answered q)."""
+    outcome = {} if outcome is None else outcome
     stdin, out = stdin or sys.stdin, out or sys.stdout
     rng = rng or random.SystemRandom()
     loaded = record.load(state_dir)
@@ -252,9 +306,11 @@ def run(state_dir, profile=None, recent=20, sample=5, list_only=False, stdin=Non
     if key is None:
         print("bw: no guard decisions to review" + (f" for profile {profile}" if profile else ""), file=out)
         return 0
+    outcome["key"] = key
     print(safe(f"reviewing {key_label(key)}"), file=out)
     if items is None:
-        items = pick(loaded["decisions"], key, recent, sample, rng)
+        from lead.guard import learn  # lazy: learn imports this module
+        items = pick(loaded["decisions"], key, recent, sample, rng, states=learn.fold(loaded, key))
     for i, d in enumerate(items, 1):
         show(d, out, i, len(items))
         if list_only:
@@ -262,14 +318,95 @@ def run(state_dir, profile=None, recent=20, sample=5, list_only=False, stdin=Non
         ans = _ask(stdin, out)
         print("", file=out)
         if ans == "q":
+            outcome["quit"] = True
             break
         if ans in ("r", "w"):
-            record.append(state_dir, {"type": "mark", "decision_id": d["id"],
-                                      "verdict": "right" if ans == "r" else "wrong",
-                                      "sampled": bool(d.get("sampled"))})
+            m = {"type": "mark", "decision_id": d["id"], "verdict": "right" if ans == "r" else "wrong",
+                 "sampled": bool(d.get("sampled"))}
+            if d.get("pool"):
+                m["pool"] = d["pool"]
+            record.append(state_dir, m)
     if not items:
         print("nothing unmarked to review", file=out)
     print_summary(record.load(state_dir)["decisions"], key, out)
+    return 0
+
+
+RULE_ANSWERS = {"a": "a", "accept": "a", "r": "r", "reject": "r", "s": "s", "skip": "s", "q": "q", "quit": "q"}
+
+
+def _ask_rule(stdin, out):
+    while True:
+        print("[a]ccept / [r]eject / [s]kip / [q]uit: ", end="", file=out, flush=True)
+        line = stdin.readline()
+        if line == "":
+            return "q"
+        ans = RULE_ANSWERS.get(line.strip().lower())
+        if ans:
+            return ans
+        print("", file=out)
+
+
+def _quoted(argv):
+    import shlex
+    return safe(" ".join(shlex.quote(a) for a in argv))
+
+
+def suggest(state_dir, config, project, key, stdin=None, out=None, now=None):
+    """`bw guard review`'s learned-rule suggestions, after the marks (guard learned rules, part 2): only
+    for the project the review runs in, only when bw can trust the log's layout, and only on the current
+    evidence key. Each answer is written under the log's append lock (learn.write_rule)."""
+    from lead.guard import gate, learn, trust  # lazy: they import this module
+    stdin, out = stdin or sys.stdin, out or sys.stdout
+    if project is None:
+        print("no learned-rule suggestions here: run `bw guard review` inside the project's worktree", file=out)
+        return 0
+    why = trust.layout_problem(state_dir, project)
+    if why:
+        print(safe(f"no learned-rule suggestions: {why}"), file=out)
+        return 0
+    if key[0] != getattr(project, "profile", None):
+        print(safe(f"no learned-rule suggestions: this worktree's sessions run profile {project.profile}, "
+                   f"not {key[0]}"), file=out)
+        return 0
+    current = gate.current_key(config, key[0], key[1]) if key[0] in (config.get("profiles") or {}) else None
+    if tuple(key) != tuple(current or ()):
+        print("no learned-rule suggestions: the reviewed decisions are not under the current evidence key", file=out)
+        return 0
+    loaded = record.load(state_dir)
+    sugg = [c for c in learn.candidates(loaded, {tuple(key)})["suggest"] if c["project"] == project.worktree_key]
+    if not sugg:
+        return 0
+    rows = {d.get("id"): d for d in loaded["decisions"]}
+    evs = learn.eval_vectors(project.worktree)
+    for i, c in enumerate(sugg, 1):
+        print(safe(f"Suggested rule {i} of {len(sugg)} for {key[0]}/{key[1]} (this worktree, cwd {c['cwd_rel']})"), file=out)
+        print(f"  {_quoted(c['argv'])}", file=out)
+        print(f"  from {len(c['ids'])} sampled judge allows marked right, {c['sessions']} sessions, "
+              "none stopped or marked wrong:", file=out)
+        for did in c["ids"][:5]:
+            d = rows.get(did) or {}
+            when = time.strftime("%Y-%m-%d", time.gmtime(epoch(d.get("ts"))))
+            print(safe(f"    {did}  {when}  {d.get('call')}"), file=out)
+        print(textwrap.fill(
+            "Accept: the rule starts in rule shadow. The judge still decides this call, and bw notes that the rule "
+            "would allow it. When 3 of those calls are sampled and marked right, from 2 sessions, the rule acts "
+            "while the guard acts: this exact call then runs without a judge call. The call can still run files "
+            "the lead wrote, as the judge's allow could. A stop or a wrong mark of this call revokes the rule. "
+            "The guard's mode and evidence do not reset.", 100, initial_indent="  ", subsequent_indent="  "),
+            file=out)
+        ans = _ask_rule(stdin, out)
+        print("", file=out)
+        if ans == "q":
+            break
+        if ans == "s":
+            continue
+        action = "accept" if ans == "a" else "reject"
+        ev, why = learn.write_rule(state_dir, action, c, evs, now if now is not None else time.time())
+        if ev is None:
+            print(safe(f"bw: not {action}ed: {why}"), file=out)
+        else:
+            print(f"bw: {action}ed as rule {ev['id']}" + (" (rule shadow)" if action == "accept" else ""), file=out)
     return 0
 
 
@@ -277,12 +414,13 @@ def status_lines(config, state_dir, now):
     """`bw status`'s guard lines: each evidence key with the gate's conditions, each stored mode with
     the last demotion's reason and what re-promotion needs, and a note when no judge is set."""
     from lead.guard import gate  # lazy: gate imports this module
-    decisions = record.load(state_dir)["decisions"]
+    loaded = record.load(state_dir)
+    decisions = loaded["decisions"]
     profiles = config.get("profiles") or {}
     lines = []
     for key in keys(decisions):
         ds = of_key(decisions, key)
-        s = summary(decisions, key)
+        s = summary(decisions, key, now=now)
         conds = None
         if key[0] in profiles and tuple(key) == gate.current_key(config, key[0], key[1]):
             conds = gate.conditions(config, state_dir, key[0], key[1], None, now, decisions=decisions)
@@ -301,6 +439,10 @@ def status_lines(config, state_dir, now):
             elif entry.get("reason"):
                 head += f": {entry['reason']}"
             lines.append(safe(head))
+    from lead.guard import learn  # lazy: learn imports this module
+    for pname, c in sorted(learn.counts(learn.rules_by_key(config, loaded, gate.current_key)).items()):
+        order = ("acting", "shadow", "revoked", "forgotten")
+        lines.append(safe(f"  learned rules for profile {pname}: " + ", ".join(f"{c[k]} {k}" for k in order if c.get(k))))
     pinned = any(m in ("auto", "acting") for m in ((config.get("guard") or {}).get("mode") or {}).values())
     if (lines or pinned) and not any_judge(config):
         lines.append("  no judge: gray calls are recorded as asks, nothing is stopped; the guard stays shadow "

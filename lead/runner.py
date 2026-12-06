@@ -46,7 +46,7 @@ import uuid
 
 from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod
 from .handoff import build_handoff, checkpoint_dir, open_panels_section, protocol_text, split_prompt, write_first_prompt
-from .guard import broker as brk, gate, install as guard_install, judge_model, judging, launch
+from .guard import broker as brk, gate, install as guard_install, judge_model, judging, launch, trust as guard_trust
 from .guard.launch import GuardUnavailable
 from .guard.review import safe
 from .locks import RuntimeLock
@@ -341,7 +341,8 @@ class Session:
                 judge = judging.JudgeRunner({"model": model, "key_env": gcfg.get("key_env", "OPENROUTER_API_KEY")},
                                             ctx.project.worktree, rules_ctx.home)
             self.broker = brk.Broker(ctx.state, gdir, token, mode, session, rules_ctx,
-                                     judge_model=model, judge=judge, notice=_guard_notice(ctx))
+                                     judge_model=model, judge=judge, notice=_guard_notice(ctx),
+                                     snapshot=learned_snapshot(ctx, profile, rt))
             self.broker.bind()
         except (ValueError, OSError, subprocess.SubprocessError) as e:
             raise GuardUnavailable(f"guard cannot start: {e}")
@@ -492,7 +493,8 @@ class Session:
                  "profile": ctx.project.profile, "lead": self.lead_name, "runtime": self.lead["runtime"],
                  "mode": self.broker.mode, "guard_version": self.broker.guard_v, "rules_version": self.broker.rules_v,
                  "calls": c["calls"], "decisions": {k: by.get(k, 0) for k in ("allow", "ask", "block")},
-                 "gray": c["gray"], "unreachable": len(lines), "latency_ms": c["latency_ms"], "judge": c["judge"]})
+                 "gray": c["gray"], "unreachable": len(lines), "latency_ms": c["latency_ms"], "judge": c["judge"],
+                 "learned": c["learned"]})
 
     def group_alive(self):
         try:
@@ -769,27 +771,45 @@ def _launch_ready(ctx, lead_name):
     return _guard_ready(ctx, lead_name) or _codex_ready(ctx, lead_name)
 
 
+def learned_snapshot(ctx, profile, runtime):
+    """The session's learned rules (guard learned rules, part 2). The log's bytes are read under its append
+    lock, so the offset is the log size at that moment, at a line boundary; they are parsed after the lock
+    is released. A cut last line or any failure gives no learned rules this session (the judge decides),
+    with one line saying so."""
+    from .guard import learn, record
+    box = {}
+
+    def read(data, size):
+        box["v"] = (data, size)
+        return None
+    try:
+        record.append_checked(ctx.state, read)
+        data, size = box["v"]
+        if data and not data.endswith(b"\n"):
+            ctx.say("bw: the guard log ends in a cut line; learned rules are off for this session")
+            return learn.EMPTY
+        loaded = record.fold_events(*record.store.parse_events(data))
+        if not any(r["action"] == "accept" for r in loaded["rules"]):
+            return learn.Snapshot({}, {}, size)
+        if loaded["warnings"]:  # a skipped line may be the stop or wrong mark that revoked a rule
+            ctx.say(safe(f"bw: learned rules are off for this session: the guard log has a line bw skipped "
+                         f"({loaded['warnings'][0]}); fix or remove it in {record.path(ctx.state)}"))
+            return learn.EMPTY
+        return learn.snapshot(loaded, gate.current_key(ctx.config, profile, runtime), ctx.project.worktree_key,
+                              size, learn.eval_vectors(ctx.project.worktree))
+    except Exception as e:  # noqa: BLE001 - no learned rules is the safe result of any failure here
+        ctx.say(safe(f"bw: learned rules are off for this session ({e})"))
+        return learn.EMPTY
+
+
 def _guard_ready(ctx, lead_name):
     """Why a guarded lead cannot start (None when it can or is not guarded)."""
     lead = ctx.config["leads"][lead_name]
     if not _guarded(lead):
         return None
-    try:
-        sandbox.refuse_overlap(ctx.state, [ctx.project.worktree])
-    except ValueError as e:
-        return f"the guard state dir must be outside the worktree: {e}"
-    # The git common dir is a write grant too. With the state dir inside it, the lead could change the guard
-    # clients it runs on every call, a temp file before bw renames it, or a lock (the sandbox denies only
-    # named files there). So a guarded lead does not start in that layout.
-    common = getattr(ctx.project, "common_dir", None)
-    try:
-        sandbox.refuse_overlap(ctx.state, [common] if isinstance(common, str) and common else [])
-    except ValueError as e:
-        return f"the guard state dir must be outside the git common dir, a lead write grant: {e}"
-    linked = sandbox.linked_guard_files(ctx.state)
-    if linked:
-        return ("a guard state file has another name (a hard or symbolic link), so a lead may have written it: "
-                + ", ".join(linked))
+    why = guard_trust.layout_problem(ctx.state, ctx.project)
+    if why:
+        return why
     if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # unreachable today: agy guard is bw-contained
         return "a guarded agy lead runs under bw sandbox with its own gemini dir; this lead does not"
     if lead["runtime"] == "kimi" and not guard_install.kimi_installed():
