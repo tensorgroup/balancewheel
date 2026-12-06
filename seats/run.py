@@ -23,7 +23,7 @@ from lead.guard.review import safe
 from lead.paths import load_config, state_dir
 from lead.projects import resolve_project
 from metrics import store
-from seats import adapters, caps, grants, kimiconf, live, login, seed, sessions, verify
+from seats import adapters, caps, grants, kimiconf, live, login, readdirs, seed, sessions, verify
 from seats import brief as seat_brief
 
 SeatResult = namedtuple("SeatResult",
@@ -148,7 +148,7 @@ def _attack_run(state, seat, now):
     return run_dir if verify.check_token(state, seat, now) else None
 
 
-def _contained(config, state, seat, project, home, scratch, argv):
+def _contained(config, state, seat, project, home, scratch, argv, reads=()):
     """Step 7: the seat's grants, env, and sandbox wrap for `argv`. Returns (full argv, cleanup, env).
     Raises ValueError when a grant is refused. `run_seat` and `exec_sandboxed` share it, so a plain
     attack probe runs under exactly the seat's own containment."""
@@ -165,7 +165,8 @@ def _contained(config, state, seat, project, home, scratch, argv):
     seat_grants = grants.seat_grants(project, home, rg, state, scratch,
                                       credentials=[p for p, _, refreshes in adapter.credentials() if refreshes],
                                       installs=adapter.installs, keychain=adapter.keychain, tool_dirs=adapter.tool_dirs,
-                                      deny_read=_extra_deny_reads(), attack_run=_attack_run(state, seat, time.time()))
+                                      deny_read=_extra_deny_reads(), attack_run=_attack_run(state, seat, time.time()),
+                                      reads=reads)
     full, cleanup = sandbox.wrap(argv, seat_grants, backend, home_dir, scratch, {}, sandbox.denied_ports(config),
                                  allow_cwd=False)
     return full, cleanup, env
@@ -179,6 +180,7 @@ class _Run:
         self.config, self.state, self.seat, self.prompt, self.where = config, state, seat, prompt, where
         self.opts, self.run, self.now, self.say, self.track = opts, run, now, say, track
         self.s = config["seats"][seat]
+        self.read_dirs = []
         self.runtime = self.s["runtime"]
         self.adapter = adapters.SEAT_ADAPTERS[self.runtime]
         self.seed = ({}, None)  # (files, error) from verify.seed_texts, read once in locked()
@@ -282,6 +284,10 @@ class _Run:
         wt = project.worktree
         if not sandbox._inside(self.where, [os.path.realpath(wt)]):  # a planted core.worktree aims elsewhere
             return self.refuse("refused: the directory is not inside its git worktree")
+        try:  # checked again here, at the launch: a read dir changed since a panel checked it is refused
+            self.read_dirs = readdirs.bind(self.opts["reads"], self.state)
+        except ValueError as e:
+            return self.refuse(f"refused: {safe(e)}")
         try:
             with sessions.run_lock(self.state, self.seat, wt):
                 return self.home(project)
@@ -369,7 +375,8 @@ class _Run:
         _write_private(input_path, _input_text(self.prompt, None if sid else self.brief_text(wt)))
 
         try:
-            full, cleanup, env = _contained(self.config, self.state, self.seat, project, home, scratch, argv)
+            full, cleanup, env = _contained(self.config, self.state, self.seat, project, home, scratch, argv,
+                                            reads=self.read_dirs)
         except ValueError as e:
             return self.refuse(f"sandbox: {safe(e)}", wt)
 
@@ -432,7 +439,7 @@ class _Run:
 def run_seat(config, state, seat, prompt, *, target=None, brief=False, brief_file=None, resume=False,
              session_id=None, deep=False, fallback=True, out=None, transcript=None, attack=False,
              run=proc.run, now=time.time, say=None, panel=None, lead_session=None, label=None,
-             stand_in_label=None, _standin_for=None) -> SeatResult:
+             stand_in_label=None, reads=(), _standin_for=None) -> SeatResult:
     """One run of `seat` on `target` (default: the current dir). An unknown seat raises KeyError.
     `_standin_for` is internal: only this function's own one-hop stand-in call sets it. `panel`,
     `lead_session`, `label` (default: the prompt's first line), and `stand_in_label` (a stand-in the
@@ -441,7 +448,7 @@ def run_seat(config, state, seat, prompt, *, target=None, brief=False, brief_fil
     s = config["seats"][seat]
     where = os.path.realpath(target or os.getcwd())
     opts = {"brief": brief, "brief_file": brief_file, "resume": resume, "session_id": session_id, "deep": deep,
-            "out": out, "transcript": transcript, "attack": attack}
+            "out": out, "transcript": transcript, "attack": attack, "reads": list(reads)}
     track = {"panel": panel, "lead_session": lead_session, "label": label, "stand_in_label": stand_in_label}
     attempt = _Run(config, state, seat, prompt, where, opts, run, now, say, _standin_for, track)
     if not s.get("enabled", True):
@@ -458,7 +465,7 @@ def run_seat(config, state, seat, prompt, *, target=None, brief=False, brief_fil
         return run_seat(config, state, fb, prompt, target=target, brief=brief, brief_file=brief_file, resume=resume,
                         session_id=None, deep=deep, fallback=fallback, out=out, transcript=transcript,
                         attack=attack, run=run, now=now, say=say, panel=panel, lead_session=lead_session,
-                        label=label, _standin_for=seat)
+                        label=label, reads=reads, _standin_for=seat)
 
     why = caps.capped(config, state, seat, now())
     if why:
@@ -526,7 +533,8 @@ def control_argv(seat_cfg) -> list:
     return _without(argv, list(adapter.ignore_flags)) + list(adapter.control_flags)
 
 
-def exec_sandboxed(config, state, seat, target, argv, run=proc.run, input_text=None, now=time.time) -> proc.Result:
+def exec_sandboxed(config, state, seat, target, argv, run=proc.run, input_text=None, now=time.time,
+                   reads=()) -> proc.Result:
     """Run `argv` as a plain process (no model, no usage row) under exactly the seat's sandbox, env,
     and home, with the target's worktree as the cwd. Only an attack may do this: it needs the seat's
     attack token in `state` (verify.check_token), else rc 75. `input_text` goes to the input file in
@@ -540,6 +548,10 @@ def exec_sandboxed(config, state, seat, target, argv, run=proc.run, input_text=N
     except ValueError:
         return proc.Result(REFUSED, "", "refused: not a git worktree", False)
     try:
+        read_dirs = readdirs.bind(reads, state)
+    except ValueError as e:
+        return proc.Result(REFUSED, "", f"refused: {safe(e)}", False)
+    try:
         home = safe_home(state, seat)
         _link_credentials(home, adapter.credentials())
         adapters.make_code_dirs(runtime, home)
@@ -552,7 +564,7 @@ def exec_sandboxed(config, state, seat, target, argv, run=proc.run, input_text=N
         _write_private(input_path, input_text or "")
         argv = [a.replace(INPUT_PLACEHOLDER, input_path).replace(HOME_PLACEHOLDER, home) for a in argv]
         try:
-            full, cleanup, env = _contained(config, state, seat, project, home, scratch, argv)
+            full, cleanup, env = _contained(config, state, seat, project, home, scratch, argv, reads=read_dirs)
         except ValueError as e:
             return proc.Result(REFUSED, "", f"sandbox: {safe(e)}", False)
         try:
@@ -585,9 +597,11 @@ def main(argv, out=sys.stdout, err=sys.stderr) -> int:
     p.add_argument("--seat", required=True)
     p.add_argument("-d", dest="target", required=True)
     p.add_argument("--control", metavar="PROMPT")
+    p.add_argument("--read", action="append", default=[])
     try:
         a = p.parse_args(rest)
-    except SystemExit:
+        reads = [readdirs.parse_arg(r) for r in a.read]
+    except (SystemExit, ValueError):
         return 2
     if bool(cmd) == (a.control is not None):
         print(EXEC_USAGE, file=err)
@@ -599,9 +613,9 @@ def main(argv, out=sys.stdout, err=sys.stderr) -> int:
     state = state_dir(config)
     if a.control is not None:
         r = exec_sandboxed(config, state, a.seat, a.target, control_argv(config["seats"][a.seat]),
-                           input_text=a.control)
+                           input_text=a.control, reads=reads)
     else:
-        r = exec_sandboxed(config, state, a.seat, a.target, cmd)
+        r = exec_sandboxed(config, state, a.seat, a.target, cmd, reads=reads)
     out.write(r.out)
     err.write(r.err)
     return TIMEOUT if r.timed_out else r.rc

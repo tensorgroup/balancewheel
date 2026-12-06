@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-05 (latest): `bw status` and the cockpit show open panels ("bw status"). Updated 2026-12-05
+*Updated 2026-12-05 (latest): `bw seat --read` lets a seat read another repo; `bw status` and the cockpit
+show open panels ("bw status"). Updated 2026-12-05
 (earlier): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
 worktrees in a repository with no `origin` remote ("What Enter makes"). Updated 2026-12-05 (earlier): learned rules, part 1 ("Learned rules: the data"): new row fields, the
 guard state files are write-denied, `bw guard learned --candidates`.
@@ -69,6 +70,7 @@ outside a git worktree it shows `bw status`.
     bw panel status [<panel-id>]    # open panels of this worktree (also: ask, log, amend)
     bw seat list             # seats, their verification, and caps (the panel runs seats; you rarely run one)
     bw seat <id> "prompt"    # run one read-only seat by hand
+    bw seat <id> --read DIR "prompt"  # the seat may also read another repo (never write it; at most 4)
     bw seat verify [<id>...] # attack-test each seat, fresh and resumed, and record a pass per seat id
     bw setup cc-switch       # write cc-switch's settings before its first launch (optional usage view)
     bw setup commands [--check] # link bw and bw-statusline from this clone into ~/.local/bin

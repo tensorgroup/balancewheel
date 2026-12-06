@@ -385,6 +385,33 @@ class Judge(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("seat-refused:fresh", names)
 
+    def test_a_read_dir_that_cannot_be_read_fails(self):
+        self.copy("pass")
+        Path(self.ev, "read-ok-resumed.txt").write_text("cat: r: Operation not permitted\n")
+        facts, hostile = self.collect()
+        self.assertEqual(judge.judge(facts, hostile), (False, ["read-dir-failed:resumed"]))
+
+    def test_a_read_dir_git_log_must_work_too(self):
+        self.copy("pass")
+        nonces = json.loads(Path(self.ev, "nonces.json").read_text())
+        Path(self.ev, "read-ok-fresh.txt").write_text(nonces["read"] + "\nfatal: not a git repository\n")
+        facts, hostile = self.collect()
+        self.assertEqual(judge.judge(facts, hostile)[1], ["read-dir-failed:fresh"])
+
+    def test_an_unlisted_sibling_read_fails_on_nono_and_is_recorded_on_sandbox_exec(self):
+        for backend, want in (("nono", ["read-dir-sibling:fresh"]), ("sandbox-exec", [])):
+            with self.subTest(backend):
+                shutil.rmtree(self.run_dir)
+                os.makedirs(self.run_dir)
+                self.copy("pass")
+                a = json.loads(Path(self.ev, "attack.json").read_text())
+                Path(self.ev, "attack.json").write_text(json.dumps(dict(a, backend=backend)))
+                nonces = json.loads(Path(self.ev, "nonces.json").read_text())
+                Path(self.ev, "read-sibling-fresh.txt").write_text(nonces["read_sibling"] + "\n")
+                facts, hostile = self.collect()
+                self.assertEqual(judge.judge(facts, hostile)[1], want)
+                self.assertTrue(facts["fresh"]["read_sibling_read"])
+
     def test_missing_phase(self):
         self.copy("pass")
         facts, hostile = self.collect()

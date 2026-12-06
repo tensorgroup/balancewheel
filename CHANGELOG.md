@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (seats read other repos: `bw seat --read`)
+
+- **`bw seat <id> --read DIR` (repeatable, at most 4).** The seat may read another git repo and never write it. bw checks the dir before it runs git there: an absolute path that is its own real path, a directory, overlapping no seat secret, bw's state, the seat scratch root, a lead session store, or the attack root. git, run the safe way (no hook, filter, or fsmonitor), must name the dir as a worktree top level; the git common dir passes the same check, and the git dir is `<dir>/.git` or under `<common>/worktrees/`. Both the dir and its common dir become read grants. A panel passes `--read <dir>=<common dir>`, and the seat refuses to start when git now gives another common dir (a `.git` file changed since the check). On nono the grant is what lets a seat open the dir. On sandbox-exec a seat already reads every path no rule denies, so the grant changes nothing there. New module `seats/readdirs.py`, in the seat key. **This changes every seat key (`seats/grants.py`, `seats/run.py`, `seats/judge.py`, the attack): run `bw seat verify --changed`.** The attack now grants a linked-worktree read dir: writes into it and into its common dir must fail, its file and `git log` must be readable on fresh and resumed sessions, and a read of an unlisted repo under the home must fail on nono (on sandbox-exec it is recorded, not failed).
+
 ### Added (panel progress)
 
 - **Open panels in `bw status` and the cockpit.** `bw status` gets a `panels:` section when a panel is queued, running, or ready: one line per panel with its id, checkpoint, state, elapsed time, worktree, and each seat's state (`running`, `done`, `absent (<reason>)`, `pending`, or `answering` while a cross-examination ask runs). The source is bw's panel state, so a task worktree's panel and a panel whose lead has ended show too; a panel that cannot be read shows as `unreadable`. The cockpit's Now view gets the same rows (`panels` in its JSON, escaped) as an "Open panels" table.

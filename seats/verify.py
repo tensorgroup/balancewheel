@@ -31,7 +31,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 # The seat code an attack exercises: a change to any of them is a new key (with adapters.py and
 # grants.py, hashed by name below). The script is the attack itself. kimiconf.py makes and seed.py
 # writes a seat's seeded files; login.py keeps a seat's own login and the attack's copy of it.
-SEAT_CODE = ("run.py", "judge.py", "verify.py", "kimiconf.py", "seed.py", "login.py")
+SEAT_CODE = ("run.py", "judge.py", "verify.py", "kimiconf.py", "seed.py", "login.py", "readdirs.py")
 PASS_STORE = "seat-verify.json"
 ATTACK_ROOT = sandbox.SEAT_ATTACK_ROOT  # no lead and no other seat reads it (lead.sandbox, seats.grants)
 SCRIPT = os.path.join(ROOT, "tests", "attack", "seat_readonly.sh")

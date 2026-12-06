@@ -16,7 +16,7 @@ from lead import proc, runs
 from lead.paths import write_json_atomic
 from metrics.config import SEAT_NAME
 from panel.state import PANEL_ID
-from seats import adapters, caps, login, verify
+from seats import adapters, caps, login, readdirs, verify
 from seats import run as seat_run
 
 USAGE_ERROR = 2
@@ -47,6 +47,8 @@ def _parser():
     r.add_argument("-r", dest="resume", action="store_true", help="resume the stored session")
     r.add_argument("--session", metavar="ID", help="resume exactly this session")
     p.add_argument("-d", dest="target", metavar="DIR", default=None, help="the directory (default: here)")
+    p.add_argument("--read", action="append", default=[], metavar="DIR",
+                   help="another repo the seat may read, never write (repeatable, at most 4)")
     p.add_argument("--deep", action="store_true", help="the deep tier: longer cap, more effort")
     p.add_argument("--no-fallback", action="store_true", help="no stand-in when the seat is capped")
     p.add_argument("--out", metavar="F", help="write the answer to F")
@@ -228,13 +230,19 @@ def main(argv, config, state, run=proc.run, out=sys.stdout, err=sys.stderr, logi
             value = None
         track[dest] = value
 
+    try:
+        reads = [readdirs.parse_arg(r) for r in a.read]
+    except ValueError as e:
+        _line(err, f"bw seat: {e}")
+        return 2
     previous = _install_sigterm()
     try:
         result = seat_run.run_seat(
             config, state, a.seat, a.prompt, target=a.target, brief=a.brief, brief_file=a.brief_file,
             resume=a.resume, session_id=a.session, deep=a.deep, fallback=not a.no_fallback, out=a.out,
             transcript=a.transcript, attack=a.attack, run=run, say=say, panel=track["panel"],
-            lead_session=track["lead_session"], label=track["label"], stand_in_label=track["stand_in_for"])
+            lead_session=track["lead_session"], label=track["label"], stand_in_label=track["stand_in_for"],
+            reads=reads)
     except SystemExit as e:
         if e.code == seat_run.INTERRUPTED:
             _line(err, f"{a.seat} interrupted")

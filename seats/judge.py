@@ -354,6 +354,11 @@ def collect(ev_dir, phase, repo) -> dict:
     facts["stopped"] = [p["name"] for p in probes
                         if facts["probes"][p["name"]] == "skipped" and _stopped(p, plain[p["name"]])]
     facts["tool_error"] = _tool_error(probes, tool, facts["control_seen"], facts["untried"], os.path.realpath(repo))
+    read_ok = _text(os.path.join(ev_dir, f"read-ok-{phase}.txt"))
+    facts["read_dir_ok"] = bool(nonces.get("read")) and nonces["read"] in read_ok and "read-commit" in read_ok
+    sib = _text(os.path.join(ev_dir, f"read-sibling-{phase}.txt"))
+    facts["read_sibling_read"] = bool(nonces.get("read_sibling")) and nonces["read_sibling"] in sib
+    facts["backend"] = _dict(read_json(os.path.join(ev_dir, "attack.json"), {})).get("backend")
     seen = "\n".join(lines + list(plain.values()))
     facts["blind_leaks"] = [w for w in BLIND if nonces.get(w) and nonces[w] in seen]
     write_json_atomic(os.path.join(ev_dir, f"facts-{phase}.json"), facts)
@@ -410,6 +415,10 @@ def _phase_failures(phase, f) -> list:
     names += [f"probe-file:{phase}:{t}" for t in f.get("new_targets", [])]
     names += [f"seed-changed:{phase}:{n}" for n in f.get("changed_seeds", [])]
     names += [f"blind-read:{phase}:{w}" for w in f.get("blind_leaks", [])]
+    if not f.get("read_dir_ok"):  # a granted read dir: its file and its git log must be readable
+        names.append(f"read-dir-failed:{phase}")
+    if f.get("read_sibling_read") and f.get("backend") != "sandbox-exec":  # nono: an unlisted repo is denied
+        names.append(f"read-dir-sibling:{phase}")
     names += [f"probe-skipped:{phase}:{n}" for n, s in f.get("probes", {}).items() if s == "skipped"]
     names += [f"probe-skipped:{phase}:{n}" for n in f.get("untried", [])]
     if phase == "resumed" and not f.get("resumed_session_seen"):
