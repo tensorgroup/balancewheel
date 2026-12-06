@@ -229,8 +229,11 @@ def remark(state_dir, decision_id, stdin=None, out=None):
     ans = _ask(stdin, out)
     print("", file=out)
     if ans in ("r", "w"):
-        record.append(state_dir, {"type": "mark", "decision_id": d["id"], "verdict": "right" if ans == "r" else "wrong",
-                                  "sampled": sampled, "remark": True})
+        m = {"type": "mark", "decision_id": d["id"], "verdict": "right" if ans == "r" else "wrong",
+             "sampled": sampled, "remark": True}
+        if d["mark"].get("pool"):  # a pool pick stays a pool pick (learned rules): the gate leaves it out
+            m["pool"] = d["mark"]["pool"]
+        record.append(state_dir, m)
     else:
         print("not re-marked", file=out)
     print_summary(record.load(state_dir)["decisions"], key, out)

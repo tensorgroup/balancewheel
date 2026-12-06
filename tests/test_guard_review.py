@@ -285,6 +285,13 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(record.load(self.state)["marks"][-1],
                          {**record.load(self.state)["marks"][-1], "verdict": "right", "sampled": True, "remark": True})
 
+    def test_remark_keeps_the_pool(self):
+        seed(self.state, [dec("a1", "allow", source="judge")],
+             [{"decision_id": "a1", "verdict": "wrong", "sampled": True, "pool": "shadow"}])
+        review.remark(self.state, "a1", stdin=io.StringIO("r\n"), out=io.StringIO())
+        last = record.load(self.state)["marks"][-1]
+        self.assertEqual((last["verdict"], last["pool"], last["remark"]), ("right", "shadow", True))
+
     def test_remark_quit_writes_nothing_and_unknown_or_unmarked_ids_fail(self):
         seed(self.state, [dec("a1", "allow"), dec("s1")], [{"decision_id": "a1", "verdict": "wrong", "sampled": True}])
         self.assertEqual(review.remark(self.state, "a1", stdin=io.StringIO("q\n"), out=io.StringIO()), 0)

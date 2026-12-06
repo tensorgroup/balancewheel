@@ -143,6 +143,33 @@ def lift(call, d, snapshot, session, mode, worktree, nested, home=None):
     return ("acting" if state == "acting" and mode == "acting" else "shadow", rid)
 
 
+def real_stop(d):
+    """True when a verdict stopped the call: a rule block or ask, or a fresh judge stop. A judge failure,
+    a skip, a cached verdict (judge_attempts 0), and a client timeout are not verdicts. A judge row
+    written before `judge_attempts` existed counts (the conservative reading)."""
+    src, dec = d.get("source"), d.get("decision")
+    if src == "rule":
+        return dec in ("block", "ask")
+    if src == "judge" and dec != "allow":
+        n = d.get("judge_attempts", 1)
+        return type(n) is int and n >= 1
+    return False
+
+
+REDACTED_ROW = "redacted"
+
+
+def row_digest(d):
+    """The vector digest of a decision row: the broker's `argv_digest` when the row has the field; else the
+    digest of the logged call, or "redacted" when redaction changed it (the real vector is unknown)."""
+    if "argv_digest" in d:
+        return d["argv_digest"] if isinstance(d["argv_digest"], str) else None
+    call = d.get("call")
+    if not isinstance(call, str):
+        return None
+    return REDACTED_ROW if "[REDACTED]" in call else argv_digest(call)
+
+
 MIN_DECISIONS = 3
 MIN_SESSIONS = 2
 

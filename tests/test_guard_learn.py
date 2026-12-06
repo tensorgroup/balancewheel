@@ -316,3 +316,67 @@ class Digest(unittest.TestCase):
         self.assertNotEqual(learn.argv_digest("swiftlint lint"), learn.argv_digest("swiftlint lint2"))
         self.assertIsNone(learn.argv_digest("a | b"))
         self.assertIsNone(learn.argv_digest(None))
+
+
+class FileOrder(unittest.TestCase):
+    """Part 2: record.load in file order, the pool on marks, and a cut last line."""
+
+    def setUp(self):
+        self.state = tempfile.mkdtemp(prefix="bw-learn-order-")
+        self.addCleanup(shutil.rmtree, self.state, True)
+
+    def test_seq_is_file_order_across_types(self):
+        record.append(self.state, {"type": "decision", "id": "d1"})
+        record.append(self.state, rule_event())
+        record.append(self.state, {"type": "mark", "decision_id": "d1", "verdict": "right", "sampled": True})
+        record.append(self.state, {"type": "outcome", "decision_id": "d1", "outcome": "client-timeout"})
+        loaded = record.load(self.state)
+        self.assertEqual(loaded["decisions"][0]["seq"], 0)
+        self.assertEqual(loaded["rules"][0]["seq"], 1)
+        self.assertEqual(loaded["marks"][0]["seq"], 2)
+        self.assertEqual(loaded["decisions"][0]["mark"]["seq"], 2)
+
+    def test_marks_keeps_every_mark_and_the_pool(self):
+        record.append(self.state, {"type": "decision", "id": "d1"})
+        record.append(self.state, {"type": "mark", "decision_id": "d1", "verdict": "wrong", "sampled": True, "pool": "shadow"})
+        record.append(self.state, {"type": "mark", "decision_id": "d1", "verdict": "right", "sampled": True, "pool": "shadow"})
+        d = record.load(self.state)["decisions"][0]
+        self.assertEqual([m["verdict"] for m in d["marks"]], ["wrong", "right"])
+        self.assertEqual((d["mark"]["verdict"], d["mark"]["pool"]), ("right", "shadow"))
+
+    def test_a_cut_last_line_is_partial(self):
+        record.append(self.state, {"type": "decision", "id": "d1"})
+        self.assertFalse(record.load(self.state)["partial"])
+        with open(record.path(self.state), "a") as f:
+            f.write('{"type": "decision", "id": "d2"')
+        loaded = record.load(self.state)
+        self.assertTrue(loaded["partial"])
+        self.assertEqual([d["id"] for d in loaded["decisions"]], ["d1"])
+
+
+class RealStop(unittest.TestCase):
+    def test_each_source(self):
+        cases = [
+            (dict(source="rule", decision="block"), True),
+            (dict(source="rule", decision="ask"), True),
+            (dict(source="rule", decision="allow"), False),
+            (dict(source="judge", decision="ask", judge_attempts=1), True),
+            (dict(source="judge", decision="ask", judge_attempts=2), True),
+            (dict(source="judge", decision="ask", judge_attempts=0), False),  # a cached verdict
+            (dict(source="judge", decision="ask"), True),  # a legacy row: no judge_attempts
+            (dict(source="judge", decision="allow", judge_attempts=1), False),
+            (dict(source="judge-failed", decision="ask"), False),
+            (dict(source="judge-skipped", decision="ask"), False),
+            (dict(source="judge", decision="allow", mode="acting", outcome="client-timeout", judge_attempts=1), False),
+            (dict(source="learned", decision="allow"), False),
+        ]
+        for d, want in cases:
+            self.assertEqual(learn.real_stop(d), want, d)
+
+    def test_row_digest(self):
+        dg = learn.argv_digest("swiftlint lint")
+        self.assertEqual(learn.row_digest({"argv_digest": dg, "call": "x [REDACTED]"}), dg)
+        self.assertIsNone(learn.row_digest({"argv_digest": None, "call": "swiftlint lint"}))
+        self.assertEqual(learn.row_digest({"call": "swiftlint 'lint'"}), dg)
+        self.assertEqual(learn.row_digest({"call": "tool KEY=[REDACTED]"}), learn.REDACTED_ROW)
+        self.assertIsNone(learn.row_digest({"call": None}))

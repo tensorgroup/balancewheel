@@ -68,6 +68,8 @@ class FuzzLearned(fuzzing.FuzzCase):
         self.each(self.gen, check)
 
     def test_acting_lift_only_on_exact_eligible_gray(self):
+        acted = []
+
         def check(v):
             call, snap, session, mode = v
             d = decide(call, self.ctx)
@@ -82,12 +84,15 @@ class FuzzLearned(fuzzing.FuzzCase):
             self.assertFalse(self.env.nested(call.cwd))
             k = (session["project"], rel, argv)
             if kind == "acting":
+                acted.append(call.command)
                 self.assertEqual(mode, "acting")
                 self.assertEqual(snap.acting.get(k), rid)
             else:
                 self.assertIn(rid, (snap.shadow.get(k), snap.acting.get(k)))
                 self.assertTrue(k in snap.shadow or mode == "shadow")
         self.each(self.gen, check)
+        if fuzzing.iterations() >= 100:  # the invariant must have been exercised, not passed vacuously
+            self.assertTrue(acted, f"seed={fuzzing.seed()}: no acting lift in the run")
 
 
 if __name__ == "__main__":

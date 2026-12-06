@@ -33,8 +33,17 @@ def append(state_dir, event):
 
 
 def load(state_dir):
-    events, warnings = store.read_events(path(state_dir))
-    decisions = [dict(e) for e in events if e["type"] == "decision"]
+    return fold_events(*store.read_events(path(state_dir)))
+
+
+def fold_events(events, warnings):
+    """load()'s fold of parsed events (a caller that read the log under its lock shares it). Each event
+    gets `seq`, its index in file order. A decision's `mark` is its latest mark (verdict, sampled, pool,
+    ts, seq), and `marks` lists every mark event for it, in order. `partial` is True when the last line
+    was cut (a writer died mid-line)."""
+    events = [dict(e, seq=i) for i, e in enumerate(events)]
+    warnings = list(warnings)
+    decisions = [e for e in events if e["type"] == "decision"]
     by_id = {d.get("id"): d for d in decisions}
     marks, orphans = [], []
     for m in (e for e in events if e["type"] == "mark"):
@@ -43,7 +52,9 @@ def load(state_dir):
         if d is None:
             orphans.append(m)
         else:
-            d["mark"] = {"verdict": m.get("verdict"), "sampled": m.get("sampled"), "ts": m.get("ts")}
+            d["mark"] = {"verdict": m.get("verdict"), "sampled": m.get("sampled"), "pool": m.get("pool"),
+                         "ts": m.get("ts"), "seq": m["seq"]}
+            d.setdefault("marks", []).append(m)
     orphan_outcomes = []
     for o in (e for e in events if e["type"] == "outcome"):
         d = by_id.get(o.get("decision_id"))
@@ -60,8 +71,9 @@ def load(state_dir):
             rules.append(e)
         else:  # the id is unchecked log text: repr escapes control characters
             warnings.append("rule event %s: %s" % (repr(e.get("id"))[:40], why))
+    partial = any(w.startswith("truncated final line") for w in warnings)
     return {"decisions": decisions, "marks": marks, "orphan_marks": orphans, "orphan_outcomes": orphan_outcomes,
-            "errors": errors, "warnings": warnings, "rules": rules}
+            "errors": errors, "warnings": warnings, "rules": rules, "partial": partial}
 
 
 _RULE_ID = re.compile(r"[0-9a-f]{12}")
