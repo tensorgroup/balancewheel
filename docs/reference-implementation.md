@@ -46,7 +46,7 @@ and the example config moved to it, and a trap about running `bw seat verify` in
 | Role | Software | Model | Billing |
 |---|---|---|---|
 | Moderator / primary | Claude Code (CLI) with the [superpowers](https://github.com/obra/superpowers) plugin (6.x) as the workflow skeleton | `claude-opus-5-5` at effort `medium` (raised per task); Fable only on an escalation (since 2026-11-11), at effort `medium` unless a stated need raises it (since 2026-11-27) | Anthropic subscription |
-| Planning + review seat ("astra") | Codex CLI ≥0.153 | `gpt-6.3-astra`, xhigh reasoning (since 2026-12-14; `gpt-6.2-astra` from 2026-11-27; `gpt-6-astra` from 2026-09-11; `gpt-5.6-sol`, seat "sol", before) | OpenAI Pro subscription (CLI OAuth) |
+| Planning + review seat ("astra") | Codex CLI ≥0.153 (≥0.177 for `gpt-6.3-astra`) | `gpt-6.3-astra`, xhigh reasoning (since 2026-12-14; `gpt-6.2-astra` from 2026-11-27; `gpt-6-astra` from 2026-09-11; `gpt-5.6-sol`, seat "sol", before) | OpenAI Pro subscription (CLI OAuth) |
 | Metered seat ("flash") | pi 0.85.x (0.74.x until 2026-09-16; was OpenCode ≥1.18 until 2026-09-03) | `deepseek/deepseek-v4.1-flash` via OpenRouter, thinking `medium` (since 2026-11-27; seat "ox" on `z-ai/glm-5.3-flash` before, `stealth/ox-alpha` until 2026-09-02) | OpenRouter API key (prepaid credits) |
 | Same-vendor blind seat ("opus") | Claude Code headless (`claude -p`), fresh session, write tools disallowed plus a pre-tool guard hook | `claude-opus-5-5`, effort `medium` (since 2026-11-11; the on-demand seat from 2026-09-22, `claude-opus-4-8` before) | Claude subscription (flat); a fresh scoreboard |
 | Reserved same-vendor seat ("fable") | same mechanism | `claude-fable-5-2`, effort `medium` (since 2026-11-27; raised only for a stated need) (`claude-fable-5-1` from 2026-09-02 until 2026-11-11, when it was the default blind seat) | Claude subscription (flat), twice Opus 5.5 per token; deep panels and stuck debugging only, each run with its reason |
@@ -633,7 +633,7 @@ the credential, and the containment.
 |---|---|---|---|
 | astra | Codex CLI | `gpt-6.3-astra` (since 2026-12-14; `gpt-6.2-astra` from 2026-11-27; `gpt-6-astra` before) | OpenAI Pro, flat (CLI OAuth) |
 | *(budget driver, no seat id; not "sol", which is retired)* | Codex CLI | `gpt-6.2-sol` (since 2026-11-27) | OpenAI Pro, flat (CLI OAuth) |
-| astra via pi | pi ≥0.85, built-in `openai-codex` provider | `gpt-6.3-astra` (since 2026-12-14, when pi 1.10's provider listed it and it answered a probe; `gpt-6-astra` before) | Same subscription, flat — OpenAI endorses third-party use ("Codex for OSS") |
+| astra via pi | pi ≥0.85 (≥1.10 for `gpt-6.3-astra`), built-in `openai-codex` provider | `gpt-6.3-astra` (since 2026-12-14, when pi 1.10's provider listed it and it answered a probe; `gpt-6-astra` before) | Same subscription, flat — OpenAI endorses third-party use ("Codex for OSS") |
 | flash | pi | `deepseek/deepseek-v4.1-flash` via OpenRouter | metered at OpenRouter's list price; a few cents per session |
 | fable / opus / sonnet | Claude Code | the Claude tier named | Claude plan, flat |
 | *(not a seat)* Claude via pi | pi's Claude Pro/Max login | any Claude model | **per-token "extra usage"** — Anthropic bills third-party harnesses at API rates since 2026-04-04; only the vendor's own surfaces stay flat |
