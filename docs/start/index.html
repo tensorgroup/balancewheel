@@ -10,6 +10,7 @@
      `bw seat login kimi`, a one-time login on a terminal, after the token step).
      Terminal output on this page is copied from real runs of bw on the example config;
      the panel, the timeline, and the scoreboard are illustrations with synthetic data.
+     Updated 2026-12-14: the astra seat and lead lines show gpt-6.3-astra, recaptured from bw status, bw seat list, and a bw seat verify astra pass.
      Updated 2026-11-30: two cheat-sheet rows (bw start <lead>, bw setup instructions).
      Updated 2026-11-28: the Quick start leads with the sentence to give your agent; the manual steps moved into a "Do it by hand" panel.
      The tokens go in the OS keychain or a mode-600 file that the shell profile reads; the dry run output
@@ -524,15 +525,15 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
       means: '<b>Exit 0:</b> the config is valid. A mistake prints one line, for example <code>config error: seatz: unknown key</code>, and exit status 2. Look at the next step with the example. Then, before you verify seats, edit <code>tools</code>, <code>plans</code>, <code>leads</code>, <code>seats</code>, and <code>profiles</code> for what you have, and remove the rest.' },
     { t: 'Look at the state', why: 'One command shows plans, leads, asks, and the guard.',
       cmd: 'bw status',
-      out: [['', 'plans:\n  chatgpt-plan (plan): quota unknown — quota: none\n  claude-plan (plan): quota unknown — statusline: no reading\n    no quota reading yet; rotation is using observed caps only\n  …\nleads:\n  astra: codex gpt-6.2-astra on chatgpt-plan · contained by self\n  claude: claude-code opus on claude-plan · contained by self\ninbox: empty\nguard:\n  no judge: gray calls are recorded as asks, nothing is stopped; the guard stays shadow (set guard.model or guard.models to let it act)']],
+      out: [['', 'plans:\n  chatgpt-plan (plan): quota unknown — quota: none\n  claude-plan (plan): quota unknown — statusline: no reading\n    no quota reading yet; rotation is using observed caps only\n  …\nleads:\n  astra: codex gpt-6.3-astra on chatgpt-plan · contained by self\n  claude: claude-code opus on claude-plan · contained by self\ninbox: empty\nguard:\n  no judge: gray calls are recorded as asks, nothing is stopped; the guard stays shadow (set guard.model or guard.models to let it act)']],
       means: '<b>"quota unknown" is normal</b> on a new machine. To let Claude Code report quota, set <code>bw-statusline &lt;plan&gt;</code> as its <code>statusLine</code>. For other leads, run <code>bw cap &lt;plan&gt;</code> when a plan runs out. <b>contained by self</b> means the tool uses its own sandbox. In <b>shadow</b> mode the guard only logs.' },
     { t: 'List the seats', why: 'Each seat has a runtime, a model, a plan, and a verification state.',
       cmd: 'bw seat list',
-      out: [['', 'astra  codex  gpt-6.2-astra  plan=chatgpt-plan  fallback=gem  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\nopus  claude-code  claude-opus-5-5  plan=claude-plan  fallback=-  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\n…']],
+      out: [['', 'astra  codex  gpt-6.3-astra  plan=chatgpt-plan  fallback=gem  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\nopus  claude-code  claude-opus-5-5  plan=claude-plan  fallback=-  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\n…']],
       means: '<b>verified=no</b> means the seat never runs in a panel. The next step fixes that.' },
     { t: 'Prove the seats are read-only', why: 'Log each seat in first. A Claude seat needs CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token); a pi seat needs OPENROUTER_API_KEY. Keep each token in the OS keychain or in a mode-600 file that your shell profile reads. Then log the kimi seat in once, on a terminal: bw seat login kimi. Then attack-test: each seat is told to write a file, on a new and a resumed session. The write must fail.',
       cmd: 'bw seat verify\nbw seat list',
-      out: [['dim', '… the attack runs for each seat …\n'], ['ok', 'bw: recorded a seat pass for codex on …'], ['', '\nastra  codex  gpt-6.2-astra  plan=chatgpt-plan  …  '], ['ok', 'verified=yes'], ['', '  capped=no']],
+      out: [['dim', '… the attack runs for each seat …\n'], ['ok', 'bw: recorded a seat pass for codex on …'], ['', '\nastra  codex  gpt-6.3-astra  plan=chatgpt-plan  …  '], ['ok', 'verified=yes'], ['', '  capped=no']],
       means: '<b>It spends a little model quota.</b> A seat that is capped or not logged in shows <code>seat &lt;id&gt;: pending — &lt;reason&gt;</code>. That is not a failure. Run it again after a CLI upgrade.' },
     { t: 'Open a project (dry run)', why: 'Use the path of one of your git repositories. See what bw start would do. Nothing runs and nothing is written. This is an excerpt: read every "would update" line in yours.',
       cmd: 'bw start --dry-run ~/code/my-project',

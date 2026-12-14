@@ -177,7 +177,7 @@ plans:
     no quota reading yet; rotation is using observed caps only
   …
 leads:
-  astra: codex gpt-6.2-astra on chatgpt-plan · contained by self
+  astra: codex gpt-6.3-astra on chatgpt-plan · contained by self
   claude: claude-code opus on claude-plan · contained by self
 inbox: empty
 guard:
@@ -198,7 +198,7 @@ bw seat list
 ```
 
 ```text
-astra  codex  gpt-6.2-astra  plan=chatgpt-plan  fallback=gem  tier=default  verified=no (never verified)  capped=no
+astra  codex  gpt-6.3-astra  plan=chatgpt-plan  fallback=gem  tier=default  verified=no (never verified)  capped=no
 opus  claude-code  claude-opus-5-5  plan=claude-plan  fallback=-  tier=default  verified=no (never verified)  capped=no
 …
 ```

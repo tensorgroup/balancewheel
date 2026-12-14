@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Changed (the example astra seat and lead on `gpt-6.3-astra`)
+
+- **`balancewheel.example.json` moves the `astra` seat and the `astra` lead from `gpt-6.2-astra` to `gpt-6.3-astra`**, OpenAI's new flagship (first in Codex's model list on 2026-12-14; it answered a probe under a ChatGPT Pro sign-in that day). The seat keeps effort `xhigh`, which the new model accepts. The model is part of the seat key, so a user who copies the new row must run `bw seat verify astra` again before the seat sits on a panel.
+
 ### Added (guard learned rules, part 2: rule shadow)
 
 - **Guard decision rows gain `argv_digest`** (the SHA-256 of the call's exact argument vector, computed before redaction; `null` for a call that cannot be learned) on every shell call. A row of a call that matches a learned rule gains `learned_shadow` (the rule id, while the rule is in rule shadow: the judge still decides) or, for an acting rule in an acting guard, `source: "learned"`, `decision: "allow"`, `judge_attempts: null`, and `learned_id`. Such a call gets no judge call; its reply reason is `a learned rule allows this exact call`. The broker's counts gain `learned`.
