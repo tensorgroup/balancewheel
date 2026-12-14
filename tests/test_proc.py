@@ -118,6 +118,10 @@ class ProcRunTest(unittest.TestCase):
                 os.killpg(pgid, 0)
             except ProcessLookupError:
                 return True
+            except PermissionError:
+                # macOS gives EPERM, not ESRCH, while every member of the group is a zombie
+                # (killed, not yet reaped); a live same-user process cannot give EPERM here.
+                return True
             return False
         end = time.time() + 2
         while not group_gone() and time.time() < end:
