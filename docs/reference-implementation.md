@@ -38,14 +38,15 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 (seat "flash"; see the pi section); updated 2026-11-27 again when the astra seat moved to
 `gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers); updated 2026-11-27 a third time: the step map names the kimi config, seed, and login modules, and the kimi login file's shape is recorded (key and claim names only); updated
 2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME). Updated 2026-12-05: the Claude seat's `--safe-mode` list, from the vendor docs, and why the seat
-still denies `rules/` and turns auto memory off.*
+still denies `rules/` and turns auto memory off. Updated 2026-12-14: OpenAI's `gpt-6.3-astra` is out; the astra seat, lead, and drivers
+and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section).*
 
 ## The cast
 
 | Role | Software | Model | Billing |
 |---|---|---|---|
 | Moderator / primary | Claude Code (CLI) with the [superpowers](https://github.com/obra/superpowers) plugin (6.x) as the workflow skeleton | `claude-opus-5-5` at effort `medium` (raised per task); Fable only on an escalation (since 2026-11-11), at effort `medium` unless a stated need raises it (since 2026-11-27) | Anthropic subscription |
-| Planning + review seat ("astra") | Codex CLI ≥0.153 | `gpt-6.2-astra`, xhigh reasoning (since 2026-11-27; `gpt-6-astra` from 2026-09-11; `gpt-5.6-sol`, seat "sol", before) | OpenAI Pro subscription (CLI OAuth) |
+| Planning + review seat ("astra") | Codex CLI ≥0.153 | `gpt-6.3-astra`, xhigh reasoning (since 2026-12-14; `gpt-6.2-astra` from 2026-11-27; `gpt-6-astra` from 2026-09-11; `gpt-5.6-sol`, seat "sol", before) | OpenAI Pro subscription (CLI OAuth) |
 | Metered seat ("flash") | pi 0.85.x (0.74.x until 2026-09-16; was OpenCode ≥1.18 until 2026-09-03) | `deepseek/deepseek-v4.1-flash` via OpenRouter, thinking `medium` (since 2026-11-27; seat "ox" on `z-ai/glm-5.3-flash` before, `stealth/ox-alpha` until 2026-09-02) | OpenRouter API key (prepaid credits) |
 | Same-vendor blind seat ("opus") | Claude Code headless (`claude -p`), fresh session, write tools disallowed plus a pre-tool guard hook | `claude-opus-5-5`, effort `medium` (since 2026-11-11; the on-demand seat from 2026-09-22, `claude-opus-4-8` before) | Claude subscription (flat); a fresh scoreboard |
 | Reserved same-vendor seat ("fable") | same mechanism | `claude-fable-5-2`, effort `medium` (since 2026-11-27; raised only for a stated need) (`claude-fable-5-1` from 2026-09-02 until 2026-11-11, when it was the default blind seat) | Claude subscription (flat), twice Opus 5.5 per token; deep panels and stuck debugging only, each run with its reason |
@@ -56,14 +57,14 @@ storage, and subscription billing — no proxy, no prompt translation. Roles wer
 assigned from logged dispute outcomes (see architecture.md); the seat model is a
 config detail, not an interface commitment — which paid off within a week (below).
 
-## Seat: Codex CLI (`gpt-6.2-astra`)
+## Seat: Codex CLI (`gpt-6.3-astra`)
 
 Profile file — **`~/.codex/review.config.toml`** (Codex ≥0.149 uses per-profile
 *files*; a `[profiles.review]` table inside `config.toml` is rejected as legacy):
 
 ```toml
-model = "gpt-6.2-astra"
-model_reasoning_effort = "xhigh"   # this model also offers max and ultra; ultra delegates tasks — unverified read-only
+model = "gpt-6.3-astra"
+model_reasoning_effort = "xhigh"   # this model also offers max, ultra, and persistent; ultra delegates tasks — unverified read-only
 approval_policy = "never"       # headless: no interactive prompts
 sandbox_mode = "read-only"      # the load-bearing line
 ```
@@ -100,6 +101,19 @@ Invocation and traps:
   answered a probe under a ChatGPT Pro sign-in, and the astra seat ran on `gpt-6.2-astra`.
   The seat, the `astra` lead, and the astra driver moved to it that day. The seat kept
   the id `astra`, because `gpt-6.2-astra` is a newer version of the same model line.
+- On 2026-12-14 the model cache listed `gpt-6.3-astra` first. OpenAI calls it "our most
+  capable and intuitive model" there, and calls `gpt-6.2-astra` the previous generation.
+  Codex lists one more effort for it, `persistent`: persistent reasoning, up to 24 hours on
+  one turn. bw's seat config does not accept `persistent` or `ultra`, and neither is
+  verified read-only. In Codex its context is 272K; the API lists 1.05M. It answered a
+  probe under a ChatGPT Pro sign-in, and the astra seat passed its read-only attack on it,
+  fresh and resumed. The seat, the `astra` lead, both astra drivers, and
+  `balancewheel.example.json` moved to it that day.
+- Run `bw seat verify` from a plain terminal, not from inside an agent session. On
+  2026-12-14 a Claude Code session had put an `rm` shim first on `PATH`, in a directory
+  the seat sandbox denies. The attack's plain re-run of the `rm` probe then could not
+  start, and the verify failed as `probe-skipped:<phase>:rm`. With that `PATH` entry
+  removed, the same attack passed.
 - Set `TMPDIR` to a private scratch dir: the Rust binary extracts multi-MB temp
   `.dylib`s into `$TMPDIR` — *not* cwd, as first assumed. Some agent sandboxes point
   `TMPDIR` at the project checkout, which litters it with `.<hash>-00000000.dylib`
@@ -617,9 +631,9 @@ the credential, and the containment.
 
 | Driver seat | Harness | Model | Billing |
 |---|---|---|---|
-| astra | Codex CLI | `gpt-6.2-astra` (since 2026-11-27; `gpt-6-astra` before) | OpenAI Pro, flat (CLI OAuth) |
+| astra | Codex CLI | `gpt-6.3-astra` (since 2026-12-14; `gpt-6.2-astra` from 2026-11-27; `gpt-6-astra` before) | OpenAI Pro, flat (CLI OAuth) |
 | *(budget driver, no seat id; not "sol", which is retired)* | Codex CLI | `gpt-6.2-sol` (since 2026-11-27) | OpenAI Pro, flat (CLI OAuth) |
-| astra via pi | pi ≥0.85, built-in `openai-codex` provider | `gpt-6-astra` (pi lists no 6.2 model yet, 2026-11-27) | Same subscription, flat — OpenAI endorses third-party use ("Codex for OSS") |
+| astra via pi | pi ≥0.85, built-in `openai-codex` provider | `gpt-6.3-astra` (since 2026-12-14, when pi 1.10's provider listed it and it answered a probe; `gpt-6-astra` before) | Same subscription, flat — OpenAI endorses third-party use ("Codex for OSS") |
 | flash | pi | `deepseek/deepseek-v4.1-flash` via OpenRouter | metered at OpenRouter's list price; a few cents per session |
 | fable / opus / sonnet | Claude Code | the Claude tier named | Claude plan, flat |
 | *(not a seat)* Claude via pi | pi's Claude Pro/Max login | any Claude model | **per-token "extra usage"** — Anthropic bills third-party harnesses at API rates since 2026-04-04; only the vendor's own surfaces stay flat |
