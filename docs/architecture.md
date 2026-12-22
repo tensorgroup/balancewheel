@@ -31,7 +31,8 @@ Updated 2026-11-24: `packs/` is shipped, not planned. Updated 2026-11-27: seat B
 Updated 2026-11-28: `packs/` edits the bw-owned entries of `pack.json`.
 Updated 2026-11-29: two lessons on the moderator's own setup (its instruction file, and how many
 subagents it runs). Updated 2026-12-05: a lesson on where each instruction loads, and how the
-panel fits the vendor's newer single-loop guidance.*
+panel fits the vendor's newer single-loop guidance. Updated 2026-12-22: `medium` effort in both
+panel tiers, the reserved seat as the second opinion when in doubt, and leads that take turns.*
 
 ## The problem
 
@@ -228,11 +229,10 @@ usually a branch diff or a plan file, which is what the brief points at.
    sight of each other. Independence first: agreement between blind reviewers is the
    strongest signal the panel produces. Each seat gets a hard wall-clock cap, enforced
    by its wrapper rather than by the moderator's tool timeout (the reference setup uses
-   12 minutes by default and 30 in a *deep* tier that also raises the reasoning
-   effort of the seats that have an effort setting — opted into for an unresolved dispute, a
-   high-stakes area, or on request. A reserved top-tier Claude seat is not raised
-   automatically: it stays at its configured effort, `medium` by default, because raising it
-   needs its own stated reason). A
+   12 minutes by default and 30 in a *deep* tier — opted into for an unresolved dispute, a
+   high-stakes area, or on request. The deep tier adds time and the reserved top-tier seat;
+   it does not raise effort. Every seat stays at its configured effort, `medium` in the
+   reference setup, unless its config names a `deep_effort`). A
    seat that misses the cap is recorded as *absent* on that panel and excluded from its
    per-seat counts, and the panel proceeds on the seats that returned. One slow run
    never blocks a review, and never changes the roster — that stays with the metrics
@@ -348,10 +348,11 @@ knowledge. Rules that keep that sane:
   same wrapper, recorded under *its own* seat id (the capped seat marked absent with the
   reason), so the scoreboard never credits one model with another's findings. Thinking
   depth is most of what a reasoning seat draws, so give every seat an effort setting in
-  its wrapper — moderate by default, raised only in the deep tier. For a reserved top-tier
-  model, set `medium` explicitly (the vendor default can be higher), and raise it only for a
-  stated need: a very complex or high-stakes target, a stuck problem, or a dispute that a
-  `medium` run did not settle. Record the reason with the run.
+  its wrapper, and use `medium` for all of them, set explicitly (a vendor default can be
+  higher). When a `medium` answer leaves doubt, ask the reserved top-tier model at `medium`
+  before you raise any effort (since 2026-12-22). A different, stronger model gives a second
+  opinion; the same model at a higher effort mostly gives the first one again. Raise effort
+  only for a stated need, and record the reason with the run.
 - **Stealth/preview models are load-bearing quicksand.** Pin them in one config line
   you expect to change; never bake them into interfaces.
 - **Vendor CLIs churn.** A profile format broke mid-build; a config table silently

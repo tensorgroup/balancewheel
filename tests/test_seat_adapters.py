@@ -40,7 +40,9 @@ class Shared(unittest.TestCase):
     def test_effort(self):
         seat = {"runtime": "codex", "model": "m", "effort": "high"}
         self.assertEqual(adapters.effort(seat, False), "high")
-        self.assertEqual(adapters.effort(seat, True), "max")
+        self.assertEqual(adapters.effort(seat, True), "high")  # deep alone raises nothing
+        self.assertEqual(adapters.effort(dict(seat, deep_effort="max"), True), "max")
+        self.assertEqual(adapters.effort(dict(seat, deep_effort="max"), False), "high")
         self.assertIsNone(adapters.effort({"runtime": "codex", "model": "m"}, False))
 
     def test_transient_429_is_not_a_cap(self):  # R21
@@ -118,7 +120,8 @@ class Codex(unittest.TestCase):
         self.assertEqual(self.ad.argv(self.SEAT, "/s/input.md", False),
                          ["codex", "exec", "--json", "-m", "m-test", "-c", "model_reasoning_effort=high",
                           "--dangerously-bypass-approvals-and-sandbox", "-"])
-        self.assertIn("model_reasoning_effort=max", self.ad.argv(self.SEAT, "/s/input.md", True))
+        self.assertEqual(self.ad.argv(self.SEAT, "/s/input.md", True), self.ad.argv(self.SEAT, "/s/input.md", False))
+        self.assertIn("model_reasoning_effort=max", self.ad.argv(dict(self.SEAT, deep_effort="max"), "/s/input.md", True))
 
     def test_no_effort_no_flag(self):
         argv = self.ad.argv({"runtime": "codex", "model": "m-test", "args": ["--x"]}, "/s/i", False)
@@ -274,10 +277,9 @@ class ClaudeCode(unittest.TestCase):
         self.assertEqual(self.ad.argv(self.SEAT, "/s/i", True), self.ad.argv(self.SEAT, "/s/i", False))
         self.assertNotIn("--effort", self.ad.argv(self.SEAT, "/s/i", True))
 
-    def test_example_fable_seat_effort_is_medium_in_both_tiers(self):  # effort is a seat arg; deep never raises it
+    def test_example_claude_seats_run_at_medium_in_both_tiers(self):  # effort is a seat arg; deep never raises it
         c = config.load_config(str(Path(__file__).parent.parent / "balancewheel.example.json"))
-        seat = c["seats"]["fable"]
-        for deep in (False, True):
+        for seat, deep in ((c["seats"][n], d) for n in ("opus", "fable") for d in (False, True)):
             argv = self.ad.argv(seat, "/s/i", deep)
             self.assertEqual(argv.count("--effort"), 1)
             self.assertEqual(argv[argv.index("--effort") + 1], "medium")
@@ -515,7 +517,8 @@ class Pi(unittest.TestCase):
         self.assertEqual(self.ad.argv(self.SEAT, "/s/input.md", False),
                          ["pi", "-p", "--mode", "json", "--model", "m-test", "--no-extensions", "--no-mcp",
                           "--no-skills", "--no-approve", "--thinking", "high"])
-        self.assertTrue(has_run(self.ad.argv(self.SEAT, "/s/i", True), ["--thinking", adapters.TOP_EFFORT["pi"]]))
+        self.assertTrue(has_run(self.ad.argv(self.SEAT, "/s/i", True), ["--thinking", "high"]))
+        self.assertTrue(has_run(self.ad.argv(dict(self.SEAT, deep_effort="xhigh"), "/s/i", True), ["--thinking", "xhigh"]))
         self.assertNotIn("--thinking", self.ad.argv({"runtime": "pi", "model": "m-test"}, "/s/i", False))
 
     def test_resume_repeats_flags(self):

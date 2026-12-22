@@ -25,7 +25,7 @@ V3_TOP_KEYS = {"guard", "triage", "improve", "inbox", "task_worktrees", "panel",
                "instructions"}
 CANVASES = {"terminal", "orca", "ghostty"}
 V3_LEAD_KEYS = {"autonomy"}
-V3_PROFILE_KEYS = {"protected_branches", "deploy_commands"}
+V3_PROFILE_KEYS = {"protected_branches", "deploy_commands", "lead_share"}
 GUARD_KEYS = {"mode", "model", "models", "key_env", "on_judge_failure", "rules_on_native"}
 GUARD_MODES = {"shadow", "auto", "acting"}
 JUDGE_FAILURES = {"allow", "ask"}
@@ -90,7 +90,7 @@ def codex_bypass_refused(args):
 DEFAULT_PROTECTED_BRANCHES = ["main", "master"]
 V2_TOP_KEYS = {"plans", "tools", "leads", "profiles", "projects", "default_profile", "rotation", "updates", "cockpit", "team"}
 SEAT_KEYS = {"runtime", "model", "effort", "roles", "args", "provider", "policy", "enabled"}
-V2_SEAT_KEYS = {"plan", "fallback", "tier", "title"}
+V2_SEAT_KEYS = {"plan", "fallback", "tier", "title", "deep_effort"}
 SEAT_TIERS = frozenset({"default", "reserved"})
 RESERVED_SEAT_NAMES = {"verify", "list", "login"}
 BILLING = {"plan", "metered"}
@@ -164,11 +164,13 @@ def _validate_seat(name, seat, version=1):
     bad = [r for r in roles if r not in ROLES]
     if bad:
         raise ConfigError(f"{kp}.roles: unknown role; valid: {sorted(ROLES)}")
-    effort = seat.get("effort")
-    if effort is not None:
+    for k in ("effort", "deep_effort"):
+        if seat.get(k) is None:
+            continue
         _expect(_in(rt, EFFORT_LEVELS),
-                f"{kp}.effort: not accepted for runtime {rt} (agy encodes effort in the model id; claude-code has no effort knob)")
-        _expect(_in(effort, EFFORT_LEVELS[rt]), f"{kp}.effort: not valid for {rt}; valid: {sorted(EFFORT_LEVELS[rt])}")
+                f"{kp}.{k}: not accepted for runtime {rt} (agy encodes effort in the model id; claude-code has no effort knob)")
+        _expect(k == "effort" or rt != "kimi", f"{kp}.{k}: not accepted for runtime kimi (its CLI has no effort flag)")
+        _expect(_in(seat[k], EFFORT_LEVELS[rt]), f"{kp}.{k}: not valid for {rt}; valid: {sorted(EFFORT_LEVELS[rt])}")
     args = seat.get("args", [])
     _expect(isinstance(args, list) and all(isinstance(a, str) for a in args), f"{kp}.args: must be a list of strings")
     provider = seat.get("provider", {})
@@ -182,7 +184,7 @@ def _validate_seat(name, seat, version=1):
     title = seat.get("title")
     _expect(title is None or (isinstance(title, str) and title.strip() and "\n" not in title and "\r" not in title),
             f"{kp}.title: must be a non-empty single-line string")
-    return {"runtime": rt, "model": seat["model"], "effort": effort, "roles": roles, "tier": tier, "title": title,
+    return {"runtime": rt, "model": seat["model"], "effort": seat.get("effort"), "deep_effort": seat.get("deep_effort"), "roles": roles, "tier": tier, "title": title,
             "args": args, "provider": provider, "policy": policy, "enabled": enabled,
             "plan": seat.get("plan"), "fallback": seat.get("fallback")}
 
@@ -369,6 +371,13 @@ def _validate_profiles(obj, leads, seats, version=2):
         _expect(isinstance(order, list), f"{kp}.lead_order: must be a list")
         for ld in order:
             _expect(_in(ld, leads), f"{kp}.lead_order: unknown lead")
+        share = pr.get("lead_share", [])
+        _expect(isinstance(share, list), f"{kp}.lead_share: must be a list")
+        for ld in share:
+            _expect(_in(ld, order), f"{kp}.lead_share: a lead is not in this profile's lead_order")
+            _expect(share.count(ld) == 1, f"{kp}.lead_share: a lead is listed twice")
+            _expect(order.count(ld) == 1, f"{kp}.lead_order: a lead in lead_share is listed twice")
+        _expect(len(share) != 1, f"{kp}.lead_share: needs two or more leads")
         cps_in = pr.get("checkpoints", {})
         _expect(isinstance(cps_in, dict), f"{kp}.checkpoints: must be an object")
         cps = {}
@@ -396,7 +405,7 @@ def _validate_profiles(obj, leads, seats, version=2):
         _expect(_in(router, ROUTER_MODES), f"{kp}.router: must be one of {sorted(ROUTER_MODES)}")
         protected = _string_list(f"{kp}.protected_branches", pr.get("protected_branches", DEFAULT_PROTECTED_BRANCHES))
         deploy = _string_list(f"{kp}.deploy_commands", pr.get("deploy_commands", []))
-        out[name] = {"lead_order": order, "checkpoints": cps, "depth": depth, "router": router,
+        out[name] = {"lead_order": order, "lead_share": share, "checkpoints": cps, "depth": depth, "router": router,
                      "protected_branches": protected, "deploy_commands": deploy}
     return out
 

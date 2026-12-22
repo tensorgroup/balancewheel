@@ -79,7 +79,7 @@ class SeatVerify(unittest.TestCase):
         self.assertEqual(k["runtime_version"], "codex-cli 9.9"); self.assertNotIn("adapter_sha", k)
         for f in ("seat_adapter_sha", "codepaths_sha", "sandbox_sha", "hook_files", "denied_ports", "effort", "args"):
             self.assertIn(f, k)
-        self.assertEqual((k["seat"], k["runtime"], k["model"], k["effort"]), ("astra", "codex", "gpt-6.3-astra", "xhigh"))
+        self.assertEqual((k["seat"], k["runtime"], k["model"], k["effort"]), ("astra", "codex", "gpt-6.3-astra", "medium"))
         home = verify.seat_home(self.state, "astra")
         self.assertEqual(sorted(k["hook_files"]), sorted(os.path.join(home, n) for n in ("config.toml", "AGENTS.md", "AGENTS.override.md",
                          "prompts", "hooks.json", "skills", "rules")))

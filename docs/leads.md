@@ -1,6 +1,6 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-06: learned rules, part 2 ("Learned rules: rule shadow"): `bw guard review` suggests
+*Updated 2026-12-22: `lead_share`, leads that take turns ("Sharing the lead evenly"). Updated 2026-12-06: learned rules, part 2 ("Learned rules: rule shadow"): `bw guard review` suggests
 rules, `bw guard learned` lists them, `bw guard forget`. Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
 show open panels ("bw status"). Updated 2026-12-05
 (earlier): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
@@ -604,7 +604,7 @@ lists the dirs (`"reads"`, the home as `~`).
     ```
     Lead
       · would offer a second task: git worktree add -b bw/261129-1810-691e /srv/code/library.bw/261129-1810-691e b8ee2f856f0ccd0eb1e8742e7a25b40b6f0ffcc8
-      ✓ claude (first in the profile's lead order)
+      ✓ claude (its turn in the profile's lead share)
     ```
 
   - **When bw removes one.** bw removes a task worktree only when its branch is merged into the
@@ -937,6 +937,36 @@ pool is full), bw says so before any update or check and starts no other lead; `
 refuse. Once it runs, rotation works as for a pinned lead: a cap
 during the session hands over to the next lead.
 
+## Sharing the lead evenly
+
+Rotation starts the first lead in a profile's `lead_order` that can run, so the first lead gets
+almost every session. To lean equally on several leads, name them in `lead_share` too
+(`schema_version` 3, two or more leads, each one also in `lead_order`):
+
+    "lead_order": ["claude", "astra", "agy-gemini", "agy-claude"],
+    "lead_share": ["claude", "astra", "agy-gemini"]
+
+At each start, bw puts these leads in turn order: the one bw chose longest ago goes first. The lead line then says `its turn in the profile's lead share`. The other leads keep
+their places in `lead_order`, so `agy-claude` above starts only when none of the three can.
+
+- The turns are small files under the state dir's `turns/`, one per lead, over every project on this
+  machine. bw writes one when it chooses a lead, before the launch. A lead started by name or by a pin
+  has used its turn too, also when that session ran under a profile with no `lead_share`.
+- Caps, low quota, full pools, and pins work as before, on the turn order. A capped lead is passed
+  over, and it is first in line when its plan has room again.
+- A lead that bw chose and that then fails to launch (no binary, no verified containment) has used its
+  turn: bw says why it did not start, and the next `bw` starts the next lead. `bw start <lead>` picks
+  one by name.
+- `bw start` keeps the lead it announced for the `bw lead` it opens in that worktree (for up to 15
+  minutes), so a start in another worktree does not change it. Two `bw start` runs at the same moment
+  can still choose the same lead.
+- When a session of a sharing lead ends, bw does not say which lead is next. When a fallback lead (one
+  outside `lead_share`) ran, bw says that a sharing lead is available again, as it does without a share.
+- A running session never moves because of a turn. Only a cap moves it.
+- An even share counts the times bw chose a lead, not tokens or hours. A failed launch counts.
+
+Without `lead_share`, nothing changes.
+
 ## Where a lead works
 
 `bw start` makes the worktree before the lead starts (see "Second tasks and task worktrees"). The lead
@@ -1013,7 +1043,8 @@ as they are (CRLF stays CRLF), and when a file changes while bw writes it, bw wr
    skills, or `skills/` is a symlink, the run does no cleanup. If `links.json` does not parse,
    the run warns and leaves it as it is.
 3. **Name your leads** in the config (`schema_version` 3): each lead's `runtime`, `model`,
-   `plan`, and an `autonomy` where the default does not suit. List them in each profile's `lead_order`, map project paths to
+   `plan`, and an `autonomy` where the default does not suit. List them in each profile's `lead_order` (and in
+   `lead_share` the ones that should take turns), map project paths to
    profiles under `projects`, and validate with
    `python3 ~/.local/share/balancewheel/metrics/log.py config`.
 4. **Let Claude Code leads report quota** through the status line, in

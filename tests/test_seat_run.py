@@ -278,7 +278,7 @@ class SeatRun(unittest.TestCase):
     def test_deep_cap_and_effort(self):
         self.seat(deep=True)
         self.assertEqual(self.fake.timeout, 30 * 60)
-        self.assertIn("model_reasoning_effort=max", self.fake.argv)
+        self.assertIn("model_reasoning_effort=medium", self.fake.argv)  # the example names no deep_effort
 
     def test_resume_stored_and_missing(self):
         r = self.seat(resume=True)

@@ -131,7 +131,7 @@ window.USAGE_MAP_INFRA = {
         { id: 'bwstart', title: 'bw start', sub: 'Update, re-verify, read quota, open the lead', usage: 'bw start [path]\nbw start <lead> [path]', files: ['lead/start.py', 'lead/updates.py', 'lead/instructions.py'] },
         { id: 'runner', title: 'bw lead', sub: 'One locked lead session per worktree', usage: 'bw lead [--use <lead> [--once] | --auto]', files: ['lead/runner.py', 'lead/locks.py'] },
         { id: 'worktree', title: 'Worktree', sub: 'Where the lead writes; one lead at a time', desc: 'A git worktree resolves to its repository and profile. A lock the lead holds keeps a second writable agent out. Before a lead starts on the default branch, or for a second task, bw start makes a task worktree (<repo>.bw/<ID>), and removes it after its branch is merged.', files: ['lead/projects.py'] },
-        { id: 'rotation', title: 'Rotation', sub: 'Pure choice from quota, caps and time', files: ['lead/rotation.py'] },
+        { id: 'rotation', title: 'Rotation', sub: 'Pure choice from quota, caps, turns and time', files: ['lead/rotation.py', 'lead/turns.py'] },
         { id: 'quota', title: 'Quota sources', sub: 'statusline · probe · cli · Orca', usage: 'bw probe [plan...]\nbw cap <plan> [--resets-at <epoch>]',
           desc: 'Each plan names where its numbers come from. Claude Code reports through bin/bw-statusline; OpenRouter through its key endpoint; others through bw cap (or Orca\'s cache, when a plan maps it).', files: ['lead/quota.py', 'lead/probes.py', 'bin/bw-statusline'] },
         { id: 'livepane', title: 'Live pane (shipped)', sub: 'A Claude Code pane: runs now and runs that ended', usage: 'bw setup claude-pane [--remove]\nbw live --json [--dir D] [--since EPOCH]',
@@ -335,7 +335,7 @@ window.USAGE_MAP_INFRA = {
       desc: 'One command opens the right lead for a project.',
       steps: [
         { node: 'bwstart', text: 'bw start updates the tools in parallel, re-verifies containment, and reads quota.', command: 'bw start ~/code/<project>' },
-        { node: 'rotation', text: 'Rotation picks the lead from the profile\'s lead_order, quota and caps.' },
+        { node: 'rotation', text: 'Rotation picks the lead from the profile\'s lead_order, quota and caps; the leads in lead_share take turns.' },
         { node: 'worktree', text: 'On a terminal, bw start asks one question when the worktree already has a lead, or when the main checkout has no lead. Enter makes a task worktree; on a main checkout with no lead that is on another branch, Enter works here. A number resumes an idle one. c only runs the checks.' },
         { node: 'orca', text: 'With no path (or a path in this worktree) on a terminal, the lead starts in this terminal. Otherwise it opens in a Terminal tab (a Ghostty tab with canvas: ghostty, an Orca pane with canvas: orca).' },
         { node: 'runner', text: 'bw lead holds the worktree lock and the runtime lock for the session. Plain bw in a worktree does the same.', command: 'bw' },

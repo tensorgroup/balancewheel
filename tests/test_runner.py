@@ -1068,6 +1068,48 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SharedRunner(RunnerCase):
+    def config(self, root):
+        c = super().config(root)
+        c["schema_version"] = 3
+        c["profiles"]["p"]["lead_share"] = ["la", "lb"]
+        return c
+
+    def test_two_starts_run_two_leads(self):
+        for _ in range(2):
+            p = self.start(env={"FAKE_MODE_a": "exit", "FAKE_MODE_b": "exit"})
+            self.assertEqual(p.wait(15), 0, p.stdout.read())
+        self.assertEqual([e["lead"] for e in self.events("sessions")], ["la", "lb"])
+
+    def test_a_lead_that_cannot_launch_does_not_block_the_next_start(self):
+        from lead import turns
+        turns.record(str(self.state), "lb", 2)
+        p = self.start("--missing-binary", "codex")
+        self.assertEqual(p.wait(15), 8, p.stdout.read())
+        p = self.start(env={"FAKE_MODE_a": "exit", "FAKE_MODE_b": "exit"})
+        self.assertEqual(p.wait(15), 0, p.stdout.read())
+        self.assertEqual([e["lead"] for e in self.events("sessions")], ["lb"])
+
+    def test_the_announced_lead_starts_whatever_ran_since(self):
+        from lead import turns
+        from lead.projects import resolve_project
+        key = resolve_project(str(self.repo), json.loads(Path(self.cfg).read_text())).worktree_key
+        turns.reserve(str(self.state), key, "la")
+        turns.record(str(self.state), "la")  # another worktree started it meanwhile
+        p = self.start(env={"FAKE_MODE_a": "exit", "FAKE_MODE_b": "exit"})
+        self.assertEqual(p.wait(15), 0, p.stdout.read())
+        self.assertEqual([e["lead"] for e in self.events("sessions")], ["la"])
+
+    def test_the_end_does_not_call_the_next_turn_a_lead_that_came_back(self):
+        from lead import turns
+        turns.record(str(self.state), "la", 1)
+        turns.record(str(self.state), "lb", 2)
+        p = self.start(env={"FAKE_MODE_a": "exit", "FAKE_MODE_b": "exit"})
+        out = p.communicate(timeout=15)[0]
+        self.assertNotIn("is available again", out)
+        self.assertEqual(self.events("leads"), [])
+
+
 class TriageRunner(RunnerCase):
     MODE = "acting"
 

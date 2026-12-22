@@ -47,7 +47,6 @@ SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda 
 # them out of the hook manifest without reading the source (R3). own_login: the seat has its own login,
 # made by `bw seat login <id>` and kept in bw's state (seats.login), never the user's.
 
-TOP_EFFORT = {"codex": "max", "pi": "xhigh", "kimi": "max"}
 # Seat-only code lists (R17): names under a runtime's config dir that load as code. A seat's grants
 # deny writes to them inside the seat home (R14); the seat key manifests them.
 # `rules` load as instructions at the next session start, and `--safe-mode` does not name them, so a
@@ -81,10 +80,8 @@ LOGIN_HINT = {"claude-code": "no login: run `claude setup-token` and export CLAU
 
 
 def effort(seat, deep) -> Optional[str]:
-    """TOP_EFFORT for the runtime when deep (if it has one), else the seat's own effort."""
-    if deep and seat.get("runtime") in TOP_EFFORT:
-        return TOP_EFFORT[seat["runtime"]]
-    return seat.get("effort")
+    """The seat's own effort; in the deep tier its `deep_effort` when it names one (deep alone raises nothing)."""
+    return (seat.get("deep_effort") if deep else None) or seat.get("effort")
 
 
 def json_lines(lines) -> list:

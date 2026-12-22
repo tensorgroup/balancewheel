@@ -161,9 +161,9 @@ class _Rules:
                     names[name] = names.get(name, 0) + 1
             for name, n in names.items():
                 if n >= MIN_REPEATS:
-                    yield (f"lead-capped:{name}", f"{name} hit its cap {n} times", "put a lead with more room first in lead_order") \
+                    yield (f"lead-capped:{name}", f"{name} hit its cap {n} times", "put a lead with more room first in lead_order, or take this one out of lead_share") \
                         if reason == "capped" else (f"lead-forced:{name}", f"you chose {name} by hand {n} times",
-                                                    f"put {name} first in lead_order")
+                                                    f"put {name} first in lead_order (and out of lead_share, where position does not count)")
 
     def seats(self):
         recent = self.data["panels"][-PANELS_SEEN:]

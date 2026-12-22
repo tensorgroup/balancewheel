@@ -16,6 +16,10 @@ plan's snapshot under `pools`, each `{name, used_pct, resets_at, applies_to: [le
 lead named in a full pool is not started at "start" or "boundary" and is skipped as a
 replacement when a cap forces a switch; a pool alone never moves a running lead and never caps
 a plan.
+
+Shares (`lead_share`, since 2026-12-22): the leads a profile names there take turns at being first.
+`with_turns` puts them in turn order (the one chosen longest ago first; `turns.py` keeps the times) in the
+places they hold in `lead_order`; every rule above then applies to that order unchanged.
 """
 from collections import namedtuple
 
@@ -37,6 +41,19 @@ def effective_quota(snapshot, now):
     if any(w.get("resets_at") is not None and now >= w["resets_at"] for w in snapshot["windows"]):
         return None  # a reading from before its own reset says nothing about now
     return snapshot
+
+
+def with_turns(profile, turns, first=None):
+    """The profile with its `lead_share` leads in turn order, else the profile itself. `turns` maps a lead to
+    the time it was last chosen (`turns.read`); `first` is a sharing lead that goes first whatever its turn
+    (the one `bw start` announced)."""
+    share = profile.get("lead_share") or []
+    if not share:
+        return profile
+    order = profile["lead_order"]
+    # never chosen: before every chosen one; ties keep the lead_order place (sorted is stable)
+    by_turn = iter(sorted((n for n in order if n in share), key=lambda n: (n != first, turns.get(n, float("-inf")))))
+    return {**profile, "lead_order": [next(by_turn) if n in share else n for n in order]}
 
 
 def _num(v):
@@ -161,7 +178,7 @@ def decide(profile, leads, rotation, current, pinned, quota, caps, now, moment):
             skipped_low = True
             continue
         reason = ("quota-low" if skipped_low else "pool-full" if skipped_pool
-                  else "capped" if skipped_cap else "order")
+                  else "capped" if skipped_cap else "turn" if name in (profile.get("lead_share") or []) else "order")
         return Decision(name, reason, notice)
     for name in order:  # everyone low: take the first lead that is not actually capped or pooled out
         if startable(name):

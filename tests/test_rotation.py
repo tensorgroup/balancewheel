@@ -2,7 +2,7 @@ import sys, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from lead.rotation import cap_record, decide, effective_quota  # noqa: E402
+from lead.rotation import cap_record, decide, effective_quota, with_turns  # noqa: E402
 
 NOW = 1_800_000_000.0
 H = 3600.0
@@ -179,6 +179,47 @@ class Pools(unittest.TestCase):
         self.assertEqual((d.lead, d.reason), (None, "none-eligible"))
         self.assertIn("full quota pool", d.notice)
         self.assertIn(f"{NOW + H:.0f}", d.notice)
+
+
+class Turns(unittest.TestCase):
+    """`lead_share`: the named leads take turns; the rest of lead_order stays the fallback."""
+    SHARED = {"lead_order": ["a", "b", "c"], "lead_share": ["a", "b"]}
+
+    def order(self, turns, profile=None, first=None):
+        return with_turns(profile or self.SHARED, turns, first)["lead_order"]
+
+    def test_no_share_is_the_same_profile(self):
+        self.assertIs(with_turns(PROFILE, {"a": 1}, "b"), PROFILE)
+
+    def test_the_lead_chosen_longest_ago_goes_first(self):
+        self.assertEqual(self.order({}), ["a", "b", "c"])
+        self.assertEqual(self.order({"a": 1}), ["b", "a", "c"])
+        self.assertEqual(self.order({"a": 1, "b": 2}), ["a", "b", "c"])
+
+    def test_a_lead_outside_the_share_keeps_its_place(self):
+        p = {"lead_order": ["c", "a", "b"], "lead_share": ["a", "b"]}
+        self.assertEqual(self.order({"a": 1, "c": 2}, p), ["c", "b", "a"])
+
+    def test_the_announced_lead_goes_first(self):
+        self.assertEqual(self.order({"b": 2, "a": 1}, first="b"), ["b", "a", "c"])
+        self.assertEqual(self.order({"a": 1}, first="c"), ["b", "a", "c"])  # not in the share: ignored
+
+    def test_starts_come_out_even(self):
+        p, turns, got = {"lead_order": ["a", "b", "c"], "lead_share": ["a", "b", "c"]}, {}, []
+        for i in range(9):
+            d = decide(with_turns(p, turns), LEADS, ROT, None, None, {}, {}, NOW, "start")
+            self.assertEqual(d.reason, "turn")
+            turns[d.lead] = i
+            got.append(d.lead)
+        self.assertEqual(got, ["a", "b", "c"] * 3)
+
+    def test_a_capped_lead_loses_its_turn(self):
+        d = decide(with_turns(self.SHARED, {"b": 1}), LEADS, ROT, None, None, {}, {"pa": cap(H)}, NOW, "start")
+        self.assertEqual((d.lead, d.reason), ("b", "capped"))
+
+    def test_a_pin_wins_over_the_turn(self):
+        p = with_turns(self.SHARED, {"a": 1})
+        self.assertEqual(decide(p, LEADS, ROT, None, "a", {}, {}, NOW, "start").reason, "pinned")
 
 
 if __name__ == "__main__":

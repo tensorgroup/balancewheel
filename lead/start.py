@@ -55,7 +55,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import bgchecks, handoff, selfupdate, startview
-from . import ccswitch, checks, inbox, instructions, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
+from . import ccswitch, checks, inbox, instructions, orca, probes, proc, quota, registry, rotation, runner, taskworktree, turns, updates, verify as verifymod
 from .status import orca_checks
 from .locks import NON_RUNTIME_TOOLS, runtime_tools, tool_runtime
 from .paths import ROOT, read_json, write_json_atomic
@@ -191,6 +191,7 @@ def _tool_plan_line(name, tcfg, update):
 
 KIND_WORDS = {"containment": "sandbox", "guard": "guard"}
 LEAD_REASONS = {"chosen": "named at bw start, for this start only", "pinned": "pinned to this worktree", "order": "first in the profile's lead order",
+                "turn": "its turn in the profile's lead share",
                 "capped": "an earlier lead's plan is capped", "quota-low": "an earlier lead's quota is low",
                 "pool-full": "an earlier lead is in a full quota pool"}
 
@@ -724,10 +725,13 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     orca_entry = results.get("orca")
     orca_version = (orca_entry.get("after") if isinstance(orca_entry, dict) else None) or (orca.app_version() if orca.in_use(config) else None)
     if decision.lead:
+        opens = mode != "checks" and not _lead_running(state, project)
+        if opens and not use and profile.get("lead_share"):  # the `bw lead` opened below starts this lead, not a later turn
+            turns.reserve(state, project.worktree_key, decision.lead)
         startview.write_summary(state, project.worktree_key,
                                 _summary_lines(decision, quota_rows, results if update else {}, verify_items, back, verify,
                                                task=taskworktree.is_task(state, project, run)),
-                                unread=mode != "checks" and not _lead_running(state, project))
+                                unread=opens)
     write_json_atomic(os.path.join(state, "start.json"),
                       {"ts": started, "project": project.worktree, "tools": results,
                        "verify": [i._asdict() for i in verify_items], "orca_version": orca_version})
@@ -845,6 +849,7 @@ def _quota_and_lead(config, state, project, profile, plans, now, rep, use=None):
     rep.rows("Quota", rows, "quota")
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5), include_expired=True)
     pinned = use or runner.read_pin(state, project.worktree_key)
+    profile = rotation.with_turns(profile, turns.read(state, profile.get("lead_share") or []))
     d = decide(profile, config["leads"], rot, None, pinned, snaps, caps, now, "start")
     if use and d.reason == "pinned":
         d = d._replace(reason="chosen")
