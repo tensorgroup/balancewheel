@@ -1068,6 +1068,20 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SharedRunner(RunnerCase):
+    def config(self, root):
+        c = super().config(root)
+        c["schema_version"] = 3
+        c["profiles"]["p"]["lead_share"] = ["la", "lb"]
+        return c
+
+    def test_two_starts_run_two_leads(self):
+        for _ in range(2):
+            p = self.start(env={"FAKE_MODE_a": "exit", "FAKE_MODE_b": "exit"})
+            self.assertEqual(p.wait(15), 0, p.stdout.read())
+        self.assertEqual([e["lead"] for e in self.events("sessions")], ["la", "lb"])
+
+
 class TriageRunner(RunnerCase):
     MODE = "acting"
 

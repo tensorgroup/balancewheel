@@ -64,6 +64,7 @@ from .projects import NotARepository, refuse_inside, resolve_project
 from .rotation import Decision, decide
 from .startout import BAD, INFO, OK, Report
 from .guard import any_judge, evaluate, gate, interactive, judge_model, offer
+from .runner import store
 from seats import verify as seat_verify
 
 PASSED_ENV = ("BALANCEWHEEL_CONFIG", "BW_STATE_DIR")
@@ -191,6 +192,7 @@ def _tool_plan_line(name, tcfg, update):
 
 KIND_WORDS = {"containment": "sandbox", "guard": "guard"}
 LEAD_REASONS = {"chosen": "named at bw start, for this start only", "pinned": "pinned to this worktree", "order": "first in the profile's lead order",
+                "turn": "its turn in the profile's lead share",
                 "capped": "an earlier lead's plan is capped", "quota-low": "an earlier lead's quota is low",
                 "pool-full": "an earlier lead is in a full quota pool"}
 
@@ -845,6 +847,7 @@ def _quota_and_lead(config, state, project, profile, plans, now, rep, use=None):
     rep.rows("Quota", rows, "quota")
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5), include_expired=True)
     pinned = use or runner.read_pin(state, project.worktree_key)
+    profile = rotation.with_turns(profile, lambda: store.read_events(store.log_path(config))[0])
     d = decide(profile, config["leads"], rot, None, pinned, snaps, caps, now, "start")
     if use and d.reason == "pinned":
         d = d._replace(reason="chosen")

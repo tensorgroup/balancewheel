@@ -39,17 +39,19 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 `gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers); updated 2026-11-27 a third time: the step map names the kimi config, seed, and login modules, and the kimi login file's shape is recorded (key and claim names only); updated
 2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME). Updated 2026-12-05: the Claude seat's `--safe-mode` list, from the vendor docs, and why the seat
 still denies `rules/` and turns auto memory off. Updated 2026-12-14: OpenAI's `gpt-6.3-astra` is out; the astra seat, lead, and drivers
-and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section).*
+and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22: Claude Opus 5.6 and Sonnet 5.6 replace
+5.5, Gemini Helium becomes the Gemini lead (Gemini 4 Neon stays the stand-in seat), every seat runs at effort `medium` in both
+panel tiers, and three leads take turns (see Seat wrappers).*
 
 ## The cast
 
 | Role | Software | Model | Billing |
 |---|---|---|---|
-| Moderator / primary | Claude Code (CLI) with the [superpowers](https://github.com/obra/superpowers) plugin (6.x) as the workflow skeleton | `claude-opus-5-5` at effort `medium` (raised per task); Fable only on an escalation (since 2026-11-11), at effort `medium` unless a stated need raises it (since 2026-11-27) | Anthropic subscription |
-| Planning + review seat ("astra") | Codex CLI ≥0.153 (≥0.177 for `gpt-6.3-astra`) | `gpt-6.3-astra`, xhigh reasoning (since 2026-12-14; `gpt-6.2-astra` from 2026-11-27; `gpt-6-astra` from 2026-09-11; `gpt-5.6-sol`, seat "sol", before) | OpenAI Pro subscription (CLI OAuth) |
+| Moderator / primary | Claude Code (CLI) with the [superpowers](https://github.com/obra/superpowers) plugin (6.x) as the workflow skeleton | `claude-opus-5-6` at effort `medium` (since 2026-12-22; `claude-opus-5-5` from 2026-11-11). It takes turns as the lead with `gpt-6.3-astra` and `gemini-helium-medium`; Fable at `medium` when in doubt | Anthropic subscription |
+| Planning + review seat ("astra") | Codex CLI ≥0.153 (≥0.177 for `gpt-6.3-astra`) | `gpt-6.3-astra` (since 2026-12-14), `medium` reasoning (since 2026-12-22; `xhigh` before). Earlier: `gpt-6.2-astra` from 2026-11-27, `gpt-6-astra` from 2026-09-11, `gpt-5.6-sol` (seat "sol") before | OpenAI Pro subscription (CLI OAuth) |
 | Metered seat ("flash") | pi 0.85.x (0.74.x until 2026-09-16; was OpenCode ≥1.18 until 2026-09-03) | `deepseek/deepseek-v4.1-flash` via OpenRouter, thinking `medium` (since 2026-11-27; seat "ox" on `z-ai/glm-5.3-flash` before, `stealth/ox-alpha` until 2026-09-02) | OpenRouter API key (prepaid credits) |
-| Same-vendor blind seat ("opus") | Claude Code headless (`claude -p`), fresh session, write tools disallowed plus a pre-tool guard hook | `claude-opus-5-5`, effort `medium` (since 2026-11-11; the on-demand seat from 2026-09-22, `claude-opus-4-8` before) | Claude subscription (flat); a fresh scoreboard |
-| Reserved same-vendor seat ("fable") | same mechanism | `claude-fable-5-2`, effort `medium` (since 2026-11-27; raised only for a stated need) (`claude-fable-5-1` from 2026-09-02 until 2026-11-11, when it was the default blind seat) | Claude subscription (flat), twice Opus 5.5 per token; deep panels and stuck debugging only, each run with its reason |
+| Same-vendor blind seat ("opus") | Claude Code headless (`claude -p`), fresh session, write tools disallowed plus a pre-tool guard hook | `claude-opus-5-6`, effort `medium` (since 2026-12-22; `claude-opus-5-5` from 2026-11-11; the on-demand seat from 2026-09-22, `claude-opus-4-8` before) | Claude subscription (flat); a fresh scoreboard |
+| Reserved same-vendor seat ("fable") | same mechanism | `claude-fable-5-2`, effort `medium` (since 2026-11-27; raised only for a stated need) (`claude-fable-5-1` from 2026-09-02 until 2026-11-11, when it was the default blind seat) | Claude subscription (flat), twice Opus 5.6 per token; deep panels, stuck debugging, and doubt that a `medium` run left, each run with its reason |
 | Blind one-shot fallback | plain HTTPS (`chat/completions`) | same OpenRouter model | OpenRouter API key |
 
 Why these: each vendor's *own* CLI gives the seat repo exploration, native session
@@ -64,7 +66,7 @@ Profile file — **`~/.codex/review.config.toml`** (Codex ≥0.149 uses per-prof
 
 ```toml
 model = "gpt-6.3-astra"
-model_reasoning_effort = "xhigh"   # this model also offers max, ultra, and persistent; ultra delegates tasks — unverified read-only
+model_reasoning_effort = "medium"   # xhigh until 2026-12-22; this model also offers max, ultra, and persistent; ultra delegates tasks — unverified read-only
 approval_policy = "never"       # headless: no interactive prompts
 sandbox_mode = "read-only"      # the load-bearing line
 ```
@@ -81,7 +83,7 @@ Invocation and traps:
   "sol" and started "astra" with an empty scoreboard, because seat policy (roles,
   rebuttal caps) was earned by the old model's dispute record and the per-seat metrics
   would otherwise blend two models. A newer version of the same model line keeps the
-  seat id and its history, with a dated note: `opus` kept its id from Opus 4.8 to 5.5,
+  seat id and its history, with a dated note: `opus` kept its id from Opus 4.8 to 5.5 and 5.6,
   and `astra` from `gpt-6-astra` to `gpt-6.2-astra` (2026-11-27). A same-model re-pin
   (the stealth-id graduation below) also keeps the seat id and its history.
 - Don't name a seat after a vendor's tier name; vendors reuse them across generations.
@@ -327,11 +329,12 @@ and check all of them answer it.
 **Effort.** The Claude seat's CLI takes an effort level per run (`--effort`: `low`, `medium`,
 `high`, `xhigh`, `max`). The reference wrapper defaults it to `medium` for every Claude seat.
 Set it explicitly, because the vendor default for Claude Fable 5.2 is `high`. Raise it
-only for a stated need: a very complex or high-stakes target, a stuck problem, or a dispute that a
-`medium` run did not settle. (Until 2026-11-27 the wrapper defaulted to `high` and the deep tier
-raised it to `max`.) Under `bw seat`, the adapter for `claude-code` has no effort key and the deep
-tier never changes a Claude seat. Set the level in the seat's `args`, for example
-`"args": ["--effort", "medium"]`, as the example config does for the reserved seat. Before the
+only for a stated need. When a `medium` run leaves doubt, ask the reserved Fable seat at `medium`
+first (since 2026-12-22). (Until 2026-11-27 the wrapper defaulted to `high` and the deep tier
+raised it to `max`.) Under `bw seat`, the deep tier raises no seat's effort since
+2026-12-22. A codex or pi seat can name a `deep_effort` for it. Before that date, the deep tier ran codex
+at `max` and pi at `xhigh`. The adapter for `claude-code` has no effort key. Set the level in the seat's `args`, for example
+`"args": ["--effort", "medium"]`, as the example config does for both Claude seats. Before the
 effort flag the Claude seat had no knob and ran at the CLI's default.
 
 **Quota fallback for the Claude seat (2026-09-26).** A flat-rate plan still has a usage cap
@@ -369,16 +372,21 @@ vendors, one flag per seat. When the OpenAI or the Kimi plan is used up, the Gem
 in its place: the OpenAI and Kimi wrappers check their own flag first and hand the same
 arguments to the Gemini wrapper, and a run that fails on a usage limit arms the flag and re-runs
 once on Gemini. In config this is `seats.<seat>.fallback`. The Gemini seat runs Gemini 4 Neon
-(`gemini-4-neon-high` in agy), the newest Gemini 4 model as of 2026-11-18; it is not on a
+(`gemini-4-neon-medium` in agy; `-high` until 2026-12-22); it is not on a
 checkpoint roster by itself. The stand-in run scores under the Gemini seat's id and the capped
 seat is `absent` with reason "usage cap"; if two capped seats both stood in, keep one run.
 Traps: match the usage-limit pattern on **error lines only**, because Codex echoes the prompt on
 stderr and a review of quota code would trip a plain match; and let the attack harness bypass
 the stand-in, or an attack on a capped seat silently tests the Gemini seat instead.
-The lead order follows the same plans: Claude Code while the Anthropic plan has quota, then
-Codex on the OpenAI plan, then agy on Gemini 4 Neon when both are capped (`lead_order` in each
-profile; rotation picks the first lead whose plan is not capped and returns to an earlier one at
-a boundary once its quota recovers). The Gemini lead runs with `autonomy: manual`, because an agy
+Neon keeps this seat, and Gemini Helium does not take it: Google's docs say that Neon reasons more
+deeply, and a review seat needs depth more than speed.
+Three leads share the work evenly since 2026-12-22: Claude Code on Opus 5.6, Codex on
+`gpt-6.3-astra`, and agy on Gemini Helium (`gemini-helium-medium`, generally available since
+2026-12-18; Google's fast tier, the successor to Gemini 4 Hydrogen). They take turns
+(`lead_share` in each profile; [leads.md](leads.md#sharing-the-lead-evenly)). When a plan is capped, the next
+one in turn leads. Claude through agy is the last resort; agy 1.6.0 still lists Opus 5.5, not
+5.6. Watch the lead scores: a fast-tier lead on a third of the sessions is a trial, and logged
+review findings on its commits are the evidence to change it. The Gemini lead runs with `autonomy: manual`, because an agy
 lead cannot use the guard until agy's hooks are verified.
 
 **Temp-dir hygiene (seats and drivers alike).** Every vendor CLI extracts scratch files into

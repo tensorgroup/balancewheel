@@ -937,6 +937,7 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
             ctx.say(f"bw: {line}")
 
     refresh()
+    profile = rotation.with_turns(profile, lambda: store.read_events(store.log_path(config))[0])
     q, caps = now_state()
     now = time.time()
     d = rotation.decide(profile, config["leads"], rot, None, pinned, q, caps, now, "start")

@@ -78,13 +78,13 @@
     },
     "agy-gemini": {
       "runtime": "agy",
-      "model": "gemini-4-neon-high",
+      "model": "gemini-helium-medium",
       "plan": "google-plan",
       "autonomy": "manual"
     },
     "agy-claude": {
       "runtime": "agy",
-      "model": "claude-opus-5-5-high",
+      "model": "claude-opus-5-5-medium",
       "plan": "google-plan",
       "autonomy": "manual"
     }
@@ -93,7 +93,7 @@
     "astra": {
       "runtime": "codex",
       "model": "gpt-6.3-astra",
-      "effort": "xhigh",
+      "effort": "medium",
       "roles": [
         "plan",
         "review",
@@ -122,13 +122,17 @@
     },
     "opus": {
       "runtime": "claude-code",
-      "model": "claude-opus-5-5",
+      "model": "claude-opus-5-6",
       "roles": [
         "design",
         "plan",
         "review",
         "debug",
         "decision"
+      ],
+      "args": [
+        "--effort",
+        "medium"
       ],
       "policy": "The moderator's own model family in a fresh headless session, scored as a peer; the moderator must not favor it.",
       "plan": "claude-plan"
@@ -152,7 +156,7 @@
     },
     "gem": {
       "runtime": "agy",
-      "model": "gemini-4-neon-high",
+      "model": "gemini-4-neon-medium",
       "roles": [
         "review"
       ],
@@ -179,6 +183,11 @@
         "astra",
         "agy-gemini",
         "agy-claude"
+      ],
+      "lead_share": [
+        "claude",
+        "astra",
+        "agy-gemini"
       ],
       "checkpoints": {
         "design": {
@@ -221,6 +230,11 @@
         "astra",
         "agy-gemini",
         "agy-claude"
+      ],
+      "lead_share": [
+        "claude",
+        "astra",
+        "agy-gemini"
       ],
       "checkpoints": {
         "review": {

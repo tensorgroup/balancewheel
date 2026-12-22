@@ -26,6 +26,26 @@ class SchemaV3(unittest.TestCase):
         for n in needles:
             self.assertIn(n, str(e.exception))
 
+    def test_deep_effort(self):
+        self.assertIsNone(load_obj(v3())["seats"]["alpha"]["deep_effort"])
+        o = v3(); o["seats"]["alpha"]["deep_effort"] = "max"  # codex
+        self.assertEqual(load_obj(o)["seats"]["alpha"]["deep_effort"], "max")
+        o["seats"]["alpha"]["deep_effort"] = "ultra"
+        self.rejects(o, "seats.alpha.deep_effort", "not valid for codex")
+
+    def test_lead_share(self):
+        self.assertEqual(load_obj(v3())["profiles"]["careful"]["lead_share"], [])
+        o = v3(); p = o["profiles"]["careful"]
+        p["lead_share"] = ["lead-cc", "lead-cx"]
+        self.assertEqual(load_obj(o)["profiles"]["careful"]["lead_share"], ["lead-cc", "lead-cx"])
+        for bad, words in (("lead-cc", "must be a list"), (["lead-cc", "lead-pi"], "not in this profile's lead_order"),
+                           (["lead-cc", ["x"]], "not in this profile's lead_order"),
+                           (["lead-cc", "lead-cc"], "listed twice"), (["lead-cc"], "two or more")):
+            p["lead_share"] = bad
+            self.rejects(o, "profiles.careful.lead_share", words)
+        o = v2(); next(iter(o["profiles"].values()))["lead_share"] = []
+        self.rejects(o, "lead_share", "needs schema_version 3")
+
     def test_cli_fresh_min_default_and_minimum(self):
         self.assertEqual(load_obj(v3())["rotation"]["cli_fresh_min"], 120)
         o = v3(); o["rotation"] = {"cli_fresh_min": 0}

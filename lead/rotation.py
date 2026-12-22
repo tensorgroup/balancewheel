@@ -16,6 +16,10 @@ plan's snapshot under `pools`, each `{name, used_pct, resets_at, applies_to: [le
 lead named in a full pool is not started at "start" or "boundary" and is skipped as a
 replacement when a cap forces a switch; a pool alone never moves a running lead and never caps
 a plan.
+
+Shares (`lead_share`, since 2026-12-22): the leads a profile names there take turns at being first.
+`with_turns` puts them in turn order (the one whose last session started longest ago first) in the
+places they hold in `lead_order`; every rule above then applies to that order unchanged.
 """
 from collections import namedtuple
 
@@ -37,6 +41,20 @@ def effective_quota(snapshot, now):
     if any(w.get("resets_at") is not None and now >= w["resets_at"] for w in snapshot["windows"]):
         return None  # a reading from before its own reset says nothing about now
     return snapshot
+
+
+def with_turns(profile, read_log):
+    """The profile with its `lead_share` leads in turn order, else the profile itself. `read_log()` gives the
+    log's events in log order; it is called only for a profile that shares."""
+    share = profile.get("lead_share") or []
+    if not share:
+        return profile
+    last = {e["lead"]: i for i, e in enumerate(read_log())
+            if e.get("type") == "session" and e.get("phase") == "start" and isinstance(e.get("lead"), str)}
+    order = profile["lead_order"]
+    # never started: before every started one; ties keep the lead_order place (sorted is stable)
+    turns = iter(sorted((n for n in order if n in share), key=lambda n: last.get(n, -1)))
+    return {**profile, "lead_order": [next(turns) if n in share else n for n in order]}
 
 
 def _num(v):
@@ -161,7 +179,7 @@ def decide(profile, leads, rotation, current, pinned, quota, caps, now, moment):
             skipped_low = True
             continue
         reason = ("quota-low" if skipped_low else "pool-full" if skipped_pool
-                  else "capped" if skipped_cap else "order")
+                  else "capped" if skipped_cap else "turn" if name in (profile.get("lead_share") or []) else "order")
         return Decision(name, reason, notice)
     for name in order:  # everyone low: take the first lead that is not actually capped or pooled out
         if startable(name):

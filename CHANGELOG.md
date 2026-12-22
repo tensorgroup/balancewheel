@@ -13,6 +13,19 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (leads that take turns)
+
+- **A profile gains the optional `lead_share` key** (`schema_version` 3): two or more leads from its `lead_order` that take turns. At each start, the one whose last session started longest ago goes first; caps, quota, pools, and pins work as before on that order. `bw start` says `its turn in the profile's lead share`. Without the key, nothing changes. The example config shares the lead between `claude`, `astra`, and `agy-gemini` in both profiles, so a user who copies it no longer gets Claude first every time.
+
+### Changed (effort `medium` in both panel tiers)
+
+- **The deep tier no longer raises a seat's effort.** Before, `--deep` ran each codex seat at `max` and each pi seat at `xhigh`, whatever the config said. Now it adds time and the reserved seats, and each seat keeps its own `effort`. The new optional seat key `deep_effort` (codex and pi; the same values as `effort`) sets one for the deep tier: `"deep_effort": "max"` on a codex seat and `"xhigh"` on a pi seat bring the old behaviour back. `seats/adapters.py` changed, so every recorded seat pass resets: run `bw seat verify --all`.
+- **The example `astra` seat runs at `medium`** (was `xhigh`), and the example `opus` seat sets `--effort medium` in its `args`.
+
+### Changed (the example models: Opus 5.6 and Gemini Helium)
+
+- **`balancewheel.example.json` moves the `opus` seat to `claude-opus-5-6`** (released 2026-12-21, the same price as 5.5). It moves the `agy-gemini` lead from `gemini-4-neon-high` to `gemini-helium-medium` (Gemini Helium, generally available since 2026-12-18), and the `gem` seat to `gemini-4-neon-medium`. The `gem` seat stays on Neon, because Google's docs say that Neon reasons more deeply than Helium. The `agy-claude` lead moves to `claude-opus-5-5-medium`: agy 1.6.0 does not list Opus 5.6 yet. The model is part of the seat key, so verify each changed seat again.
+
 ### Changed (the example astra seat and lead on `gpt-6.3-astra`)
 
 - **`balancewheel.example.json` moves the `astra` seat and the `astra` lead from `gpt-6.2-astra` to `gpt-6.3-astra`**, OpenAI's new flagship (first in Codex's model list on 2026-12-14; it answered a probe under a ChatGPT Pro sign-in that day). The seat keeps effort `xhigh`, which the new model accepts. The model is part of the seat key, so a user who copies the new row must run `bw seat verify astra` again before the seat sits on a panel.
