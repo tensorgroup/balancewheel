@@ -19,10 +19,6 @@ from .paths import read_json, write_json_atomic
 RESERVED_FOR_S = 15 * 60
 
 
-def _num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
 def _path(state, kind, name):  # hashed: a lead name is free text
     return os.path.join(state, "turns", f"{kind}-{hashlib.sha256(name.encode('utf-8', 'replace')).hexdigest()[:16]}.json")
 
@@ -35,13 +31,29 @@ def _write(path, obj):
         return False
 
 
-def read(state, leads):
+def _read(path, now, oldest=float("-inf")):
+    """(lead, at) from a turn file written between `oldest` and `now`, else (None, None). A time in the future (a
+    clock that was ahead) would keep its lead last, so it does not count."""
+    try:
+        rec = read_json(path)
+    except RecursionError:  # a damaged file nested too deep to parse
+        return None, None
+    if not isinstance(rec, dict) or not isinstance(rec.get("lead"), str):
+        return None, None
+    at = rec.get("at")
+    if not isinstance(at, (int, float)) or isinstance(at, bool) or not oldest <= at <= now:  # NaN fails too
+        return None, None
+    return rec["lead"], at
+
+
+def read(state, leads, now=None):
     """{lead: when bw last chose it} for the named leads; a lead with no readable turn is absent."""
+    now = time.time() if now is None else now
     out = {}
     for name in leads:
-        rec = read_json(_path(state, "lead", name))
-        if isinstance(rec, dict) and rec.get("lead") == name and _num(rec.get("at")):
-            out[name] = rec["at"]
+        lead, at = _read(_path(state, "lead", name), now)
+        if lead == name:
+            out[name] = at
     return out
 
 
@@ -57,11 +69,9 @@ def take(state, worktree_key, now=None):
     """The lead reserved for this worktree, or None. The reservation is gone after this call."""
     now = time.time() if now is None else now
     path = _path(state, "next", worktree_key)
-    rec = read_json(path)
+    lead, _ = _read(path, now, now - RESERVED_FOR_S)
     try:
         os.unlink(path)
     except OSError:
         pass
-    if isinstance(rec, dict) and isinstance(rec.get("lead"), str) and _num(rec.get("at")) and 0 <= now - rec["at"] <= RESERVED_FOR_S:
-        return rec["lead"]
-    return None
+    return lead

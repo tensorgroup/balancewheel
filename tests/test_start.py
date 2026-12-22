@@ -1061,6 +1061,12 @@ class StartCase(StartBase):
         key = next(p.name for p in Path(self.state, "turns").iterdir() if p.name.startswith("next-"))
         self.assertEqual(json.loads(Path(self.state, "turns", key).read_text())["lead"], "lk")  # for the bw lead it opens
 
+    def test_no_lead_is_kept_when_bw_start_opens_none(self):
+        self.config["profiles"]["p"]["lead_share"] = ["lp", "lk"]
+        with mock.patch.object(start, "_lead_running", return_value=True):
+            self.start(FakeRun(), verify=False, update=False)
+        self.assertFalse(Path(self.state, "turns").exists())
+
     def openrouter_plan(self):
         self.config["plans"]["po"] = {"billing": "metered", "quota": "probe", "probe": "openrouter",
                                       "budget_usd_month": 20}

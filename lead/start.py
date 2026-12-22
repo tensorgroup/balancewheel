@@ -725,12 +725,13 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     orca_entry = results.get("orca")
     orca_version = (orca_entry.get("after") if isinstance(orca_entry, dict) else None) or (orca.app_version() if orca.in_use(config) else None)
     if decision.lead:
-        if not use and profile.get("lead_share"):  # the `bw lead` opened below starts this lead, not a later turn
+        opens = mode != "checks" and not _lead_running(state, project)
+        if opens and not use and profile.get("lead_share"):  # the `bw lead` opened below starts this lead, not a later turn
             turns.reserve(state, project.worktree_key, decision.lead)
         startview.write_summary(state, project.worktree_key,
                                 _summary_lines(decision, quota_rows, results if update else {}, verify_items, back, verify,
                                                task=taskworktree.is_task(state, project, run)),
-                                unread=mode != "checks" and not _lead_running(state, project))
+                                unread=opens)
     write_json_atomic(os.path.join(state, "start.json"),
                       {"ts": started, "project": project.worktree, "tools": results,
                        "verify": [i._asdict() for i in verify_items], "orca_version": orca_version})

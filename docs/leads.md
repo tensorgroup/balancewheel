@@ -951,7 +951,7 @@ their places in `lead_order`, so `agy-claude` above starts only when none of the
 
 - The turns are small files under the state dir's `turns/`, one per lead, over every project on this
   machine. bw writes one when it chooses a lead, before the launch. A lead started by name or by a pin
-  has used its turn too.
+  has used its turn too, also when that session ran under a profile with no `lead_share`.
 - Caps, low quota, full pools, and pins work as before, on the turn order. A capped lead is passed
   over, and it is first in line when its plan has room again.
 - A lead that bw chose and that then fails to launch (no binary, no verified containment) has used its
@@ -960,10 +960,10 @@ their places in `lead_order`, so `agy-claude` above starts only when none of the
 - `bw start` keeps the lead it announced for the `bw lead` it opens in that worktree (for up to 15
   minutes), so a start in another worktree does not change it. Two `bw start` runs at the same moment
   can still choose the same lead.
-- When a session ends, bw does not say which lead is next. It says that a lead is available again only
-  when a fallback lead (one outside `lead_share`) or a pin was in the way.
+- When a session of a sharing lead ends, bw does not say which lead is next. When a fallback lead (one
+  outside `lead_share`) ran, bw says that a sharing lead is available again, as it does without a share.
 - A running session never moves because of a turn. Only a cap moves it.
-- An even share counts sessions, not tokens or hours.
+- An even share counts the times bw chose a lead, not tokens or hours. A failed launch counts.
 
 Without `lead_share`, nothing changes.
 

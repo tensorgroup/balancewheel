@@ -17,15 +17,20 @@ class Turns(unittest.TestCase):
         self.assertEqual(turns.read(self.state, ["a", "b"]), {})
         self.assertTrue(turns.record(self.state, "a", NOW))
         self.assertTrue(turns.record(self.state, "../b", NOW + 1))  # a lead name is free text
-        self.assertEqual(turns.read(self.state, ["a", "../b", "c"]), {"a": NOW, "../b": NOW + 1})
+        self.assertEqual(turns.read(self.state, ["a", "../b", "c"], NOW + 1), {"a": NOW, "../b": NOW + 1})
         self.assertEqual([p.name for p in Path(self.state).iterdir()], ["turns"])
 
     def test_a_damaged_turn_counts_as_never_started(self):
         turns.record(self.state, "a", NOW)
         (path,) = Path(self.state, "turns").iterdir()
-        for bad in ("", "[]", '{"lead": "a", "at": "x"}', '{"lead": "b", "at": 1}', '{"lead": "a", "at": true}'):
+        for bad in ("", "[]", '{"lead": "a", "at": "x"}', '{"lead": "b", "at": 1}', '{"lead": "a", "at": true}',
+                    '{"lead": "a", "at": NaN}', '{"lead": "a", "at": 1' + "0" * 400 + "}", "[" * 100000):
             path.write_text(bad)
-            self.assertEqual(turns.read(self.state, ["a"]), {}, bad)
+            self.assertEqual(turns.read(self.state, ["a"], NOW), {}, bad[:60])
+
+    def test_a_turn_from_the_future_does_not_count(self):
+        turns.record(self.state, "a", NOW + 60)
+        self.assertEqual(turns.read(self.state, ["a"], NOW), {})
 
     def test_a_state_dir_that_cannot_be_written_is_false_not_an_error(self):
         Path(self.state, "turns").write_text("a file")
