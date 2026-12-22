@@ -34,7 +34,7 @@ SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda 
 # control_flags: flags the hostile-repo positive control adds after it drops the ignore flags, for a
 # CLI that loads no project file by default without them (pi trusts project files only with --approve).
 # installs: commands whose install the seat reads, read only (seats.grants.seat_grants(..., installs=...)),
-# for a CLI linked into PATH from a package dir under the home that nono would deny (codex standalone).
+# for a CLI linked into PATH from a package dir under the home that nono would deny (codex standalone, Claude Code).
 # tool_dirs: home-relative dirs the seat reads, read only, for a CLI whose install root also holds its
 # login or sessions, so `installs` refuses the root (pi's managed install: ~/.pi/agent holds auth.json and
 # sessions/; the launcher in bin/ runs a release under install/). Each one is checked like an install root.
@@ -520,6 +520,7 @@ CLAUDE = SeatAdapter(
     inner_sandbox=[],
     backend="any",
     version_argv=["claude", "--version"],
+    installs=["claude"],  # ~/.local/bin/claude links into ~/.local/share/claude/versions/bundles/<version>/claude.app
     prompt_via="stdin",
     ignore_flags=CLAUDE_IGNORE,
     env_keys=[LOGIN_ENV["claude-code"]],

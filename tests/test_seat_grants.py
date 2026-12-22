@@ -125,6 +125,28 @@ class SeatGrants(unittest.TestCase):
         self.assertNotIn(release, g.read)  # a tool read never lifts a secret deny
         self.assertFalse([r for r in g.rules if r[2].startswith(str(fake_home / ".codex"))])  # no write rule
 
+    def test_claude_code_bundle_install_is_read_and_the_other_releases_are_not(self):
+        fake_home = self.root / "user"
+        versions = fake_home / ".local/share/claude/versions"
+        path_dir, real = self._codex_install(fake_home, ".local/share/claude/versions/bundles/2.0/claude.app/Contents/MacOS/claude")
+        os.symlink("bundles/2.0/claude.app/Contents/MacOS/claude", versions / "2.0")
+        os.symlink(str(versions / "2.0"), path_dir / "claude")
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "PATH": str(path_dir)}):
+            g = self.grants(installs=adapters.CLAUDE.installs)
+        for p in (real.parent, versions / "2.0", path_dir / "claude"):
+            self.assertIn(str(p), g.tool_read)
+        for p in (versions, versions / "bundles", fake_home / ".local/share/claude"):
+            self.assertNotIn(str(p), g.tool_read)
+
+    def test_claude_code_plain_binary_install_is_read(self):  # the older layout: versions/<version> is the binary
+        fake_home = self.root / "user"
+        path_dir, real = self._codex_install(fake_home, ".local/share/claude/versions/1.0")
+        os.symlink(str(real), path_dir / "claude")
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home), "PATH": str(path_dir)}):
+            g = self.grants(installs=adapters.CLAUDE.installs)
+        self.assertIn(str(real.parent), g.tool_read)
+        self.assertNotIn(str(real.parent.parent), g.tool_read)
+
     def test_install_root_overlapping_a_store_or_not_a_symlink_dropped(self):
         fake_home = self.root / "user"
         path_dir, real = self._codex_install(fake_home, ".codex/bin/codex")  # root .codex holds sessions/
