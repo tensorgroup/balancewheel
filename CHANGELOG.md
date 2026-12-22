@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Fixed (a claude-code seat could not start with a current Claude Code)
+
+- **A claude-code seat reads Claude Code's install folder again.** Current Claude Code releases link `~/.local/bin/claude` into `~/.local/share/claude/versions/bundles/<version>/claude.app`, which nono denied, so the seat stopped with `env: claude: No such file or directory`. The adapter now names `claude` in `installs`, as the codex one does: read only, the folder of the real binary and the links to it (one release for a bundle; the whole `versions/` folder for the older layout, where each release is one plain file). `seats/adapters.py` changed, so every seat pass resets: run `bw seat verify --changed`.
+
 ### Added (leads that take turns)
 
 - **A profile gains the optional `lead_share` key** (`schema_version` 3): two or more leads from its `lead_order` that take turns. At each start, the one bw chose longest ago goes first (`lead/turns.py`: one file per lead under the state dir's `turns/`, written before the launch, so a lead that cannot start does not block the others); caps, quota, pools, and pins work as before on that order. `bw start` says `its turn in the profile's lead share`. Without the key, nothing changes. The example config shares the lead between `claude`, `astra`, and `agy-gemini` in both profiles, so a user who copies it no longer gets Claude first every time.
