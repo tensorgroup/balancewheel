@@ -221,7 +221,8 @@ def seat_key(config, state, seat, run=proc.run, seed=None) -> dict:
     del key["adapter_sha"]  # lead/runtimes.py is not seat code: a lead adapter change keeps seat passes
     home = seat_home(state, seat, s["runtime"])
     seeded = {os.path.join(home, n) for n in adapter.seed_names}
-    key.update({"seat": seat, "model": s["model"], "effort": adapters.effort(s, False), "args": list(s.get("args", [])),
+    key.update({"seat": seat, "model": s["model"], "effort": adapters.effort(s, False),
+                "deep_effort": s.get("deep_effort"), "args": list(s.get("args", [])),
                 "seat_adapter_sha": containment.sha_file(os.path.join(HERE, "adapters.py")),
                 "seat_grants_sha": containment.sha_file(os.path.join(HERE, "grants.py")),
                 "seat_code_sha": {n: containment.sha_file(os.path.join(HERE, n)) for n in SEAT_CODE},

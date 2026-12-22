@@ -18,7 +18,7 @@ replacement when a cap forces a switch; a pool alone never moves a running lead 
 a plan.
 
 Shares (`lead_share`, since 2026-12-22): the leads a profile names there take turns at being first.
-`with_turns` puts them in turn order (the one whose last session started longest ago first) in the
+`with_turns` puts them in turn order (the one chosen longest ago first; `turns.py` keeps the times) in the
 places they hold in `lead_order`; every rule above then applies to that order unchanged.
 """
 from collections import namedtuple
@@ -43,18 +43,17 @@ def effective_quota(snapshot, now):
     return snapshot
 
 
-def with_turns(profile, read_log):
-    """The profile with its `lead_share` leads in turn order, else the profile itself. `read_log()` gives the
-    log's events in log order; it is called only for a profile that shares."""
+def with_turns(profile, turns, first=None):
+    """The profile with its `lead_share` leads in turn order, else the profile itself. `turns` maps a lead to
+    the time it was last chosen (`turns.read`); `first` is a sharing lead that goes first whatever its turn
+    (the one `bw start` announced)."""
     share = profile.get("lead_share") or []
     if not share:
         return profile
-    last = {e["lead"]: i for i, e in enumerate(read_log())
-            if e.get("type") == "session" and e.get("phase") == "start" and isinstance(e.get("lead"), str)}
     order = profile["lead_order"]
-    # never started: before every started one; ties keep the lead_order place (sorted is stable)
-    turns = iter(sorted((n for n in order if n in share), key=lambda n: last.get(n, -1)))
-    return {**profile, "lead_order": [next(turns) if n in share else n for n in order]}
+    # never chosen: before every chosen one; ties keep the lead_order place (sorted is stable)
+    by_turn = iter(sorted((n for n in order if n in share), key=lambda n: (n != first, turns.get(n, float("-inf")))))
+    return {**profile, "lead_order": [next(by_turn) if n in share else n for n in order]}
 
 
 def _num(v):

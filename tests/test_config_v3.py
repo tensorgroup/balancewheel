@@ -32,6 +32,8 @@ class SchemaV3(unittest.TestCase):
         self.assertEqual(load_obj(o)["seats"]["alpha"]["deep_effort"], "max")
         o["seats"]["alpha"]["deep_effort"] = "ultra"
         self.rejects(o, "seats.alpha.deep_effort", "not valid for codex")
+        o["seats"]["alpha"].update(runtime="kimi", effort="high", deep_effort="max")
+        self.rejects(o, "seats.alpha.deep_effort", "not accepted for runtime kimi")
 
     def test_lead_share(self):
         self.assertEqual(load_obj(v3())["profiles"]["careful"]["lead_share"], [])

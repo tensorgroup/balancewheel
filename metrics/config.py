@@ -169,6 +169,7 @@ def _validate_seat(name, seat, version=1):
             continue
         _expect(_in(rt, EFFORT_LEVELS),
                 f"{kp}.{k}: not accepted for runtime {rt} (agy encodes effort in the model id; claude-code has no effort knob)")
+        _expect(k == "effort" or rt != "kimi", f"{kp}.{k}: not accepted for runtime kimi (its CLI has no effort flag)")
         _expect(_in(seat[k], EFFORT_LEVELS[rt]), f"{kp}.{k}: not valid for {rt}; valid: {sorted(EFFORT_LEVELS[rt])}")
     args = seat.get("args", [])
     _expect(isinstance(args, list) and all(isinstance(a, str) for a in args), f"{kp}.args: must be a list of strings")
@@ -374,7 +375,8 @@ def _validate_profiles(obj, leads, seats, version=2):
         _expect(isinstance(share, list), f"{kp}.lead_share: must be a list")
         for ld in share:
             _expect(_in(ld, order), f"{kp}.lead_share: a lead is not in this profile's lead_order")
-            _expect(order.count(ld) == 1 and share.count(ld) == 1, f"{kp}.lead_share: a lead is listed twice")
+            _expect(share.count(ld) == 1, f"{kp}.lead_share: a lead is listed twice")
+            _expect(order.count(ld) == 1, f"{kp}.lead_order: a lead in lead_share is listed twice")
         _expect(len(share) != 1, f"{kp}.lead_share: needs two or more leads")
         cps_in = pr.get("checkpoints", {})
         _expect(isinstance(cps_in, dict), f"{kp}.checkpoints: must be an object")

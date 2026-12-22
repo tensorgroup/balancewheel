@@ -49,7 +49,7 @@ def _parser():
     p.add_argument("-d", dest="target", metavar="DIR", default=None, help="the directory (default: here)")
     p.add_argument("--read", action="append", default=[], metavar="DIR",
                    help="another repo the seat may read, never write (repeatable, at most 4)")
-    p.add_argument("--deep", action="store_true", help="the deep tier: longer cap, more effort")
+    p.add_argument("--deep", action="store_true", help="the deep tier: longer cap, the reserved seats' tier, and the seat's deep_effort if set")
     p.add_argument("--no-fallback", action="store_true", help="no stand-in when the seat is capped")
     p.add_argument("--out", metavar="F", help="write the answer to F")
     p.add_argument("--result", metavar="F", help="write the run result to F as JSON")

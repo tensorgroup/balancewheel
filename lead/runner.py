@@ -44,7 +44,7 @@ import tempfile
 import time
 import uuid
 
-from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod
+from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod, turns
 from .handoff import build_handoff, checkpoint_dir, open_panels_section, protocol_text, split_prompt, write_first_prompt
 from .guard import broker as brk, gate, install as guard_install, judge_model, judging, launch, trust as guard_trust
 from .guard.launch import GuardUnavailable
@@ -937,7 +937,9 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
             ctx.say(f"bw: {line}")
 
     refresh()
-    profile = rotation.with_turns(profile, lambda: store.read_events(store.log_path(config))[0])
+    share = profile.get("lead_share") or []
+    announced = turns.take(state, project.worktree_key)
+    profile = rotation.with_turns(profile, turns.read(state, share), announced)
     q, caps = now_state()
     now = time.time()
     d = rotation.decide(profile, config["leads"], rot, None, pinned, q, caps, now, "start")
@@ -959,6 +961,8 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
         ctx.say(f"bw: no lead started — {d.notice or 'no lead available'}")
         lock.write({})
         return ALL_CAPPED if d.reason == "none-eligible" and profile["lead_order"] else NO_LEADS
+    if not turns.record(state, d.lead) and share:  # before the launch: a lead that cannot start has had its turn
+        ctx.say("bw: could not record this lead's turn; the next start may choose it again")
     ctx.runtime_lock = ctx.take_runtime_lock(d.lead)  # before the check, held through the launch
     if not _verified(ctx, d.lead):
         ctx.release_runtime_lock()
@@ -1081,6 +1085,7 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
                                         ctx.open_item_texts(), open_panels=_open_lines(ctx))
                 ctx.say(f"bw: {current} is capped; handing off to {d.lead}")
                 current, switched = d.lead, True
+                turns.record(state, current)
                 break
         except BaseException:
             # bw is failing with a lead running: stop it (and its broker) rather than leave it
@@ -1111,8 +1116,10 @@ def run(config, state, cwd, use=None, auto=False, adapters=None, backend=None, o
         lock.write({})
         refresh()
         q, caps = now_state()
+        profile = rotation.with_turns(profile, turns.read(state, share))  # the turns the next start will see
         d = rotation.decide(profile, config["leads"], rot, current, pinned, q, caps, time.time(), "boundary")
-        if d.reason == "returned" and d.lead != current:
+        # between two leads that share, the next one is only the next turn, not a lead that came back
+        if d.reason == "returned" and d.lead != current and not (d.lead in share and current in share):
             ctx.log({"type": "lead", "project": project.worktree_key, "from": _spec(config, current),
                      "to": _spec(config, d.lead), "reason": "returned", "quota": _logged_quota(q)})
             ctx.say(f"bw: {d.lead} is available again — the next `bw lead` starts it")

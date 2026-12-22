@@ -604,7 +604,7 @@ lists the dirs (`"reads"`, the home as `~`).
     ```
     Lead
       · would offer a second task: git worktree add -b bw/261129-1810-691e /srv/code/library.bw/261129-1810-691e b8ee2f856f0ccd0eb1e8742e7a25b40b6f0ffcc8
-      ✓ claude (first in the profile's lead order)
+      ✓ claude (its turn in the profile's lead share)
     ```
 
   - **When bw removes one.** bw removes a task worktree only when its branch is merged into the
@@ -946,14 +946,22 @@ almost every session. To lean equally on several leads, name them in `lead_share
     "lead_order": ["claude", "astra", "agy-gemini", "agy-claude"],
     "lead_share": ["claude", "astra", "agy-gemini"]
 
-At each start, bw puts these leads in turn order: the one whose last session started longest ago
-goes first. The lead line then says `its turn in the profile's lead share`. The other leads keep
+At each start, bw puts these leads in turn order: the one bw chose longest ago goes first. The lead line then says `its turn in the profile's lead share`. The other leads keep
 their places in `lead_order`, so `agy-claude` above starts only when none of the three can.
 
-- The turns come from the session starts in the metrics log, over every project on this machine. A
-  lead started by name or by a pin has used its turn too.
-- Caps, low quota, full pools, and pins work as before, on the turn order. A lead that cannot start
-  loses its turn to the next one, and it is first in line when it can start again.
+- The turns are small files under the state dir's `turns/`, one per lead, over every project on this
+  machine. bw writes one when it chooses a lead, before the launch. A lead started by name or by a pin
+  has used its turn too.
+- Caps, low quota, full pools, and pins work as before, on the turn order. A capped lead is passed
+  over, and it is first in line when its plan has room again.
+- A lead that bw chose and that then fails to launch (no binary, no verified containment) has used its
+  turn: bw says why it did not start, and the next `bw` starts the next lead. `bw start <lead>` picks
+  one by name.
+- `bw start` keeps the lead it announced for the `bw lead` it opens in that worktree (for up to 15
+  minutes), so a start in another worktree does not change it. Two `bw start` runs at the same moment
+  can still choose the same lead.
+- When a session ends, bw does not say which lead is next. It says that a lead is available again only
+  when a fallback lead (one outside `lead_share`) or a pin was in the way.
 - A running session never moves because of a turn. Only a cap moves it.
 - An even share counts sessions, not tokens or hours.
 

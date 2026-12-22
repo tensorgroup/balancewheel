@@ -55,7 +55,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import bgchecks, handoff, selfupdate, startview
-from . import ccswitch, checks, inbox, instructions, orca, probes, proc, quota, registry, rotation, runner, taskworktree, updates, verify as verifymod
+from . import ccswitch, checks, inbox, instructions, orca, probes, proc, quota, registry, rotation, runner, taskworktree, turns, updates, verify as verifymod
 from .status import orca_checks
 from .locks import NON_RUNTIME_TOOLS, runtime_tools, tool_runtime
 from .paths import ROOT, read_json, write_json_atomic
@@ -64,7 +64,6 @@ from .projects import NotARepository, refuse_inside, resolve_project
 from .rotation import Decision, decide
 from .startout import BAD, INFO, OK, Report
 from .guard import any_judge, evaluate, gate, interactive, judge_model, offer
-from .runner import store
 from seats import verify as seat_verify
 
 PASSED_ENV = ("BALANCEWHEEL_CONFIG", "BW_STATE_DIR")
@@ -726,6 +725,8 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
     orca_entry = results.get("orca")
     orca_version = (orca_entry.get("after") if isinstance(orca_entry, dict) else None) or (orca.app_version() if orca.in_use(config) else None)
     if decision.lead:
+        if not use and profile.get("lead_share"):  # the `bw lead` opened below starts this lead, not a later turn
+            turns.reserve(state, project.worktree_key, decision.lead)
         startview.write_summary(state, project.worktree_key,
                                 _summary_lines(decision, quota_rows, results if update else {}, verify_items, back, verify,
                                                task=taskworktree.is_task(state, project, run)),
@@ -847,7 +848,7 @@ def _quota_and_lead(config, state, project, profile, plans, now, rep, use=None):
     rep.rows("Quota", rows, "quota")
     caps = quota.read_caps(state, now, rot.get("cap_expiry_hours", 5), include_expired=True)
     pinned = use or runner.read_pin(state, project.worktree_key)
-    profile = rotation.with_turns(profile, lambda: store.read_events(store.log_path(config))[0])
+    profile = rotation.with_turns(profile, turns.read(state, profile.get("lead_share") or []))
     d = decide(profile, config["leads"], rot, None, pinned, snaps, caps, now, "start")
     if use and d.reason == "pinned":
         d = d._replace(reason="chosen")

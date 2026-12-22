@@ -131,7 +131,7 @@ window.USAGE_MAP_INFRA = {
         { id: 'bwstart', title: 'bw start', sub: 'Update, re-verify, read quota, open the lead', usage: 'bw start [path]\nbw start <lead> [path]', files: ['lead/start.py', 'lead/updates.py', 'lead/instructions.py'] },
         { id: 'runner', title: 'bw lead', sub: 'One locked lead session per worktree', usage: 'bw lead [--use <lead> [--once] | --auto]', files: ['lead/runner.py', 'lead/locks.py'] },
         { id: 'worktree', title: 'Worktree', sub: 'Where the lead writes; one lead at a time', desc: 'A git worktree resolves to its repository and profile. A lock the lead holds keeps a second writable agent out. Before a lead starts on the default branch, or for a second task, bw start makes a task worktree (<repo>.bw/<ID>), and removes it after its branch is merged.', files: ['lead/projects.py'] },
-        { id: 'rotation', title: 'Rotation', sub: 'Pure choice from quota, caps and time', files: ['lead/rotation.py'] },
+        { id: 'rotation', title: 'Rotation', sub: 'Pure choice from quota, caps, turns and time', files: ['lead/rotation.py', 'lead/turns.py'] },
         { id: 'quota', title: 'Quota sources', sub: 'statusline · probe · cli · Orca', usage: 'bw probe [plan...]\nbw cap <plan> [--resets-at <epoch>]',
           desc: 'Each plan names where its numbers come from. Claude Code reports through bin/bw-statusline; OpenRouter through its key endpoint; others through bw cap (or Orca\'s cache, when a plan maps it).', files: ['lead/quota.py', 'lead/probes.py', 'bin/bw-statusline'] },
         { id: 'livepane', title: 'Live pane (shipped)', sub: 'A Claude Code pane: runs now and runs that ended', usage: 'bw setup claude-pane [--remove]\nbw live --json [--dir D] [--since EPOCH]',

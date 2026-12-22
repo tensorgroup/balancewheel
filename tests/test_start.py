@@ -1054,12 +1054,12 @@ class StartCase(StartBase):
 
     def test_a_shared_profile_names_the_lead_whose_turn_it_is(self):
         self.config["profiles"]["p"]["lead_share"] = ["lp", "lk"]
-        self.config["metrics_log"] = str(self.root / "metrics.jsonl")
-        Path(self.config["metrics_log"]).write_text(json.dumps({"type": "session", "phase": "start", "lead": "lp"}) + "\n")
-        with mock.patch.dict(os.environ):
-            os.environ.pop("BALANCEWHEEL_METRICS_LOG", None)
-            _, out = self.start(FakeRun(), verify=False, update=False)
+        from lead import turns
+        turns.record(str(self.state), "lp")
+        _, out = self.start(FakeRun(), verify=False, update=False)
         self.assertIn("bw start: lead: lk (its turn in the profile's lead share)", out)
+        key = next(p.name for p in Path(self.state, "turns").iterdir() if p.name.startswith("next-"))
+        self.assertEqual(json.loads(Path(self.state, "turns", key).read_text())["lead"], "lk")  # for the bw lead it opens
 
     def openrouter_plan(self):
         self.config["plans"]["po"] = {"billing": "metered", "quota": "probe", "probe": "openrouter",

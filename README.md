@@ -160,7 +160,7 @@ config error: seatz: unknown key
 
 Step 3 shows what the example looks like. Before step 4, edit the config for the tools and
 accounts you have: `tools`, `plans` (your subscriptions and API keys), `leads`, `seats`, and
-`profiles` (the lead order and the panel rules for each project). Remove what you do not use,
+`profiles` (the lead order, the leads that take turns, and the panel rules for each project). Remove what you do not use,
 and remove the references to it. Then run the check again. Otherwise step 4 spends quota on
 seats you do not use, and step 5 updates tools you did not install.
 
@@ -257,7 +257,7 @@ Quota
                 yet; rotation is using only the limits it has already seen
 
 Lead
-  ✓ claude (first in the profile's lead order)
+  ✓ claude (its turn in the profile's lead share)
   · would ensure the live pane plugin
   · would write ~/.local/state/balancewheel/start/98bf2f5e3750.command:
       #!/bin/sh
@@ -394,7 +394,8 @@ flowchart TD
 
 `bw` switches a running lead only when its plan is capped, never when the plan is only low.
 After the preferred plan resets, Lead B keeps running. When you quit it, `bw` says that Lead A
-is available again, and your next `bw` starts Lead A.
+is available again, and your next `bw` starts Lead A. When the leads take turns (`lead_share`, as in
+the example config), your next `bw` starts the lead whose turn it is.
 
 ## The core ideas (one screen)
 

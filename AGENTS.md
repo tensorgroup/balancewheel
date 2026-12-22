@@ -5,7 +5,7 @@
 `metrics/` holds the config loader, the JSONL store (the only reader/appender), the roster
 watches, the logger CLI, the dashboard generator, and `summary.py` (the pure seat and lead
 numbers the dashboard and the cockpit share). `lead/` holds leads and rotation:
-project resolution, the pure rotation decision, per-plan quota (one snapshot per source, an
+project resolution, the pure rotation decision, the turns of leads that share (`turns.py`), per-plan quota (one snapshot per source, an
 arbiter that picks the windows and the pools apart) and caps, `bw sandbox`
 profiles and containment records, handoffs, task worktrees (`lead/taskworktree.py`: make, resume, sweep), the private homes of contained
 Codex and agy leads (`codexhome.py`, `agyhome.py`: one agy home per worktree, rebuilt at each start),
