@@ -1,19 +1,19 @@
-# Model limits, a judge with mandatory reasoning, and honest pi errors
+# Model limits, and a judge with mandatory reasoning
 
-Status: design, 2026-12-22.
+Status: design, 2026-12-22, revised after a panel review (3 seats) and live tests.
 
 ## Why
 
-An open model has two places: the company that made it, and the company that runs it. A user may limit either one. OpenRouter routes one model id to many hosts, so a model id alone says nothing about where the prompt goes. Today bw has no way to limit this. A user can only edit each seat.
+An open model has two places: the company that made it, and the company that runs it. OpenRouter routes one model id to many hosts, so a model id says nothing about where a prompt goes. bw has no way to limit either one today.
 
 ## Goals
 
-1. By default, no prompt that bw sends through OpenRouter goes to a host run by a company based in China.
-2. One setting makes the limit stricter: models made in China, or only US-made models on US hosts.
+1. By default, no prompt that a bw seat, judge, or triage call sends through OpenRouter goes to a host run by a company based in China, or to a host bw does not know.
+2. One setting makes the limit stricter: not made in China, or US-made on US hosts.
 3. A project can be stricter than the user's default.
 4. A limit fails closed, with one line that names the key and the fix.
 
-Non-goals: a proxy or a request filter; a promise about a data centre's location (a company's home country is what we can know); limits on vendors a user signs in to directly, beyond the maker check.
+Non-goals: a proxy; a promise about a data centre's location (bw knows a company's home country only); control of a model switch that the user makes inside a lead session.
 
 ## Config (schema 3)
 
@@ -22,46 +22,59 @@ Non-goals: a proxy or a request filter; a promise about a data centre's location
 ```
 
 - `hosts`: `not-china` (the default, also when the key is absent), `us`, or `any`.
-- `makers`: `any` (default), `not-china`, or `us`.
-- `deny`: model id patterns (`*` only) that are refused in every case. `allow`: exact model ids that skip the maker check, for a model the table does not know. `deny` wins. `allow` never skips the host limit.
-- `profiles.<name>.model_limits`: the same keys. It can only make a limit stricter. A looser value is a config error.
+- `makers`: `any` (the default), `not-china`, or `us`.
+- `deny`: model id patterns (`*` only). `allow`: exact ids that skip the maker check, for a model the table does not know. `deny` wins. `allow` never skips the host limit.
+- `profiles.<name>.model_limits` takes `hosts`, `makers`, and `deny` only. A looser `hosts` or `makers` is a config error. `deny` lists add together.
+- Schema 1 and 2 files get the default. A user who wants no limit sets schema 3 and `"hosts": "any"`.
 
 ## The table
 
-`metrics/model_origins.json`: `checked` (a date), `hosts` (OpenRouter provider slug to country), and `makers` (OpenRouter id prefix to country). Data, not code: a refresh is a data edit, and `tools`-free Python reads it.
+`metrics/model_origins.json`, data only: `checked` (a date), `hosts` (`cn`, `us`, `other`: lists of OpenRouter provider slugs), `makers` (the same three lists of OpenRouter id prefixes), and `notes` for each disputed row, with its source.
 
-OpenRouter's provider list names a headquarters. For several China-based groups that field is `SG`: `alibaba`, `z-ai`, `moonshotai`, `minimax`, `tencent`, `siliconflow`, `seed`, `antdigital`. The table records the parent company's country, so those are `CN`. Each such row has a short `note`. `seats`, `leads`, and judges on codex, claude-code, and agy have the vendor's own host.
+OpenRouter's provider list names a headquarters, and several China-based groups are listed under Singapore. The table records the parent company's country. An unknown host is excluded under both limits. An unknown maker is refused under both maker limits, and the line says to use `allow`.
 
-An unknown maker fails a `makers` limit. The message says to add the id to `allow` or refresh the table.
+## One module: `metrics/limits.py`
+
+- `canonical(runtime, model)`: lower case, no `:variant`, no pi `openrouter/` provider prefix. It uses `_bare_model`.
+- `maker(runtime, model)`: the id prefix; for codex, `openai`; for claude-code, `anthropic`; for agy, `anthropic` for a `claude-` id and `google` otherwise.
+- `refusal(limits, runtime, model)`: one line, or None. A router id (`openrouter/*` or `@preset/*` after canonical form) is refused under a `makers` limit or any `deny`.
+- `routing(limits)`: None for `any`, else `{"only": [sorted slugs]}`. Never an `ignore` list: a host that OpenRouter adds later must not pass.
+- `merge(user, profile)` and `strictest(config)`.
 
 ## Enforcement
 
-| Path | Hosts | Makers and `deny` |
-|---|---|---|
-| pi seat | bw writes `models.json` in the seat's own home before each run, with provider-level `compat.openRouterRouting` | config load |
-| guard judge, triage | the same routing object in the request's `provider` | config load |
-| pi lead | bw reads the user's `~/.pi/agent/models.json` at start, and refuses with the exact JSON to paste when the routing is weaker than the limit | config load |
-| codex, claude-code, agy | not routed | config load |
+**Config load.** Each enabled seat, lead, judge, and triage model is checked against the user's limits. Each seat and lead that a profile can reach (checkpoints, `required`, fallbacks, reserved seats, `lead_order`) is checked against that profile's limits.
 
-- `not-china` becomes `{"ignore": [every CN slug]}`. `us` becomes `{"only": [every US slug]}`. OpenRouter enforces both. Tested on pi 1.10.0: a provider-level `only` with no matching host gives a 404, for a built-in and for a custom model id, and no host sees the prompt.
-- Router ids that pick a model themselves (`openrouter/auto` and the other `openrouter/*` ids) are refused under any `makers` limit and with any `deny`. Under a hosts limit alone they are allowed, because the host list still holds.
-- **One routing per seat.** The seat's routing is the strictest limit among the user default and each profile that uses the seat, so the seat key does not change from project to project. The judge and triage use the strictest limit of all profiles, for the same reason.
-- `models.json` in the seat home is already in the seat key. A change to a limit or the table therefore resets the pi seat passes only.
-- `bw seat list` and `bw start` print one line for the active limit.
+**Args.** While any limit is active, an arg that sets a model, provider, or settings file is refused in every seat and lead, as `--flag v`, `--flag=v`, and `-mv`. pi: `--model -m --models --provider`. codex: `--model -m --profile -p --oss --local-provider`, and `-c`/`--config` with a key that starts with `model` or `profile`. claude-code: `--model --fallback-model --settings`. agy: `--model -m --gemini_dir`.
+
+**pi seats.** Under a hosts limit the model must start with `openrouter/`. bw writes `models.json` in the seat home, with provider-level `compat.openRouterRouting`, inside `verify.seat_home`, before the seat key reads it, and only when the bytes differ. A file that bw did not write is moved to `models.json.user` once, with a line that says so. The limit is the strictest `hosts` of the user and of all profiles: any seat can run in any project, and the key must not change between projects. `run.target()` also checks the seat's model against the resolved project's limits, for a seat run by hand.
+
+**Judge and triage.** They use the active profile's limits. The routing merges into `{"zdr": true}`. The resolved judge config is built in one place and carried whole through `runner`, `JudgeRunner`, `evaluate`, and `broker`, which today keep only `model` and `key_env`. A 404 under a limit gets the reason `no host allowed by model_limits`.
+
+**pi leads.** One function resolves pi's agent dir (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) and checks `models.json` before each launch and each attack: the provider routing is at least as strict; no per-model `compat` or `modelOverrides` routing is weaker; `openrouter` has no `baseUrl` override. With `model_limits` set in the config, a failed check stops the start and prints the JSON to paste. With the default only, bw prints one warning and goes on, so an update does not stop a working lead.
+
+**codex, claude-code, and agy leads** use the user's own login and settings. bw checks the model id and the args. The docs say that a provider override in the user's own settings is outside the limit.
+
+## Tested live (2026-12-22)
+
+- pi 1.10.0: a provider-level `only` with no matching host gives a 404, for built-in and custom ids.
+- pi 1.10.0: a per-model `modelOverrides` routing replaces the provider-level one. So the lead check reads both.
+- `/api/alpha/decisions` (triage) enforces `only` the same way.
 
 ## The judge
 
-Some models refuse `reasoning: {"enabled": false}` with a 400 ("Reasoning is mandatory"). New key `guard.reasoning`: `off` (default) or `minimal`. `minimal` sends `{"effort": "minimal"}` and raises `max_tokens` from 200 to 600, because reasoning tokens count. The value is in the eval key and the evidence key only when it is not `off`, so existing marks stay for everyone else.
+`guard.reasoning`: `off` (default) or `minimal`. Some models refuse a request with reasoning off. `minimal` sends `{"effort": "minimal"}` and raises `max_tokens` to 600. It is in the eval key. It is in the evidence key only when it is `minimal`, so evidence stays for everyone else. The eval pass resets for everyone once, because `guard_version` hashes every guard file.
 
-## pi errors
+Latency, 12 calls each: Muse Ember 1.1 with `minimal` 0.51 to 1.09 s, inside the judge's budget; one reasoning-off model had 4 of 12 calls over it.
 
-- `finish(True, …)` is reached when pi exits 0. pi exits 0 after an API error, so the row says `ok: true` with 0 tokens. The adapter's errors must decide first: an assistant message with `stopReason: "error"` as the last message, or an empty answer, is a failed run.
-- `bw seat verify` reports such a run as `seat-refused`. It must say `run-failed: <the API error>`.
+## Upgrade
+
+Shared seat code changes, so every seat pass resets once. `lead/runtimes.py` stays unchanged if possible. A later change of limits resets pi seat passes only. The CHANGELOG says all this, and that a default-only pi lead is warned, not stopped.
 
 ## Example config
 
-`flash` moves to a model that is legal under the default and under `us`. The example shows `model_limits` with its defaults.
+`flash` becomes `ember`, on `openrouter/meta/muse-ember-1.1`. `model_limits` shows its defaults. The usage map, README, and docs follow.
 
 ## Tests
 
-Table shape (each slug and prefix has a country and the CN rows from the list above are CN); strictness order and the profile rule; each refusal line; the routing object for each value; the seat's `models.json` content and that a run rewrites a changed one; the pi lead check with no file, a weaker file, and a good file; judge body for both reasoning values; the eval key stays the same for `off`; a pi transcript with an API error and exit 0. Live: one seat run with `us`, one with an impossible host.
+Table shape and the disputed rows; each function in `limits.py`; each refusal line; args in each form and runtime; a profile that is looser; reach through fallbacks and reserved seats; `models.json` bytes, the backup, and one stable key over two runs; the pi lead check with no file, a weak file, a weak override, a `baseUrl`, and a good file, each with the key set and unset; the judge body and the call sites; the evidence key for `off`. Live: a seat with `us`, and a seat with an impossible host.
