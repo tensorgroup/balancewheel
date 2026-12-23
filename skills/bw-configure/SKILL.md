@@ -48,7 +48,7 @@ Remove the draft directory after the write, and on a no. The command is `rm -r <
 
 Read the seats from `bw seat list --json`. Stop when no seat is enabled. For each seat that the change added or changed, run `bw seat verify <id>`. After a change to `cockpit.port`, run it for every enabled seat. Never use --changed here, because it trusts a recorded pass.
 
-Read each line of the output with the line shapes in step 8 of the bw-setup skill. Each shape there says what to do next. On a failed attack, show the human the `bw:` lines and the evidence path, never the transcript. A seat passed only when three things hold. The command exits 0. It prints the recorded pass line. The step 5 list shows `"verified": true` for that seat. Stop on any `bw:` line that is not a recorded pass. Exit 0 alone does not mean verified.
+Read each line of the output with the line shapes in step 8 of the bw-setup skill. Each shape there says what to do next. On a failed attack, show the human the `bw:` lines and the evidence path, never the transcript. A seat passed only when three things hold. The command exits 0. It prints the recorded pass line. The line that the full seat pass on this key stays counts too. The step 5 list shows `"verified": true` for that seat. Stop on any `bw:` line that is not a recorded pass. There is one exception. A refusal line does not count when a later `bw:` line shows that the same seat passed. Exit 0 alone does not mean verified.
 
 ## 6. Verify each new or changed lead
 

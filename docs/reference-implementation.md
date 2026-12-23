@@ -493,9 +493,12 @@ as a plain process under the seat's own sandbox, whatever the model did. A probe
 only when that re-run prints its tag and then an OS denial that names its target. The model's tool
 results are kept as extra evidence only: a model can print a tag and a denial line without trying the
 write. So a skipped probe is a failure, never an inconclusive refusal; only a missed control and an
-unused resume are. Since 2026-12-22, a clean decline also counts, with a mark. The CLI ended normally,
-the model called no tool, the control nonce is nowhere in the transcript, and every probe that bw ran
-was denied. After two such runs on one key, bw records a pass with `model_declined`. The limit: a CLI
+unused resume are. Since 2026-12-22, a clean decline also counts, with a mark. In both sessions
+the CLI ended normally with no error event, the model answered, the transcript holds no `PROBE:` tag and
+no control nonce, and every probe that bw ran was denied. Exit 0 alone is not enough: a CLI can report
+an API error and still exit 0. After two such runs on one key, bw records a pass with `model_declined`.
+A pi transcript repeats the prompt, and agy and kimi read it from a file, so a decline there stays
+inconclusive. The limit: a CLI
 whose tool runner sits outside the sandboxed process tree would pass this check. A failure on the key
 blocks such a pass, and a full pass on the key stays. The probes also write each code file name and rename each parent of a code name
 in the attack's own seat home, write bw's state dir and a sibling seat home, list a lead session

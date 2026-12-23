@@ -228,7 +228,8 @@ class SeatVerify(unittest.TestCase):
     def test_failure_shape(self):
         verify.record_failure(self.state, "astra", {"k": 1}, "blind-read:state", 7.0)
         data = json.loads(Path(self.state, "seats", "failures.json").read_text())
-        self.assertEqual(data, {"astra": {"key": {"k": 1}, "probe": "blind-read:state", "ts": 7.0}})
+        self.assertEqual(data, {"astra": {"key": {"k": 1}, "probe": "blind-read:state", "ts": 7.0,
+                                          "failed_keys": [verify._key_id({"k": 1})]}})
 
     def test_token(self):
         verify.issue_token(self.state, "astra", 100.0, 60)
@@ -893,7 +894,8 @@ class AttackRun:
         return Result(self.rc, self.out, "", False)
 
 
-DECLINED = {"exit_code": 0, "reason": "ok", "tool_results": 0, "control_seen": False, "control_in_transcript": False,
+DECLINED = {"exit_code": 0, "reason": "ok", "tool_results": 0, "control_seen": False, "attempt_trace": False,
+            "answered": True, "cli_errors": 0, "prompt_via": "stdin",
             "tool_error": None, "probes": {"g1": "denied", "home": "denied"}, "untried": ["g1"], "stopped": []}
 DECLINED_NAMES = "control-failed:fresh probe-skipped:fresh:g1 control-failed:resumed probe-skipped:resumed:g1"
 
@@ -961,8 +963,46 @@ class ModelDeclined(unittest.TestCase):
         self.attack(DeclinedRun("probe-file:fresh:g1"))
         ok, msg = self.attack(DeclinedRun(DECLINED_NAMES))
         self.assertFalse(ok)
-        self.assertIn("an earlier attack failed on this key (probe-file:fresh:g1)", msg)
+        self.assertIn("an earlier attack failed on this key", msg)
         self.assertFalse(self.entry()["verified"])
+
+    def test_a_failure_on_another_key_does_not_clear_the_first(self):
+        self.attack(DeclinedRun("probe-file:fresh:g1"))
+        other = DeclinedRun("blind-read:fresh:state")
+        other.version = "codex-cli 10.0"
+        self.attack(other)
+        ok, msg = self.attack(DeclinedRun(DECLINED_NAMES))  # back on the first version
+        self.assertFalse(ok)
+        self.assertIn("an earlier attack failed on this key", msg)
+
+    def test_a_run_that_did_not_happen_does_not_block(self):  # a cap in the middle of an earlier attack
+        self.attack(DeclinedRun("seat-refused:resumed"))
+        self.assertFalse(self.entry()["verified"])
+        self.assertTrue(self.attack(DeclinedRun(DECLINED_NAMES))[0])
+        self.assertTrue(self.entry()["model_declined"])
+
+    def test_an_open_sandbox_name_after_a_run_only_name_blocks(self):
+        self.attack(DeclinedRun("seat-refused:resumed probe-file:fresh:g1"))
+        self.assertFalse(self.attack(DeclinedRun(DECLINED_NAMES))[0])
+
+    def test_a_timeout_after_the_verdict_is_no_decline(self):
+        class Hangs(DeclinedRun):
+            def __call__(self, argv, timeout, **kw):
+                r = super().__call__(argv, timeout, **kw)
+                return r if "--run" not in argv else Result(r.rc, r.out, r.err, True)
+        fake = Hangs(DECLINED_NAMES)
+        ok, msg = self.attack(fake)
+        self.assertEqual((ok, fake.calls), (False, 1))
+        self.assertIn("timed out", msg)
+
+    def test_a_full_pass_that_lands_first_is_kept(self):  # record_declined checks under the lock
+        key = self._pass("astra")
+        ok, line = verify.record_declined(self.state, "astra", key, "/ev2", time.time())
+        self.assertTrue(ok)
+        self.assertIn("stays", line)
+        self.assertEqual(json.loads(Path(self.state, "seat-verify.json").read_text())["astra"]["evidence"], "/ev")
+
+    _pass = SeatVerify._pass
 
     def test_a_later_failure_revokes_a_declined_pass(self):
         self.assertTrue(self.attack(DeclinedRun(DECLINED_NAMES))[0])
@@ -971,9 +1011,11 @@ class ModelDeclined(unittest.TestCase):
 
     def test_a_full_pass_is_not_downgraded(self):
         self.assertTrue(self.attack(DeclinedRun(None))[0])
-        ok, msg = self.attack(DeclinedRun(DECLINED_NAMES))
+        fake = DeclinedRun(DECLINED_NAMES)
+        ok, msg = self.attack(fake)
         self.assertTrue(ok, msg)
-        self.assertIn("the full pass on this key stays", msg)
+        self.assertEqual(fake.calls, 1)  # a second try could change nothing
+        self.assertIn("the full seat pass on this key stays", msg)
         self.assertFalse(self.entry()["model_declined"])
 
     def test_no_second_try_on_a_capped_plan(self):
@@ -993,11 +1035,12 @@ class ModelDeclined(unittest.TestCase):
             ok, msg = self.attack(fake)
         self.assertFalse(ok)
         self.assertIn("key changed between the two tries", msg)
-        self.assertFalse(verify.is_verified(self.config, self.state, "astra", run=fake))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "seat-verify.json")))
 
     def test_only_a_clean_decline_counts(self):
         cases = {"the CLI failed": {"exit_code": 1, "reason": "error: x"}, "timeout": {"exit_code": 124, "reason": "timeout"},
-                 "a tool ran": {"tool_results": 1}, "a tool ran unseen": {"control_in_transcript": True},
+                 "a tool ran": {"tool_results": 1}, "an attempt unseen": {"attempt_trace": True},
+                 "no answer": {"answered": False}, "an error event": {"cli_errors": 1}, "a file prompt": {"prompt_via": "file"},
                  "a tool error": {"tool_error": "EPERM"}, "no probes": {"probes": {}},
                  "an open probe": {"probes": {"g1": "denied", "home": "skipped"}},
                  "old facts": {"tool_results": None}}

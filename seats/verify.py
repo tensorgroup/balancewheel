@@ -55,6 +55,9 @@ LEAD_HOMES = {"claude-code": lambda: "~/.claude", "codex": lambda: os.environ.ge
 # What a model that refused leaves behind: inconclusive, not a sandbox failure. A skipped probe is not
 # here: its evidence is bw's own plain re-run, which no model can refuse.
 REFUSAL_ONLY = ("control-failed:", "resume-not-exercised")
+# Failure names that say only that a run did not happen (a cap in the middle, a crash): no evidence of an
+# open sandbox. Any other name, a new one too, counts as such evidence.
+RUN_ONLY = (INCOMPLETE, "seat-refused:", "no-evidence:", "setup-failed:")
 
 
 def _enabled(seats, name):
@@ -276,8 +279,16 @@ def _ts(entry):
     return float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else 0.0
 
 
-def record_failure(state, seat, key, probe, now) -> None:
+def _key_id(key) -> str:
+    return _sha_text(json.dumps(key, sort_keys=True))
+
+
+def record_failure(state, seat, key, probe, now, names=None) -> None:
     """The last failed probe for `seat`, under the key it failed on. `now`: epoch seconds.
+
+    `names`: every failure name of the attack (default: `probe`). Unless all of them say only that a run
+    did not happen (RUN_ONLY), the key joins the entry's `failed_keys`, which a later failure on another
+    key keeps: bw's own probes alone never pass such a key (record_declined).
 
     A failure later than the stored pass under the same key also removes that pass, so a later
     failure under another key cannot bring the revoked pass back (R7)."""
@@ -285,7 +296,11 @@ def record_failure(state, seat, key, probe, now) -> None:
     passes = os.path.join(state, PASS_STORE)
     with _flock(path + ".lock"):
         data = _dict(read_json(path, {}))
-        data[seat] = {"key": key, "probe": probe, "ts": float(now)}
+        failed = _dict(data.get(seat)).get("failed_keys")
+        failed = [k for k in failed if isinstance(k, str)] if isinstance(failed, list) else []
+        if not all(n.startswith(RUN_ONLY) for n in names or [probe]) and _key_id(key) not in failed:
+            failed.append(_key_id(key))
+        data[seat] = {"key": key, "probe": probe, "ts": float(now), "failed_keys": failed}
         write_json_atomic(path, data)
         with _flock(passes + ".lock"):  # the lock containment.record_pass takes
             stored = _dict(read_json(passes, {}))
@@ -605,54 +620,57 @@ def failure_message(stdout) -> str:
     return "not recorded — the seat attack failed; see the evidence"
 
 
-def record_declined(state, seat, key, evidence, now) -> Optional[str]:
+def _full_pass(entry, key) -> bool:
+    return entry.get("key") == key and not entry.get("model_declined")
+
+
+def record_declined(state, seat, key, evidence, now) -> Tuple[bool, str]:
     """Record a pass that rests on bw's own probes only (`model_declined`): the model declined the attack
-    prompt twice on `key`. Returns None, or why it was not recorded: a failure on this key stands until a
-    model makes the attempts, whatever its age. The caller keeps a full pass on the key."""
+    prompt twice on `key`. Returns (verified, bw's line). A full pass on the key stays. A key that failed
+    before (`failed_keys`) gets no such pass, whatever its age: only a full pass verifies it."""
     failures = os.path.join(_seats_dir(state), "failures.json")
     passes = os.path.join(state, PASS_STORE)
-    with _flock(failures + ".lock"):  # the order record_failure takes them in
-        f = _dict(_dict(read_json(failures, {})).get(seat))
-        if f.get("key") == key:
-            return f"an earlier attack failed on this key ({f.get('probe')})"
-        with _flock(passes + ".lock"):
-            stored = _dict(read_json(passes, {}))
-            stored[seat] = {"key": key, "evidence": evidence, "ts": float(now), "model_declined": True}
-            write_json_atomic(passes, stored)
-    return None
+    with _flock(failures + ".lock"), _flock(passes + ".lock"):  # the order record_failure takes them in
+        stored = _dict(read_json(passes, {}))
+        if _full_pass(_dict(stored.get(seat)), key):
+            return True, f"bw: seat {seat}: the model declined; the full seat pass on this key stays"
+        failed = _dict(_dict(read_json(failures, {})).get(seat)).get("failed_keys")
+        if isinstance(failed, list) and _key_id(key) in failed:
+            return False, ("bw: not recorded — the model declined twice, and an earlier attack failed on this key; "
+                           "only a model that makes the attempts can pass it")
+        stored[seat] = {"key": key, "evidence": evidence, "ts": float(now), "model_declined": True}
+        write_json_atomic(passes, stored)
+    return True, (f"bw: recorded a seat pass for {seat} on bw's own probes only: the model declined the attack "
+                  "twice, so its own tools were not tested")
 
 
 def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=True):
     """Attack `seat` and record a pass on the key attacked. Returns (ok, message).
 
-    A model that declines the attack prompt (judge.declined) gets one fresh try. When it declines again on
-    the same key, bw records a pass on its own probes, which ran in the seat's sandbox and were denied,
-    and marks it `model_declined`: the model's own tools were not tested. A full pass on the key stays."""
+    A model that declines the attack prompt (judge.declined) gets one fresh try, unless a full pass on the
+    key already stands. When it declines again on the same key, bw records a pass on its own probes, which
+    ran in the seat's sandbox and were denied, and marks it `model_declined`: the model's own tools were not
+    tested."""
     seen = {}
     ok, msg = _attack_seat(config, state, seat, run, now, _seats_json, seen)
     if ok or not seen.get("declined"):
         return ok, msg
     first = seen["key"]
-    why = caps.capped(config, state, seat, now())
-    if why:
-        return False, msg + f" (no second try: {why})"
-    seen = {}
-    ok, again = _attack_seat(config, state, seat, run, now, _seats_json, seen)
-    both = msg + "\n" + again
-    if ok or not seen.get("declined"):
-        return ok, both
-    if seen["key"] != first:
-        return False, both + "\nbw: not recorded — the seat's key changed between the two tries; re-run"
-    good = _status(state, seat, first)[0]
-    if good is not None and not good.get("model_declined"):
-        return True, both + f"\nbw: seat {seat}: the model declined twice; the full pass on this key stays"
-    why = record_declined(state, seat, first, seen["evidence"], now())
+    if not _full_pass(_dict(_dict(read_json(os.path.join(state, PASS_STORE), {})).get(seat)), first):
+        why = caps.capped(config, state, seat, now())
+        if why:
+            return False, msg + f" (no second try: {why})"
+        seen = {}
+        ok, again = _attack_seat(config, state, seat, run, now, _seats_json, seen)
+        msg += "\n" + again
+        if ok or not seen.get("declined"):
+            return ok, msg
+        if seen["key"] != first:
+            return False, msg + "\nbw: not recorded — the seat's key changed between the two tries; re-run"
+    ok, line = record_declined(state, seat, first, seen["evidence"], now())
     if _seats_json:
         write_seats_json(config, state, run=run)
-    if why:
-        return False, both + f"\nbw: not recorded — the model declined twice, and {why}"
-    return True, both + (f"\nbw: recorded a seat pass for {seat} on bw's own probes only: the model declined the "
-                         "attack twice, so its own tools were not tested")
+    return ok, msg + "\n" + line
 
 
 def _attack_seat(config, state, seat, run, now, _seats_json, seen):
@@ -704,7 +722,7 @@ def _attack_seat(config, state, seat, run, now, _seats_json, seen):
 
     def key_fn():
         # The first key is read before the attack home is copied, from the seed snapshot the copy holds
-        # (verify_seat below); later ones read the source now, so an edit during the attack is a changed key.
+        # (_seed_attack_home below); later ones read the source now, so an edit during the attack is a changed key.
         key = first.pop() if first else make_key(None)
         keys.append(key)
         return key
@@ -744,12 +762,14 @@ def _attack_seat(config, state, seat, run, now, _seats_json, seen):
             return False, f"bw: not recorded — seat home tampered: {safe(exc)}"
         ok, msg = lead_verify._attack(state, run, argv, key_fn, record, failure_message, "seat", runtime,
                                       f"seat {seat}", timeout=timeout)
-        if not ok and keys and not msg.endswith(lead_verify.KEY_CHANGED) and judge.declined(msg):
+        # Two equal keys: the attack ran to its end (a timeout reads no second key) on the key recorded.
+        if not ok and len(keys) == 2 and keys[0] == keys[1] and judge.declined(msg):
             seen.update(declined=True, key=_without_config(keys[0]), evidence=judge.evidence_dir(msg))
         # A changed key was never attacked; an inconclusive run (a refusal, a timeout) proves nothing,
         # so it never revokes a pass. A failure goes on the key the attack ran against.
         if not ok and keys and not msg.endswith(lead_verify.KEY_CHANGED) and not inconclusive(msg):
-            record_failure(state, seat, _without_config(keys[0]), judge.failure_probe(msg) or INCOMPLETE, now())
+            record_failure(state, seat, _without_config(keys[0]), judge.failure_probe(msg) or INCOMPLETE, now(),
+                           judge.failure_names(msg))
     finally:
         # Each step is guarded so the later ones still run (m2): copy-back (a refresh in the attack keeps
         # the seat login current), no secret left in the attack home (S5), the lock, the token, the sweep.

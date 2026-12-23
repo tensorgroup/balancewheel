@@ -1070,7 +1070,8 @@ as they are (CRLF stays CRLF), and when a file changes while bw writes it, bw wr
    declines twice on the same key, bw accepts its own probes: it ran each one in the seat's sandbox,
    and each one was denied. `bw seat list` then shows
    `verified=yes (bw's probes only; the model declined)`. The model's own tools were not tested, so
-   this pass is weaker evidence than a full one. Each seat has its own login step:
+   this pass is weaker evidence than a full one. Codex and Claude Code seats can get it. For a pi, agy,
+   or kimi seat, a decline stays inconclusive. Each seat has its own login step:
    - **Claude seat.** The keychain login does not carry over to the seat's private home. Run
      `claude setup-token` once. Export `CLAUDE_CODE_OAUTH_TOKEN` in the shell that runs `bw`.
      Without it, the Claude seat is absent with a "no login" reason. Keep the token in the OS
