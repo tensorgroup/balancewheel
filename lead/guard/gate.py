@@ -22,7 +22,7 @@ from collections import namedtuple
 from .. import containment
 from ..paths import read_json, write_json_atomic
 from ..runtimes import ADAPTERS
-from . import evaluate, guard_for, interactive, judge, judge_model, record, review, rules_version
+from . import evaluate, guard_for, interactive, judge, judge_model, judge_reasoning, record, review, rules_version
 
 FILE = "guard-mode.json"
 VERIFY_STORE = "guard-verify.json"
@@ -51,7 +51,7 @@ def current_key(config, profile, runtime):
     model = judge_model(config, runtime)
     return (profile, runtime, rules_version(),
             record.policy_digest(prof.get("protected_branches"), prof.get("deploy_commands")),
-            model, judge.prompt_hash((config.get("guard") or {}).get("reasoning")) if model else None)
+            model, judge.prompt_hash(judge_reasoning(config, runtime)) if model else None)
 
 
 def eval_key(config, runtime):

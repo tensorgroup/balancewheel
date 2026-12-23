@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-22 (last): `model_limits` ("Limiting models and hosts") and `guard.reasoning` ("The judge, in shadow").
+*Updated 2026-12-22 (last): `model_limits` with `vendor_cli` ("Limiting models and hosts"), and `guard.reasoning` and
+`guard.reasonings` ("The judge, in shadow").
 Updated 2026-12-22 (earlier): bw no longer supports the Kimi Code runtime; its lead, seat, guard, and login text is gone
 ([the CHANGELOG](../CHANGELOG.md) has the upgrade steps, [the stack](stack.md) the reason). Updated 2026-12-22: `lead_share`, leads that take turns ("Sharing the lead evenly"). Also 2026-12-22: a seat whose model declines the attack test ("Seats" in the first-run steps). Updated 2026-12-06: learned rules, part 2 ("Learned rules: rule shadow"): `bw guard review` suggests
 rules, `bw guard learned` lists them, `bw guard forget`. Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
@@ -271,7 +272,8 @@ lists the dirs (`"reads"`, the home as `~`).
     `guard.jsonl`. This sends gray calls to OpenRouter, redacted and with zero data retention.
     The request names the hosts that `model_limits` allows; when none of them serves the model, the
     reason is `no host allowed by model_limits`. Some models refuse a request with reasoning off: set
-    `guard.reasoning` (schema 3) to `minimal` for one of them. A change of it starts the evidence again.
+    `guard.reasoning` (schema 3) to `minimal` for one of them, or `guard.reasonings` (for example
+    `{"pi": "off"}`) for the judge of one runtime. A change starts the evidence of the runtimes it covers again.
     After 3 judge failures in a row, bw stops calling the judge for 5 minutes and writes one
     `guard-judge-down` notice to `bw inbox`. Every judge failure or skip records the rules' own
     decision. `guard.on_judge_failure` is deprecated: it is still accepted and changes nothing.
@@ -957,19 +959,27 @@ Without `lead_share`, nothing changes.
 An open model has a maker (the company that made it) and a host (the company that runs it). OpenRouter
 sends one model id to many hosts. `model_limits` (`schema_version` 3) limits both:
 
-    "model_limits": {"hosts": "not-china", "makers": "any", "allow": [], "deny": []}
+    "model_limits": {"hosts": "not-china", "makers": "any", "allow": [], "deny": [], "vendor_cli": false}
 
 | Key | Values | What it does |
 |---|---|---|
 | `hosts` | `not-china` (default), `us`, `any` | which hosts may run a model on OpenRouter |
 | `makers` | `any` (default), `not-china`, `us` | which companies may have made a model |
+| `vendor_cli` | `false` (default), `true` | with `true`, a Claude model runs in Claude Code only, a Google model in agy only, and an OpenAI model in Codex only |
 | `deny` | id patterns, for example `vendor/*` | refuses these models; it wins over `allow` |
 | `allow` | exact ids | skips the maker check for a model bw does not know. It does not skip the host limit |
 
 The default holds with no key in the config, and for schema 1 and 2. For US-made models on US hosts, set
 both to `us`. For no limit, set `hosts` to `any`.
 
-A profile can be stricter than the user: `profiles.<name>.model_limits` takes `hosts`, `makers`, and `deny`.
+`vendor_cli` keeps each vendor's models on the vendor's own login and plan. It refuses a Claude model in agy or pi, and a
+GPT model in pi. It refuses a router, because a router can pick any vendor. It also refuses these models as the
+guard's judge or for triage, because bw calls those on OpenRouter. pi completes a partial model name, so a pi model
+must be a full `openrouter/<maker>/<model>` id with a maker that bw knows (or a full id in `allow`). A judge or triage
+model needs a known maker too. The rule goes by maker, so it also refuses the open-weight models of Google and OpenAI
+(Gemma, gpt-oss) outside agy and Codex.
+
+A profile can be stricter than the user: `profiles.<name>.model_limits` takes `hosts`, `makers`, `deny`, and `vendor_cli`.
 A looser value is a config error, and the `deny` lists add together.
 
 bw reads the countries from `metrics/model_origins.json`: the country of the parent company, not of

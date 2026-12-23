@@ -199,7 +199,7 @@ class SchemaV3(unittest.TestCase):
     def test_guard_resolved(self):
         g = cfg.load_config(str(V3))["guard"]
         self.assertEqual(g, {"mode": {"careful": "auto", "quick": "auto"}, "model": "vendor/judge-model", "models": {},
-                             "key_env": "OPENROUTER_API_KEY", "on_judge_failure": "allow", "reasoning": "off", "rules_on_native": False})
+                             "key_env": "OPENROUTER_API_KEY", "on_judge_failure": "allow", "reasoning": "off", "reasonings": {}, "rules_on_native": False})
 
     def test_guard_defaults_when_absent(self):
         for path in (V2,):
@@ -306,6 +306,39 @@ class SchemaV3(unittest.TestCase):
         self.assertTrue(any("no host list" in w for w in load_obj(o)["warnings"]))
         o["model_limits"] = {"hosts": "us"}
         self.rejects(o, f"seats.{name}.model", "no host list")
+
+    def test_vendor_cli(self):
+        on = {"vendor_cli": True, "allow": ["vendor/model-c", "vendor/judge-model"]}  # the fixture has made-up makers
+        o = v3(); name = next(n for n, s in o["seats"].items() if s["runtime"] == "pi")
+        o["seats"][name]["model"] = "openrouter/openai/gpt-x"; load_obj(o)
+        o["model_limits"] = {"vendor_cli": "yes"}
+        self.rejects(o, "model_limits.vendor_cli", "true or false")
+        o["model_limits"] = {"vendor_cli": True}
+        self.rejects(o, f"seats.{name}.model", "codex only")
+        o = v3(); o["model_limits"] = {**on}; o["guard"].update(model="google/gemini-x")
+        self.rejects(o, "guard.model", "agy only")
+        o = v3(); o["model_limits"] = {**on}; o["guard"].update(models={"pi": "openai/gpt-x"})
+        self.rejects(o, "guard.models.pi", "codex only")
+        o = v3(); o["model_limits"] = {**on}; o["triage"] = {**o.get("triage", {}), "model": "anthropic/claude-x"}
+        prof = next(iter(o["profiles"])); o["triage"]["mode"] = {prof: "acting"}
+        self.rejects(o, "triage.model", "claude-code only")
+        o = v3(); lead = next(iter(o["leads"])); o["leads"][lead].update(runtime="agy", model="claude-x-medium", args=[])
+        o["model_limits"] = {**on}
+        self.rejects(o, f"leads.{lead}.model", "claude-code only")
+        o = v3(); prof = next(iter(o["profiles"])); o["model_limits"] = {**on}
+        o["profiles"][prof]["model_limits"] = {"vendor_cli": False}
+        self.rejects(o, f"profiles.{prof}.model_limits.vendor_cli", "stricter")
+
+    def test_guard_reasonings_need_schema_3(self):
+        with self.assertRaisesRegex(cfg.ConfigError, "guard.reasonings: needs schema_version 3"):
+            cfg._validate_guard({"guard": {"reasonings": {}}}, {}, {}, 2)
+
+    def test_guard_reasonings(self):
+        o = v3(); o["guard"]["reasonings"] = {"pi": "minimal"}
+        self.assertEqual(load_obj(o)["guard"]["reasonings"], {"pi": "minimal"})
+        for bad, needle in (({"nope": "off"}, "guard.reasonings.nope"), ({"pi": "high"}, "guard.reasonings.pi"), ([], "guard.reasonings")):
+            o["guard"]["reasonings"] = bad
+            self.rejects(o, needle)
 
     def test_guard_models_default_empty(self):
         self.assertEqual(load_obj(v3())["guard"]["models"], {})
@@ -633,7 +666,7 @@ class ModelLimits(unittest.TestCase):
     def test_absent_is_the_default(self):
         for o in (v3(), v2()):
             self.assertEqual(load_obj(o)["model_limits"],
-                             {"hosts": "not-china", "makers": "any", "allow": [], "deny": [], "explicit": False})
+                             {"hosts": "not-china", "makers": "any", "allow": [], "deny": [], "vendor_cli": False, "explicit": False})
         got = load_obj(self.cfg(model_limits={"hosts": "us", "makers": "us"}))
         self.assertEqual((got["model_limits"]["hosts"], got["model_limits"]["explicit"]), ("us", True))
 

@@ -48,6 +48,53 @@ class Deny(unittest.TestCase):
                          "model limits: hosts us, makers us, deny x/*")
 
 
+class VendorCli(unittest.TestCase):
+    def test_each_vendor_in_its_own_cli(self):
+        on = lim(hosts="any", vendor_cli=True)
+        for rt, model, home in (("pi", "openrouter/anthropic/claude-x", "claude-code"), ("agy", "claude-x-medium", "claude-code"),
+                                ("pi", "openrouter/~google/gemini-x", "agy"), ("pi", "openrouter/openai/gpt-x:high", "codex"),
+                                ("agy", "gpt-oss-120b", "codex"), ("openrouter", "anthropic/claude-x", "claude-code")):
+            self.assertIn(f"in {home} only", limits.refusal(on, rt, model) or "", (rt, model))
+            self.assertIsNone(limits.refusal(lim(hosts="any"), rt, model))
+        for rt, model in (("claude-code", "opus[1m]"), ("agy", "gemini-x"), ("codex", "gpt-x"), ("pi", "openrouter/meta/m"),
+                          ("openrouter", "nvidia/n")):
+            self.assertIsNone(limits.refusal(on, rt, model), (rt, model))
+
+    def test_what_bw_cannot_check(self):
+        on = lim(hosts="any", vendor_cli=True)
+        self.assertIn("router", limits.refusal(on, "pi", "openrouter/openrouter/auto"))
+        self.assertIn("openrouter/", limits.refusal(on, "pi", "openai-codex/gpt-x"))  # pi's own provider for a vendor
+        self.assertEqual(limits.check(on, "pi", "openrouter/meta/m", ["--model", "x"])[0], "args")
+        self.assertIn("own CLI only", limits.shown({"model_limits": {**on, "explicit": True}}))
+
+    def test_names_that_pi_completes(self):  # pi 1.10.0 resolves each of these to a restricted model or a router
+        on = lim(hosts="any", vendor_cli=True)
+        for m in ("auto", "free", "router/free", "gemma-3", "oogle/gemma-3", "claude-x", "gpt-x", "nthropic/claude-x"):
+            self.assertIsNotNone(limits.refusal(on, "pi", "openrouter/" + m), m)
+        self.assertIsNone(limits.refusal(lim(vendor_cli=True, allow=["newlab/m"]), "pi", "openrouter/newlab/m"))
+        self.assertIsNotNone(limits.refusal(lim(vendor_cli=True, allow=["auto"]), "pi", "openrouter/auto"))  # not a full id
+        for m in ("claude-x", "opus"):
+            self.assertIsNotNone(limits.unrouted(lim(), "pi", "openrouter/" + m))
+        self.assertIsNone(limits.unrouted(lim(), "pi", "openrouter/newlab/claude-like"))
+
+    def test_routers_as_the_judge(self):
+        on = lim(hosts="any", vendor_cli=True)
+        for m in ("openrouter/auto", "typesafe/jev-router", "nvidia/switchyard"):
+            self.assertIn("router", limits.refusal(on, "openrouter", m) or "", m)
+            self.assertIsNone(limits.refusal(lim(hosts="any"), "openrouter", m))
+        self.assertIn("can be a router", limits.refusal(on, "openrouter", "somelab/mix"))  # a maker bw does not know
+        self.assertIsNone(limits.refusal(on, "openrouter", "typesafe/jev-1.13"))
+        self.assertIn("must start with openrouter/", limits.refusal(on, "pi", "meta/m"))
+
+    def test_a_vendor_name_in_another_vendors_cli(self):
+        on = lim(vendor_cli=True)
+        for rt, m in (("codex", "claude-x"), ("claude-code", "gpt-x"), ("claude-code", "gemini-x"), ("agy", "opus"), ("agy", "o4-mini"), ("agy", "models/claude-x")):
+            self.assertIn("vendor_cli", limits.refusal(on, rt, m) or "", (rt, m))
+
+    def test_allow_does_not_skip_it(self):
+        self.assertIsNotNone(limits.refusal(lim(makers="us", allow=["openai/gpt-x"], vendor_cli=True), "pi", "openrouter/openai/gpt-x"))
+
+
 class Unrouted(unittest.TestCase):
     def test_claude_on_pi_gets_no_host_list(self):
         for m in ("openrouter/anthropic/claude-x:high", "openrouter/~anthropic/claude-latest"):
@@ -128,7 +175,9 @@ class Routing(unittest.TestCase):
 class Merge(unittest.TestCase):
     def test_merge(self):
         got = limits.merge(lim(deny=["a/*"], allow=["n/m"]), {"hosts": "us", "deny": ["b/*", "a/*"]})
-        self.assertEqual(got, {"hosts": "us", "makers": "any", "allow": ["n/m"], "deny": ["a/*", "b/*"]})
+        self.assertEqual(got, {"hosts": "us", "makers": "any", "allow": ["n/m"], "deny": ["a/*", "b/*"], "vendor_cli": False})
+        self.assertTrue(limits.merge(lim(), {"vendor_cli": True})["vendor_cli"])
+        self.assertTrue(limits.merge(lim(vendor_cli=True), {"hosts": "us"})["vendor_cli"])
 
     def test_strictest_hosts(self):
         cfg = {"model_limits": lim(hosts="any"), "profiles": {"a": {}, "b": {"model_limits": {"hosts": "not-china"}}}}

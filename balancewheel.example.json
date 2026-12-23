@@ -7,7 +7,8 @@
     "hosts": "not-china",
     "makers": "any",
     "allow": [],
-    "deny": []
+    "deny": [],
+    "vendor_cli": false
   },
   "instructions": {
     "source": "~/.claude/CLAUDE.md"
