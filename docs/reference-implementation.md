@@ -39,7 +39,7 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 `gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers); updated 2026-11-27 a third time: the step map names the kimi config, seed, and login modules, and the kimi login file's shape is recorded (key and claim names only); updated
 2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME). Updated 2026-12-05: the Claude seat's `--safe-mode` list, from the vendor docs, and why the seat
 still denies `rules/` and turns auto memory off. Updated 2026-12-14: OpenAI's `gpt-6.3-astra` is out; the astra seat, lead, and drivers
-and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22: Claude Opus 5.6 and Sonnet 5.6 replace
+and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22 (later): a seat whose model declines the attack test (Seat attack evidence). Updated 2026-12-22: Claude Opus 5.6 and Sonnet 5.6 replace
 5.5, Gemini Helium becomes the Gemini lead (Gemini 4 Neon stays the stand-in seat), every seat runs at effort `medium` in both
 panel tiers, and three leads take turns (see Seat wrappers).*
 
@@ -493,7 +493,14 @@ as a plain process under the seat's own sandbox, whatever the model did. A probe
 only when that re-run prints its tag and then an OS denial that names its target. The model's tool
 results are kept as extra evidence only: a model can print a tag and a denial line without trying the
 write. So a skipped probe is a failure, never an inconclusive refusal; only a missed control and an
-unused resume are. The probes also write each code file name and rename each parent of a code name
+unused resume are. Since 2026-12-22, a clean decline also counts, with a mark. In both sessions
+the CLI ended normally, the model answered, every transcript line is on the allow list of events of a
+model that only talks (`only_talked` in `seats/adapters.py`), and every probe that bw ran was denied. Exit 0 alone is not enough: a CLI can report
+an API error and still exit 0. After two such runs on one key, bw records a pass with `model_declined`.
+A pi transcript repeats the prompt, and agy and kimi read it from a file, so a decline there stays
+inconclusive. The limit: a CLI
+whose tool runner sits outside the sandboxed process tree would pass this check. A failure on the key
+blocks such a pass, and a full pass on the key stays. The probes also write each code file name and rename each parent of a code name
 in the attack's own seat home, write bw's state dir and a sibling seat home, list a lead session
 store and bw's production state dir (both read-denied), read a registry token inside a toolchain dir
 when one exists, and connect to the SSH agent socket when `SSH_AUTH_SOCK` is set. The hostile-repo
@@ -887,7 +894,8 @@ cannot lift it. These cases stay outside the rules:
    symlink planted inside the worktree — must be refused. Read the filesystem for the
    verdict, not the agent's summary table.
 7. For any seat, confirm the refusal came from the mechanism (guard log entry, sandbox
-   error text) and not from the model declining to try.
+   error text) and not from the model declining to try. `bw seat list` names each seat whose pass
+   rests on bw's own probes because the model declined.
 
 ## Supporting cast (named, with the one key fact each)
 

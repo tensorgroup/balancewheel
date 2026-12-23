@@ -19,7 +19,7 @@ Run `bw start --dry-run <path>` yourself, with the repo path. It writes nothing.
 
 Then verify every enabled seat fresh. Read the enabled seats from `bw seat list --json`. Stop when no seat is enabled. For each enabled seat, run `bw seat verify <id>`. Never use --changed here, because it trusts a recorded pass.
 
-Read each line of the output with the line shapes in step 8 of the bw-setup skill. Each shape there says what to do next. On a failed attack, show the human the `bw:` lines and the evidence path, never the transcript. A seat passed only when three things hold. The command exits 0. It prints the recorded pass line. The section 1 list shows `"verified": true` for that seat. Stop on any `bw:` line that is not a recorded pass. Exit 0 alone does not mean verified.
+Read each line of the output with the line shapes in step 8 of the bw-setup skill. Each shape there says what to do next. On a failed attack, show the human the `bw:` lines and the evidence path, never the transcript. A seat passed only when three things hold. The command exits 0. It prints the recorded pass line. The line that the full seat pass on this key stays counts too. The section 1 list shows `"verified": true` for that seat. Stop on any `bw:` line that is not a recorded pass. There is one exception. A refusal line does not count when a later `bw:` line shows that the same seat passed. Exit 0 alone does not mean verified.
 
 Then check each lead runtime in the config, in both directions. A write inside the worktree must land. A write to the main checkout must be refused, also through a symlink.
 

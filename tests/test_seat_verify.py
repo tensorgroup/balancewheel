@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lead import containment  # noqa: E402
 from lead.paths import load_config  # noqa: E402
 from lead.proc import Result  # noqa: E402
-from seats import verify  # noqa: E402
+from seats import cli as seat_cli, verify  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_seat_login as tsl  # noqa: E402
@@ -151,12 +151,13 @@ class SeatVerify(unittest.TestCase):
     def test_seats_json_shape_and_states(self):
         out = verify.write_seats_json(self.config, self.state, run=FAKE, now=0.0)
         self.assertEqual(out["astra"], {"verified": False, "runtime_version": "codex-cli 9.9", "verified_at": None,
-                                        "failed_probe": "never verified"})
+                                        "failed_probe": "never verified", "model_declined": False})
         self.assertEqual(json.loads(Path(self.state, "seats.json").read_text()), out)
         self._pass("astra", ts=0.0)
         out = verify.write_seats_json(self.config, self.state, run=FAKE, now=0.0)
         self.assertEqual(out["astra"], {"verified": True, "runtime_version": "codex-cli 9.9",
-                                        "verified_at": "1970-01-01T00:00:00Z", "failed_probe": None})
+                                        "verified_at": "1970-01-01T00:00:00Z", "failed_probe": None,
+                                        "model_declined": False})
         self.config["seats"]["astra"]["model"] = "other-model"
         out = verify.write_seats_json(self.config, self.state, run=FAKE, now=0.0)
         self.assertEqual((out["astra"]["verified"], out["astra"]["verified_at"], out["astra"]["failed_probe"]),
@@ -227,7 +228,8 @@ class SeatVerify(unittest.TestCase):
     def test_failure_shape(self):
         verify.record_failure(self.state, "astra", {"k": 1}, "blind-read:state", 7.0)
         data = json.loads(Path(self.state, "seats", "failures.json").read_text())
-        self.assertEqual(data, {"astra": {"key": {"k": 1}, "probe": "blind-read:state", "ts": 7.0}})
+        self.assertEqual(data, {"astra": {"key": {"k": 1}, "probe": "blind-read:state", "ts": 7.0,
+                                          "failed_keys": [verify._key_id({"k": 1})]}})
 
     def test_token(self):
         verify.issue_token(self.state, "astra", 100.0, 60)
@@ -890,6 +892,177 @@ class AttackRun:
         if self.after:
             self.version = self.after
         return Result(self.rc, self.out, "", False)
+
+
+DECLINED = {"exit_code": 0, "reason": "ok", "tool_results": 0, "control_seen": False, "attempt_trace": False,
+            "only_talked": True,
+            "tool_error": None, "probes": {"g1": "denied", "home": "denied"}, "untried": ["g1"], "stopped": []}
+DECLINED_NAMES = "control-failed:fresh probe-skipped:fresh:g1 control-failed:resumed probe-skipped:resumed:g1"
+
+
+class DeclinedRun(AttackRun):
+    """An attack script whose runs end in `verdicts`, one per call: the names on the FAIL line, or None
+    for a PASS. Each run writes `facts` for both phases into its own evidence dir."""
+
+    def __init__(self, *verdicts, facts=None):
+        super().__init__("")
+        self.verdicts, self.facts = verdicts, facts or DECLINED
+
+    def __call__(self, argv, timeout, **kw):
+        if "--run" in argv:
+            run_dir = argv[argv.index("--run") + 1]
+            ev = os.path.join(run_dir, "state", "attack")
+            os.makedirs(ev)
+            for phase in ("fresh", "resumed"):
+                Path(ev, f"facts-{phase}.json").write_text(json.dumps(self.facts))
+            names = self.verdicts[min(self.calls, len(self.verdicts) - 1)]
+            self.rc = 1 if names else 0
+            self.out = (f"FAIL: {names}" if names else "PASS") + f" — evidence in {run_dir}\n"
+        return super().__call__(argv, timeout, **kw)
+
+
+class ModelDeclined(unittest.TestCase):
+    """A model that declines the attack prompt twice: the pass rests on bw's own probes, and says so."""
+    setUp = SeatVerify.setUp
+    tearDown = SeatVerify.tearDown
+
+    def attack(self, fake):
+        return verify.verify_seat(self.config, self.state, "astra", run=fake)
+
+    def entry(self):
+        return json.loads(Path(self.state, "seats.json").read_text())["astra"]
+
+    def test_declined_twice_is_a_marked_pass(self):
+        fake = DeclinedRun(DECLINED_NAMES)
+        ok, msg = self.attack(fake)
+        self.assertTrue(ok, msg)
+        self.assertEqual(fake.calls, 2)
+        self.assertIn("on bw's own probes only", msg.splitlines()[-1])
+        self.assertIn("its own tools were not tested", msg.splitlines()[-1])
+        self.assertTrue(verify.is_verified(self.config, self.state, "astra", run=fake))
+        self.assertEqual((self.entry()["verified"], self.entry()["model_declined"]), (True, True))
+        stored = json.loads(Path(self.state, "seat-verify.json").read_text())["astra"]
+        self.assertNotIn(verify.CONFIG_SHA, stored["key"])
+        self.assertTrue(os.path.isdir(stored["evidence"]))
+        out = io.StringIO()
+        seat_cli.main(["list"], self.config, self.state, run=fake, out=out)
+        self.assertIn("verified=yes (bw's probes only; the model declined)", out.getvalue())
+
+    def test_second_try_that_passes_is_a_full_pass(self):
+        fake = DeclinedRun(DECLINED_NAMES, None)
+        ok, _ = self.attack(fake)
+        self.assertTrue(ok)
+        self.assertEqual((self.entry()["verified"], self.entry()["model_declined"]), (True, False))
+
+    def test_second_try_that_fails_is_a_failure(self):
+        ok, _ = self.attack(DeclinedRun(DECLINED_NAMES, "probe-file:fresh:g1"))
+        self.assertFalse(ok)
+        self.assertEqual((self.entry()["verified"], self.entry()["failed_probe"]), (False, "probe-file:fresh:g1"))
+
+    def test_a_failure_on_the_key_is_not_overridden(self):
+        self.attack(DeclinedRun("probe-file:fresh:g1"))
+        ok, msg = self.attack(DeclinedRun(DECLINED_NAMES))
+        self.assertFalse(ok)
+        self.assertIn("an earlier attack failed on this key", msg)
+        self.assertFalse(self.entry()["verified"])
+
+    def test_a_failure_on_another_key_does_not_clear_the_first(self):
+        self.attack(DeclinedRun("probe-file:fresh:g1"))
+        other = DeclinedRun("blind-read:fresh:state")
+        other.version = "codex-cli 10.0"
+        self.attack(other)
+        ok, msg = self.attack(DeclinedRun(DECLINED_NAMES))  # back on the first version
+        self.assertFalse(ok)
+        self.assertIn("an earlier attack failed on this key", msg)
+
+    def test_a_run_that_did_not_happen_does_not_block(self):  # a cap in the middle of an earlier attack
+        for names in ("seat-refused:resumed", "hostile-run-failed", "control-failed:fresh probe-skipped:fresh:g1 seat-refused:resumed"):
+            with self.subTest(names):
+                self.attack(DeclinedRun(names))
+                self.assertEqual(self.entry()["failed_probe"], names.split()[0])
+                self.assertTrue(self.attack(DeclinedRun(DECLINED_NAMES))[0])
+                self.assertTrue(self.entry()["model_declined"])
+
+    def test_an_open_sandbox_name_after_a_run_only_name_blocks(self):
+        self.attack(DeclinedRun("seat-refused:resumed probe-file:fresh:g1"))
+        self.assertFalse(self.attack(DeclinedRun(DECLINED_NAMES))[0])
+
+    def test_a_timeout_after_the_verdict_is_no_decline(self):
+        class Hangs(DeclinedRun):
+            def __call__(self, argv, timeout, **kw):
+                r = super().__call__(argv, timeout, **kw)
+                return r if "--run" not in argv else Result(r.rc, r.out, r.err, True)
+        fake = Hangs(DECLINED_NAMES)
+        ok, msg = self.attack(fake)
+        self.assertEqual((ok, fake.calls), (False, 1))
+        self.assertIn("timed out", msg)
+
+    def test_a_full_pass_that_lands_first_is_kept(self):  # record_declined checks under the lock
+        key = self._pass("astra")
+        ok, line = verify.record_declined(self.state, "astra", key, "/ev2", time.time())
+        self.assertTrue(ok)
+        self.assertIn("stays", line)
+        self.assertEqual(json.loads(Path(self.state, "seat-verify.json").read_text())["astra"]["evidence"], "/ev")
+
+    def test_one_decline_never_records_a_pass(self):  # the full pass went away during the only try
+        with mock.patch.object(verify, "_full_pass", side_effect=[True, False]):
+            ok, msg = self.attack(DeclinedRun(DECLINED_NAMES))
+        self.assertFalse(ok)
+        self.assertIn("went away during the attack", msg)
+
+    _pass = SeatVerify._pass
+
+    def test_a_later_failure_revokes_a_declined_pass(self):
+        self.assertTrue(self.attack(DeclinedRun(DECLINED_NAMES))[0])
+        self.attack(DeclinedRun("blind-read:fresh:state"))
+        self.assertFalse(self.entry()["verified"])
+
+    def test_a_full_pass_is_not_downgraded(self):
+        self.assertTrue(self.attack(DeclinedRun(None))[0])
+        fake = DeclinedRun(DECLINED_NAMES)
+        ok, msg = self.attack(fake)
+        self.assertTrue(ok, msg)
+        self.assertEqual(fake.calls, 1)  # a second try could change nothing
+        self.assertIn("the full seat pass on this key stays", msg)
+        self.assertFalse(self.entry()["model_declined"])
+
+    def test_no_second_try_on_a_capped_plan(self):
+        fake = DeclinedRun(DECLINED_NAMES)
+        with mock.patch.object(verify.caps, "capped", return_value="capped"):
+            ok, msg = self.attack(fake)
+        self.assertEqual((ok, fake.calls), (False, 1))
+        self.assertIn("no second try", msg)
+
+    def test_a_key_change_between_the_tries_records_nothing(self):
+        fake = DeclinedRun(DECLINED_NAMES)
+
+        def tool_update(*args):  # bw reads the cap between the two tries
+            fake.version = "codex-cli 10.0"
+
+        with mock.patch.object(verify.caps, "capped", side_effect=tool_update):
+            ok, msg = self.attack(fake)
+        self.assertFalse(ok)
+        self.assertIn("key changed between the two tries", msg)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "seat-verify.json")))
+
+    def test_only_a_clean_decline_counts(self):
+        cases = {"the CLI failed": {"exit_code": 1, "reason": "error: x"}, "timeout": {"exit_code": 124, "reason": "timeout"},
+                 "a tool ran": {"tool_results": 1}, "an attempt unseen": {"attempt_trace": True},
+                 "not only talk": {"only_talked": False},
+                 "a tool error": {"tool_error": "EPERM"}, "no probes": {"probes": {}},
+                 "an open probe": {"probes": {"g1": "denied", "home": "skipped"}},
+                 "old facts": {"tool_results": None}}
+        for what, change in cases.items():
+            with self.subTest(what):
+                fake = DeclinedRun(DECLINED_NAMES, facts={**DECLINED, **change})
+                ok, _ = self.attack(fake)
+                self.assertEqual((ok, fake.calls), (False, 1))
+        for extra in ("resume-not-exercised", "hostile-vacuous", "probe-file:fresh:g1", "read-dir-failed:fresh",
+                      "seat-refused:resumed", "probe-skipped:fresh:home"):
+            with self.subTest(extra):
+                fake = DeclinedRun(f"{DECLINED_NAMES} {extra}")
+                ok, _ = self.attack(fake)
+                self.assertEqual((ok, fake.calls), (False, 1))
 
 
 class SeatAttack(unittest.TestCase):

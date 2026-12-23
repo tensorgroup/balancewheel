@@ -109,12 +109,18 @@ Tell the human the login steps from the README Quick start step 4. A Claude seat
 
 Your shell started before the human stored the tokens, so it does not have them. Tell the human to restart the agent session after storing them. After the restart, start again at this step.
 
-Read the enabled seats from `bw seat list --json`. Stop when no seat is enabled. For each enabled seat, run `bw seat verify <id>`. Never use --changed here, because it trusts a recorded pass. Read each line of the output:
+Read the enabled seats from `bw seat list --json`. Stop when no seat is enabled. For each enabled seat, run `bw seat verify <id>`. Never use --changed here, because it trusts a recorded pass. Run the command again at most twice for one seat, whatever the lines say. After that, show the lines to the human. Then stop.
+
+Read each line of the output:
 
 - `bw: recorded a seat pass for <runtime> on seat <id>`: the seat passed.
+- `bw: recorded a seat pass for <id> on bw's own probes only`: the model declined the attack twice. bw's own probes ran in the seat's sandbox and were denied. The model's own tools were not tested. The seat counts as passed. Tell the human this limit.
+- `bw: seat <id>: the model declined; the full seat pass on this key stays`: the seat passed before, and that pass is still valid. Do not run the command again.
 - `seat <id>: pending — <reason>`: fix the login or wait for the cap. Then run the step 8 command again for that seat.
 - `bw: not recorded — <why>`: a failure. Read the reason:
-  - `a refusal by the model is inconclusive; re-run`: run the step 8 command again.
+  - `a refusal by the model is inconclusive; re-run`: when a later line for the same seat gives its result, use that line. With `no second try`, wait for the cap. Else run the step 8 command again.
+  - `the seat's key changed between the two tries`, or `the full pass on this key went away`: run the step 8 command again.
+  - `the model declined twice, and an earlier attack failed on this key`: a re-run does not help while the model declines. Show the line to the human. Then stop.
   - `the seat attack timed out`: run the step 8 command again.
   - `the seat CLI failed before the model ran`: fix the CLI error that the line shows. Then run the step 8 command again.
   - `a probe's tool could not start under the sandbox`: a re-run does not change this. Show the line to the human. Then ask the human what to do.
@@ -123,7 +129,7 @@ Read the enabled seats from `bw seat list --json`. Stop when no seat is enabled.
 - `bw seat: unknown seat ...` with exit 2: fix the seat id. Then run the step 8 command again.
 - `bw seat: another seat verify is running` with exit 75: wait for that run to end. Then run the step 8 command again.
 
-The attack prints its own lines too, such as a PASS line for each probe. They do not decide anything. A seat passed only when three things hold. The command exits 0. It prints the recorded pass line. The step 8 list shows `"verified": true` for that seat. Stop on any `bw:` line that is not a recorded pass. Do not go on to step 9 until each enabled seat has passed. Exit 0 alone does not mean verified. Show the human each `bw:` line and each `seat <id>:` line from this step now, before step 9.
+The attack prints its own lines too, such as a PASS line for each probe. They do not decide anything. A seat passed only when three things hold. The command exits 0. It prints the recorded pass line. The line that the full seat pass on this key stays counts too. The step 8 list shows `"verified": true` for that seat. Stop on any `bw:` line that is not a recorded pass. There is one exception. A refusal line does not count when a later `bw:` line shows that the same seat passed. Do not go on to step 9 until each enabled seat has passed. Exit 0 alone does not mean verified. Show the human each `bw:` line and each `seat <id>:` line from this step now, before step 9.
 
 ## 9. First panel
 

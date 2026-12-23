@@ -310,7 +310,7 @@ class Cli(unittest.TestCase):
         code, out, err = self.main(["list", "--json"], run=self.fake)
         self.assertEqual(code, 0)
         rows = json.loads(out)
-        keys = "id runtime model plan fallback tier enabled reachable verified failed_probe capped".split()
+        keys = "id runtime model plan fallback tier enabled reachable verified failed_probe model_declined capped".split()
         self.assertEqual([list(r) for r in rows], [keys] * len(rows))
         self.assertEqual([r["id"] for r in rows], list(self.config["seats"]))
         by = {r["id"]: r for r in rows}

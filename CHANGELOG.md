@@ -13,6 +13,13 @@ not against the prose.
 
 ## [Unreleased]
 
+### Changed (a seat whose model declines the attack test)
+
+- **`bw seat verify` accepts bw's own probes when the model declines the attack prompt twice** (`seats/verify.py`, `seats/judge.py`). Before, such a seat could never pass, and a panel that requires it could not run. A decline is strict. In the fresh and the resumed session, the CLI ended normally, the model answered, and every line of the transcript is a known event of a model that only talks (no tool call, no error, no stderr text, no unknown event); every probe that bw ran in the seat's sandbox was denied. bw then tries once more, with no second try on a capped plan. After a second decline on the same key it records a pass with `"model_declined": true`. This covers codex and claude-code seats. A pi, agy, or kimi transcript holds the prompt itself, or its model reads the prompt with a tool, so a decline there stays inconclusive. **This pass is weaker evidence: the model's own tools were not tested.** A failure on the key blocks it, also after a later failure on another key, unless the failure says only that a run did not happen. A full pass on the key stays, with no second try.
+- `state_dir/seats/failures.json` entries gain `failed_keys`: the hashes of the keys that failed.
+- `seats.json` and `bw seat list --json` gain `model_declined`. `bw seat list` shows `verified=yes (bw's probes only; the model declined)`. The `bw-setup`, `bw-maintain`, and `bw-configure` skills read the new lines.
+- The seat code changed, so every seat pass resets: run `bw seat verify --changed`.
+
 ### Fixed (a claude-code seat could not start with a current Claude Code)
 
 - **A claude-code seat reads Claude Code's install folder again.** Current Claude Code releases link `~/.local/bin/claude` into `~/.local/share/claude/versions/bundles/<version>/claude.app`, which nono denied, so the seat stopped with `env: claude: No such file or directory`. The adapter now names `claude` in `installs`, as the codex one does: read only, the folder of the real binary and the links to it (one release for a bundle; the whole `versions/` folder for the older layout, where each release is one plain file). `seats/adapters.py` changed, so every seat pass resets: run `bw seat verify --changed`.
