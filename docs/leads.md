@@ -983,6 +983,8 @@ What bw does with the limit:
   settings file is refused. With no `model_limits` in your config, a lead gets a warning and not an error.
 - **pi seats.** bw writes `models.json` in the seat home with the list of allowed hosts. All projects share the
   seat home, so the list is the strictest one of the user and all profiles.
+- **OpenRouter's Claude models on pi.** pi 1.10.0 calls them on another API and sends no host list. With `model_limits`
+  in your config, bw refuses such a seat or lead; use the claude-code runtime. Without the key, it is one warning.
 - **The judge and triage.** Each request names the allowed hosts of the active profile.
 - **pi leads.** A pi lead reads your own `models.json` in `~/.pi/agent`. bw's sandbox grants that dir only, so a
   `PI_CODING_AGENT_DIR` that points to another dir does not hold the limit. bw checks the file
@@ -993,8 +995,7 @@ What bw does with the limit:
 
 What is outside the limit:
 
-- OpenRouter's Claude models on pi. pi 1.10.0 calls them on another API and sends no host list. On 2026-12-22, every
-  host that OpenRouter listed for them was based in the US.
+- An extension that you add to a pi seat or lead with `-e`. It is your own code, and bw does not read it.
 - A codex, claude-code, or agy lead uses your own login and settings. bw checks the model id and the args. A
   provider override in the vendor's own settings is yours.
 - A model switch that you make inside a lead session.

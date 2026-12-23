@@ -470,6 +470,8 @@ def _check_limits(user, profiles, seats, leads, guard, triage, warnings):
             rows.append(("triage.model", "openrouter", triage["model"], [], True))
         for key, runtime, model, args, stops in rows:
             found = limitsmod.check(limits, runtime, model, args)
+            if found is None and limitsmod.unrouted(limits, runtime, model):
+                found, stops = ("model", limitsmod.unrouted(limits, runtime, model)), hard
             if found is None:
                 continue
             line = (f"{key}.{found[0]}" if key.startswith(("seats.", "leads.")) else key) + f": {found[1]}"

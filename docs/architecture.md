@@ -211,7 +211,8 @@ where it controls the request:
   OpenRouter lists several China-based groups under Singapore. An unknown host is left out, and an unknown
   maker is refused.
 - **A limit fails closed.** When no allowed host serves the model, the call fails, and bw's line names the key.
-- **bw limits what bw sends.** A seat, the guard's judge, and triage are inside the limit. A lead runs on the
+- **bw limits what bw sends.** A seat, the guard's judge, and triage are inside the limit. The one
+  exception is a Claude model on pi, which bw refuses or warns about. A lead runs on the
   user's own login and settings, so bw checks it and cannot enforce it. A company's home country says
   nothing about where its data centre is.
 

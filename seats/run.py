@@ -279,6 +279,9 @@ class _Run:
             return self.refuse("refused: the directory is not inside its git worktree")
         bad = limits.check(limits.for_profile(self.config, project.profile), self.runtime, self.s["model"],
                            self.s.get("args", ()))  # a seat run by hand need not be one this profile names
+        lim = limits.for_profile(self.config, project.profile)
+        if not bad and limits.explicit(self.config, project.profile) and limits.unrouted(lim, self.runtime, self.s["model"]):
+            bad = "model", limits.unrouted(lim, self.runtime, self.s["model"])
         if bad:
             return self.refuse(f"refused: profile {safe(project.profile)}: {bad[1]}", wt)
         try:  # checked again here, at the launch: a read dir changed since a panel checked it is refused

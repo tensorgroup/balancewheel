@@ -48,6 +48,15 @@ class Deny(unittest.TestCase):
                          "model limits: hosts us, makers us, deny x/*")
 
 
+class Unrouted(unittest.TestCase):
+    def test_claude_on_pi_gets_no_host_list(self):
+        for m in ("openrouter/anthropic/claude-x:high", "openrouter/~anthropic/claude-latest"):
+            self.assertIn("claude-code", limits.unrouted(lim(), "pi", m))
+            self.assertIsNone(limits.unrouted(lim(hosts="any"), "pi", m))
+        self.assertIsNone(limits.unrouted(lim(), "pi", "openrouter/meta/m"))
+        self.assertIsNone(limits.unrouted(lim(), "openrouter", "anthropic/claude-x"))  # the judge: bw sends the list
+
+
 class Names(unittest.TestCase):
     def test_canonical(self):
         for rt, model, want in (("pi", "openrouter/Vendor/M:high", "vendor/m"), ("openrouter", "vendor/m:free", "vendor/m"),

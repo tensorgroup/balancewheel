@@ -82,7 +82,7 @@ def refusal(limits, runtime, model):
                 "name one model")
     if runtime == "pi" and (limited or limits["hosts"] != "any") and not model.strip().lower().startswith("openrouter/"):
         return (f"model_limits.hosts and model_limits.makers hold on OpenRouter only; {m} must start with "
-                "openrouter/, or set both to any")
+                "openrouter/, or set both to any (needs schema_version 3)")
     if not limited or m in {canonical("openrouter", a) for a in limits["allow"]}:
         return None
     table, want = origins()["makers"], limits["makers"]
@@ -96,6 +96,15 @@ def refusal(limits, runtime, model):
         return (f"model_limits.makers is {want}, and bw does not know who made {m} "
                 f"({who or 'no maker in the id'}); choose another model, or add {m} to model_limits.allow")
     return f"model_limits.makers is {want}, and {why}; choose a model other than {m}"
+
+
+def unrouted(limits, runtime, model):
+    """Why pi sends no host list with this model, or None. pi 1.10.0 calls OpenRouter's Claude models on its
+    `anthropic-messages` API, and it sends openRouterRouting on `openai-completions` only."""
+    if runtime != "pi" or limits["hosts"] == "any" or not canonical(runtime, model or "").lstrip("~").startswith("anthropic/"):
+        return None
+    return (f"pi sends OpenRouter no host list for {canonical(runtime, model)}, so model_limits.hosts does not hold for it; "
+            "use the claude-code runtime for a Claude model, or set model_limits.hosts to any")
 
 
 def routing(limits):
@@ -187,7 +196,7 @@ def check(limits, runtime, model, args=()):
     if arg is None:
         return None
     return "args", (f"{arg} can pick a model or provider that model_limits did not check; remove it, or set "
-                    "model_limits.hosts and model_limits.makers to any and deny to []")
+                    "model_limits.hosts and model_limits.makers to any and deny to [] (needs schema_version 3)")
 
 
 def pi_models(limits):

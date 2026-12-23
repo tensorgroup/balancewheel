@@ -300,6 +300,13 @@ class SchemaV3(unittest.TestCase):
             o = v3(); o["guard"].update(change); o["model_limits"] = {"deny": ["vendor/j"]}
             self.rejects(o, key, "model_limits.deny")
 
+    def test_claude_on_a_pi_seat(self):  # pi sends no host list with it
+        o = v3(); name = next(n for n, s in o["seats"].items() if s["runtime"] == "pi")
+        o["seats"][name]["model"] = "openrouter/anthropic/claude-x"; o.pop("model_limits", None)
+        self.assertTrue(any("no host list" in w for w in load_obj(o)["warnings"]))
+        o["model_limits"] = {"hosts": "us"}
+        self.rejects(o, f"seats.{name}.model", "no host list")
+
     def test_guard_models_default_empty(self):
         self.assertEqual(load_obj(v3())["guard"]["models"], {})
 

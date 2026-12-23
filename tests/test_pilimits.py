@@ -5,6 +5,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lead import pilimits, runner, verify  # noqa: E402
+from lead.guard import interactive  # noqa: E402
 from metrics import limits  # noqa: E402
 
 LEAD = {"runtime": "pi", "model": "openrouter/meta/m", "plan": "p"}
@@ -58,6 +59,29 @@ class PiLimits(unittest.TestCase):
             self.assertEqual(self.check(), (None, None))
         with mock.patch.dict(os.environ, {"PI_CODING_AGENT_DIR": self.state}):
             self.assertIn("PI_CODING_AGENT_DIR", self.check()[0])
+
+    def test_openrouters_own_address(self):
+        self.put(provider(baseUrl="https://openrouter.ai/api/v1"))
+        self.assertEqual(self.check(), (None, None))
+
+    def test_a_claude_lead_is_refused(self):
+        self.put(GOOD)
+        self.assertIn("no host list", self.check(lead={**LEAD, "model": "openrouter/anthropic/claude-x"})[0])
+
+    def test_a_stricter_profile_reaches_the_lead_and_triage(self):
+        self.put(GOOD)
+        c, _ = self.ctx(True)
+        c.config.update(profiles={"p": {"model_limits": {"hosts": "us"}}}, triage={"model": "m", "key_env": "K", "thresholds": {}})
+        self.assertIn("hosts is us", runner._limits_ready(c, "lp"))
+        self.assertEqual(runner.triage_cfg(c)["routing"], limits.routing({**limits.DEFAULT, "hosts": "us"}))
+
+    def test_the_interactive_check_refuses(self):
+        tty = mock.Mock(); tty.isatty.return_value = True
+        cfg = {"leads": {"lp": {**LEAD, "autonomy": "guard"}}, "profiles": {}, "guard": {"model": "vendor/j", "models": {}},
+               "model_limits": {**limits.DEFAULT, "explicit": True}}
+        with mock.patch.object(interactive, "RuntimeLock", side_effect=AssertionError("no check may run")):
+            ok, msg = interactive.run_check(cfg, self.state, "pi", None, tty, tty)
+        self.assertFalse(ok); self.assertIn("models.json", msg)
 
     def test_a_fifo_does_not_block(self):
         os.mkfifo(os.path.join(self.dir, "models.json"))

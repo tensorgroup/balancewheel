@@ -16,6 +16,7 @@ from .paths import write_json_atomic
 FILE = "models.json"
 HOME_DIR = "~/.pi/agent"  # the one dir that bw's sandbox grants a pi lead (lead/runtimes.py)
 API = "openai-completions"  # pi sends openRouterRouting on this API only (pi 1.10.0, tested live 2026-12-22)
+OPENROUTER = "https://openrouter.ai/api/v1"
 PASTE = "pi-models.json"  # in the state dir: the JSON the user copies
 
 
@@ -55,7 +56,7 @@ def weak(limit, folder):
         return "bw cannot read it as plain JSON"
     provider = _obj(_obj(_obj(data).get("providers")).get("openrouter"))
     allowed = set(route["only"])
-    if "baseUrl" in provider:
+    if provider.get("baseUrl", OPENROUTER) != OPENROUTER:
         return "providers.openrouter.baseUrl sends the calls to another address"
     if provider.get("api", API) != API:
         return f"providers.openrouter.api is not {API}, and pi sends no host list on another one"
@@ -66,7 +67,7 @@ def weak(limit, folder):
     rows += [("modelOverrides", k, _obj(v)) for k, v in _obj(provider.get("modelOverrides")).items()]
     for where, name, row in rows:  # pi uses a model's own routing in place of the provider's
         at = f"providers.openrouter.{where} for {name!r}"
-        if "baseUrl" in row:
+        if row.get("baseUrl", OPENROUTER) != OPENROUTER:
             return f"{at} has its own baseUrl"
         if row.get("api", API) != API:
             return f"{at} has an api other than {API}, and pi sends no host list on it"
@@ -85,6 +86,8 @@ def check(config, state, lead, profile=None, env=None):
         bad = limits.check(limit, runtime, lead.get("model"), lead.get("args") or ())
         if bad:
             return bad[1], None
+        if limits.unrouted(limit, runtime, lead.get("model")):
+            return limits.unrouted(limit, runtime, lead.get("model")), None
         judge = guard_for(config, runtime, profile)["model"] if lead.get("autonomy") == "guard" else None
         why = judge and limits.refusal(limit, "openrouter", judge)
         if why:
