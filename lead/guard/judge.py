@@ -5,7 +5,8 @@ secret, replaces the worktree and home paths, scrubs it, and refuses one over 4 
 untrusted: `parse` accepts only `allow` or `ask` with a string reason, and cleans and cuts the reason.
 The judge can lift a gray ask to allow; it never decides below the rules' floor (the caller applies
 that). The request goes only to one fixed URL, with no redirects, zero data retention, temperature 0,
-and reasoning off (or minimal, for a model that needs it). The host limit goes in the request. The key goes in a header, never on argv and never in a record.
+and reasoning off (or minimal, for a model that needs it). The request names the hosts the model limits
+allow. The key goes in a header, never on argv and never in a record.
 
 Run as a child (`python3 -I lead/guard/judge.py`) it reads {"text", "config", "timeout"} on stdin and
 prints one judge_once() result as JSON. judge_once() never raises; it names a failure by its type,

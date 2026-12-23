@@ -1,8 +1,14 @@
 {
-  "_comment": "Replace these rows with your own. Names of seats, leads, plans, and profiles are yours; model ids are data and are expected to change. Copy to ~/.config/balancewheel/config.json. guard.model is null, so there is no judge and the guard stays shadow: it records each call and stops nothing. Set it to a cheap model id to turn the judge on and let the gate promote the guard.",
+  "_comment": "Replace these rows with your own. Names of seats, leads, plans, and profiles are yours; model ids are data and are expected to change. Copy to ~/.config/balancewheel/config.json. guard.model is null, so there is no judge and the guard stays shadow: it records each call and stops nothing. Set it to a cheap model id to turn the judge on and let the gate promote the guard. model_limits limits the models on OpenRouter: hosts is not-china, us, or any (the companies that may run a model), and makers is any, not-china, or us (the companies that may have made it).",
   "schema_version": 3,
   "canvas": "terminal",
   "claude_pane": true,
+  "model_limits": {
+    "hosts": "not-china",
+    "makers": "any",
+    "allow": [],
+    "deny": []
+  },
   "instructions": {
     "source": "~/.claude/CLAUDE.md"
   },
@@ -98,9 +104,9 @@
       "plan": "chatgpt-plan",
       "fallback": "gem"
     },
-    "flash": {
+    "ember": {
       "runtime": "pi",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash",
+      "model": "openrouter/meta/muse-ember-1.1-20261208",
       "effort": "medium",
       "roles": [
         "plan",
@@ -188,7 +194,7 @@
             "astra",
             "opus",
             "gem",
-            "flash"
+            "ember"
           ],
           "required": [
             "astra",
@@ -224,7 +230,7 @@
           "seats": [
             "astra",
             "gem",
-            "flash"
+            "ember"
           ]
         }
       },

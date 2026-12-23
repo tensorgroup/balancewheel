@@ -24,6 +24,7 @@ not against the prose.
 - **`guard.reasoning` (`schema_version` 3)** is `off` (the default) or `minimal`, for a judge model that refuses a request with reasoning off. `minimal` changes the evidence key, so a guard that acts goes back to shadow. With `off`, the evidence key stays as it was.
 - **bw checks a pi lead's own `models.json`** (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) before each launch and each attack, and writes nothing there. A file that does not hold the host limit gives one warning. When you set `model_limits` yourself, it stops the lead. The line names `<state>/pi-models.json`, which holds the JSON to merge.
 - **The guard code changed**, so the eval pass and every guard key reset: `bw start` runs them again, or run `bw guard verify <runtime>`, and `bw guard verify pi --interactive` at a terminal. The sandbox keys do not change.
+- **The example config's `flash` seat (DeepSeek V4.1 Flash) becomes `ember`** (Muse Ember 1.1, by its dated id), and the example shows `model_limits` with its defaults. Your own config does not change.
 - `metrics/limits.py` holds the checks, and `metrics/model_origins.json` holds the table, with a source for each disputed row.
 
 ### Fixed (a pi seat's API error)

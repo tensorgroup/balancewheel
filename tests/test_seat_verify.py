@@ -53,7 +53,7 @@ class SeatVerify(unittest.TestCase):
 
     def test_seat_items_example(self):
         c = load_config(str(EXAMPLE))
-        self.assertEqual(verify.seat_items(c), ["astra", "flash", "opus", "fable", "gem"])  # fable reserved
+        self.assertEqual(verify.seat_items(c), ["astra", "ember", "opus", "fable", "gem"])  # fable reserved
 
     def test_fallback_followed_disabled_skipped(self):
         c = {"seats": {"a": {"enabled": True, "fallback": "b"}, "b": {"enabled": True, "fallback": "c"},
@@ -179,10 +179,10 @@ class SeatVerify(unittest.TestCase):
         self.assertEqual(out["astra"]["failed_probe"], "key changed")
 
     def test_disabled_seat_not_in_seats_json(self):  # R16
-        self.config["seats"]["off"] = dict(self.config["seats"]["flash"], enabled=False)
+        self.config["seats"]["off"] = dict(self.config["seats"]["ember"], enabled=False)
         out = verify.write_seats_json(self.config, self.state, run=FAKE)
         self.assertNotIn("off", out)
-        self.assertEqual(list(out), ["astra", "flash", "opus", "fable", "gem", "astra2"])
+        self.assertEqual(list(out), ["astra", "ember", "opus", "fable", "gem", "astra2"])
 
     def test_later_failure_revokes_pass(self):  # R7
         key = verify.seat_key(self.config, self.state, "astra", run=FAKE)
@@ -1034,11 +1034,11 @@ class SpawnVerify(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(verify, "verify_seat", fake_verify_seat), \
                 mock.patch.object(verify, "write_seats_json"), \
-                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-test"}):  # flash has a login
+                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-test"}):  # ember has a login
             code = cli.main(["verify", "--changed"], self.config, self.state, run=FAKE, out=out, err=err)
         self.assertEqual(code, 0, err.getvalue())
         self.assertNotIn("astra", done)
-        self.assertIn("flash", done)
+        self.assertIn("ember", done)
 
     def test_cli_verify_ids_hold_lock(self):
         from seats import cli

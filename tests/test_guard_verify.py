@@ -702,7 +702,7 @@ class Cli(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         cfg = json.load(open(os.path.join(ROOT, "balancewheel.example.json")))
-        cfg["leads"]["pi"] = {"runtime": "pi", "model": "m", "plan": "claude-plan"}
+        cfg["leads"]["pi"] = {"runtime": "pi", "model": "openrouter/vendor/m", "plan": "claude-plan"}
         self.cfg = os.path.join(self.tmp.name, "c.json")
         json.dump(cfg, open(self.cfg, "w"))
         self.state = os.path.join(self.tmp.name, "state")
