@@ -20,6 +20,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 from lead.guard.redact import redact  # noqa: E402
+from metrics import limits  # noqa: E402
 
 URL = "https://openrouter.ai/api/alpha/decisions"
 REQUEST_TIMEOUT_S = 2.5
@@ -128,7 +129,8 @@ def judge(text, cfg, post=_post, env=os.environ):
     key = env.get(cfg["key_env"])
     if not key:
         return {"verdict": "ask", "reason": "key unset", "failed": True}
-    body = {"model": cfg["model"], "state": {"text": scrub(text)}, "questions": QUESTIONS, "provider": {"zdr": True}}
+    body = {"model": cfg["model"], "state": {"text": scrub(text)}, "questions": QUESTIONS,
+            "provider": limits.provider(cfg)}
     try:
         reply = post(body, key, REQUEST_TIMEOUT_S)
         scores = _scores(reply)
@@ -137,7 +139,7 @@ def judge(text, cfg, post=_post, env=os.environ):
         return {"verdict": verdict, "reason": reason, "scores": scores,
                 "cost": usage.get("cost") if isinstance(usage, dict) else None}
     except Exception as e:  # noqa: BLE001 — every failure reaches the user as an ordinary question
-        return {"verdict": "ask", "reason": type(e).__name__, "failed": True}
+        return {"verdict": "ask", "reason": limits.failure(e, cfg), "failed": True}
 
 
 def main():

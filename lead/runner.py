@@ -44,9 +44,9 @@ import tempfile
 import time
 import uuid
 
-from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod, turns
+from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, pilimits, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod, turns
 from .handoff import build_handoff, checkpoint_dir, open_panels_section, protocol_text, split_prompt, write_first_prompt
-from .guard import broker as brk, gate, judge_model, judging, launch, trust as guard_trust
+from .guard import broker as brk, gate, judging, launch, trust as guard_trust
 from .guard.launch import GuardUnavailable
 from .guard.review import safe
 from .locks import RuntimeLock
@@ -57,6 +57,7 @@ from .runtimes import ADAPTERS
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "metrics"))
 import store  # noqa: E402
+from metrics import limits  # noqa: E402
 from panel import channel as panel_channel, service as panelsvc, state as pstate  # noqa: E402
 
 REFUSED, LOCKED, UNVERIFIED, NO_LEADS, ALL_CAPPED, GUARD_UNAVAILABLE, START_FAILED = 2, 3, 4, 5, 6, 7, 8
@@ -334,12 +335,11 @@ class Session:
             rules_ctx = launch.rule_context(ctx.project, ctx.config["profiles"][profile], self.head,
                                             checkpoint_dir=checkpoint_dir(ctx.state, ctx.project.worktree_key),
                                             lead_env=self.lead_env, panel_wait=self.wait_path)
-            gcfg = ctx.config.get("guard", {})
-            model = judge_model(ctx.config, rt)
+            gcfg = guardpkg.guard_for(ctx.config, rt, profile)
+            model = gcfg["model"]
             judge = None  # no model: a gray call is recorded at once, before the reply
             if model:
-                judge = judging.JudgeRunner({"model": model, "key_env": gcfg.get("key_env", "OPENROUTER_API_KEY")},
-                                            ctx.project.worktree, rules_ctx.home)
+                judge = judging.JudgeRunner(gcfg, ctx.project.worktree, rules_ctx.home)
             self.broker = brk.Broker(ctx.state, gdir, token, mode, session, rules_ctx,
                                      judge_model=model, judge=judge, notice=_guard_notice(ctx),
                                      snapshot=learned_snapshot(ctx, profile, rt))
@@ -721,7 +721,8 @@ def resolve_lead(leads, word):
 
 def triage_cfg(ctx):
     t = ctx.config["triage"]
-    return {"model": t["model"], "key_env": t["key_env"], "thresholds": t["thresholds"]}
+    return {"model": t["model"], "key_env": t["key_env"], "thresholds": t["thresholds"],
+            "routing": limits.routing(limits.for_profile(ctx.config, ctx.project.profile))}
 
 
 def judge_child(cfg, text):
@@ -767,8 +768,20 @@ def _codex_ready(ctx, lead_name):
     return None
 
 
+def _limits_ready(ctx, lead_name):
+    """Why model_limits stops this lead, else None. A weak pi config under bw's default alone is one warning."""
+    why, warning = pilimits.check(ctx.config, ctx.state, ctx.config["leads"][lead_name], ctx.project.profile)
+    told = getattr(ctx, "limits_told", None)
+    if not isinstance(told, set):
+        told = ctx.limits_told = set()
+    if warning and lead_name not in told:
+        told.add(lead_name)
+        ctx.say(f"bw: {lead_name}: {warning}")
+    return why
+
+
 def _launch_ready(ctx, lead_name):
-    return _guard_ready(ctx, lead_name) or _codex_ready(ctx, lead_name)
+    return _limits_ready(ctx, lead_name) or _guard_ready(ctx, lead_name) or _codex_ready(ctx, lead_name)
 
 
 def learned_snapshot(ctx, profile, runtime):

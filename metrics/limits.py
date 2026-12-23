@@ -110,6 +110,14 @@ def provider(cfg):
     return {"zdr": True, **(route or {})}
 
 
+def failure(e, cfg):
+    """The name of a failed request: the exception's type, never its text, because that can hold the key.
+    OpenRouter answers 404 when `only` leaves no host for the model."""
+    if getattr(e, "code", None) == 404 and "only" in provider(cfg):
+        return NO_HOST
+    return type(e).__name__
+
+
 def merge(user, profile):
     """The user's limits made stricter by a profile's."""
     p = profile or {}
@@ -139,14 +147,6 @@ def strictest(config):
     for p in ((config or {}).get("profiles") or {}).values():
         out = merge(out, p.get("model_limits"))
     return out
-
-
-def describe(limits):
-    line = f"model limits: hosts {limits['hosts']}, makers {limits['makers']}"
-    for k in ("deny", "allow"):
-        if limits[k]:
-            line += f", {k} {' '.join(limits[k])}"
-    return line
 
 
 def refused_arg(runtime, args):

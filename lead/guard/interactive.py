@@ -289,6 +289,10 @@ def run_check(config, state, runtime, lead_name, tty_in, tty_out, run_tty=subpro
     lead = _lead(config, runtime, lead_name)
     if not lead:
         return False, f"bw: no lead in the config uses runtime {runtime}"
+    from .. import pilimits  # lazy: it imports this package
+    why = pilimits.check(config, state, lead)[0]
+    if why:
+        return False, f"bw: {why}"
     adapter = ADAPTERS[runtime]
     lock = RuntimeLock(state, runtime)
     try:

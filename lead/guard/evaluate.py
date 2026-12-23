@@ -77,7 +77,8 @@ def load_set(directory=None):
 def eval_key(runtime, guard_cfg, set_hash):
     model = (guard_cfg or {}).get("model")
     return {"runtime": runtime, "rules_version": rules_version(), "guard_version": guard_version(),
-            "judge_model": model, "prompt_hash": judge.prompt_hash() if model else None, "set_hash": set_hash}
+            "judge_model": model, "prompt_hash": judge.prompt_hash(guard_cfg.get("reasoning")) if model else None,
+            "set_hash": set_hash}
 
 
 def _fill(value, worktree):
@@ -233,8 +234,7 @@ def passed_on(state, runtime, key):
 
 
 def _judge_runner(guard_cfg, run):
-    return judging.JudgeRunner({"model": guard_cfg.get("model"), "key_env": guard_cfg.get("key_env", "OPENROUTER_API_KEY")},
-                               None, None, run=run)
+    return judging.JudgeRunner(guard_cfg, None, None, run=run)
 
 
 def summary(result):
