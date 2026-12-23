@@ -24,6 +24,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 
@@ -290,9 +291,11 @@ def run_check(config, state, runtime, lead_name, tty_in, tty_out, run_tty=subpro
     if not lead:
         return False, f"bw: no lead in the config uses runtime {runtime}"
     from .. import pilimits  # lazy: it imports this package
-    why = pilimits.check(config, state, lead)[0]
+    why, warning = pilimits.check(config, state, lead)
     if why:
         return False, f"bw: {why}"
+    if warning:
+        print(f"bw: {warning}", file=sys.stderr)
     adapter = ADAPTERS[runtime]
     lock = RuntimeLock(state, runtime)
     try:

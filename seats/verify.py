@@ -159,11 +159,27 @@ def safe_home(state, seat) -> str:
 MODELS = "models.json"
 
 
-def _bw_wrote(data) -> bool:
-    try:
-        return limits.is_pi_models(json.loads(data))
-    except ValueError:
-        return False
+def _marker(state, seat) -> str:
+    """Where bw keeps the hash of the models.json it wrote: outside the seat home, which a run can write."""
+    return os.path.join(_seats_dir(state), f"models-{seat}.json")
+
+
+def _bw_wrote(state, seat, data) -> bool:
+    """True when these are the bytes bw wrote. A user's own file can have the same shape, so the shape
+    proves nothing."""
+    got = read_json(_marker(state, seat))
+    return isinstance(got, dict) and got.get("sha256") == hashlib.sha256(data).hexdigest()
+
+
+def _pi_limit_bytes(config):
+    want = limits.pi_models(limits.strictest(config))
+    return json.dumps(want, indent=2, sort_keys=True).encode() + b"\n" if want else None
+
+
+def limit_in_place(config, runtime, home) -> bool:
+    """Read again just before the launch: another bw with another config may have changed the shared file."""
+    want = _pi_limit_bytes(config) if runtime == "pi" else None
+    return want is None or _read_models(home) == want
 
 
 def _read_models(home):
@@ -187,8 +203,7 @@ def _limit_pi_hosts(config, state, seat, home) -> None:
     """Write pi's models.json with the host limit into the seat home, when its bytes differ. The home is
     shared by every project, so the limit is the strictest of the user's and every profile's: the file, and
     with it the seat key, stays the same between projects. A file bw did not write is kept beside it."""
-    want = limits.pi_models(limits.strictest(config))
-    text = json.dumps(want, indent=2, sort_keys=True).encode() + b"\n" if want else None
+    text = _pi_limit_bytes(config)
     if _read_models(home) == text:
         return
     path = os.path.join(home, MODELS)
@@ -196,7 +211,7 @@ def _limit_pi_hosts(config, state, seat, home) -> None:
         now = _read_models(home)  # again under the lock: another bw may have written it
         if now == text:
             return
-        if now is not None and not _bw_wrote(now):
+        if now is not None and not _bw_wrote(state, seat, now):
             if text is None:
                 return  # no limit: the user's own file stays in use
             if os.path.isdir(path) and not os.path.islink(path):
@@ -210,7 +225,8 @@ def _limit_pi_hosts(config, state, seat, home) -> None:
         if text is None:
             os.unlink(path)
         else:
-            seed.write_seeds(state, seat, home, {MODELS: text})
+            write_json_atomic(_marker(state, seat), {"sha256": hashlib.sha256(text).hexdigest()})  # before the
+            seed.write_seeds(state, seat, home, {MODELS: text})  # file: a crash leaves no unmarked bw file
 
 
 def seat_home(state, seat, runtime=None, config=None) -> str:

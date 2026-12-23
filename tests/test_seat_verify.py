@@ -807,6 +807,23 @@ class SeatAttack(unittest.TestCase):
             self.assertEqual(self._pi()[2], "")
             self.assertTrue(self._only(path))
 
+    def test_a_users_own_host_list_is_not_taken_for_bws(self):
+        _, path, _, _ = self._pi(hosts="any")
+        mine = json.dumps({"providers": {"openrouter": {"compat": {"openRouterRouting": {"only": ["groq"]}}}}})
+        path.write_text(mine)
+        self._pi(hosts="any")
+        self.assertEqual(path.read_text(), mine)  # not deleted
+        self._pi()
+        self.assertEqual(Path(path.parent, "models.json.user").read_text(), mine)
+
+    def test_limit_in_place_sees_another_configs_write(self):
+        _, path, _, name = self._pi(hosts="us")
+        us = dict(self.config, model_limits={**limits.DEFAULT, "hosts": "us"})
+        self.assertTrue(verify.limit_in_place(us, "pi", str(path.parent)))
+        self._pi(hosts="any")
+        self.assertFalse(verify.limit_in_place(us, "pi", str(path.parent)))
+        self.assertTrue(verify.limit_in_place(us, "codex", str(path.parent)))
+
     def test_a_linked_models_json_is_moved_not_followed(self):
         _, path, _, _ = self._pi(hosts="any")
         target = Path(self.tmp.name, "mine.json"); target.write_text("{}")

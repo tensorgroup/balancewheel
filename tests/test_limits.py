@@ -30,6 +30,24 @@ class Table(unittest.TestCase):
             self.assertIn(host, t["notes"]["hosts"])
 
 
+class Deny(unittest.TestCase):
+    def test_variants_and_moving_aliases(self):
+        for deny, rt, model in (("*:free", "pi", "openrouter/vendor/m:free"), ("vendor/m:free", "openrouter", "vendor/m:free"),
+                                ("opus[1m]", "claude-code", "opus[1m]"), ("vendor/m", "openrouter", "vendor/m:free"),
+                                ("vendor/*", "pi", "openrouter/~vendor/m-latest")):
+            self.assertIn("model_limits.deny", limits.refusal(lim(deny=[deny]), rt, model) or "", (deny, model))
+        self.assertIsNone(limits.refusal(lim(deny=["*:free"]), "openrouter", "vendor/m"))
+
+    def test_a_preset_after_the_id_is_a_router(self):
+        self.assertIn("router", limits.refusal(lim(makers="us"), "openrouter", "openai/gpt-x@preset/mine"))
+
+    def test_shown(self):
+        self.assertIn("hosts not-china, makers any (bw's default", limits.shown({}))
+        self.assertIsNone(limits.shown({"model_limits": lim(hosts="any")}))
+        self.assertEqual(limits.shown({"model_limits": {**lim(hosts="us", makers="us", deny=["x/*"]), "explicit": True}}),
+                         "model limits: hosts us, makers us, deny x/*")
+
+
 class Names(unittest.TestCase):
     def test_canonical(self):
         for rt, model, want in (("pi", "openrouter/Vendor/M:high", "vendor/m"), ("openrouter", "vendor/m:free", "vendor/m"),

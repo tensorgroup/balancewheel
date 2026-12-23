@@ -22,10 +22,11 @@ def route(*only):
 class PiLimits(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
-        self.state, self.dir = os.path.join(tmp.name, "state"), os.path.join(tmp.name, "agent")
+        self.state, self.dir = os.path.join(tmp.name, "state"), os.path.join(tmp.name, ".pi", "agent")
         os.makedirs(self.state); os.makedirs(self.dir)
-        p = mock.patch.dict(os.environ, {"PI_CODING_AGENT_DIR": self.dir})
+        p = mock.patch.dict(os.environ, {"HOME": tmp.name})
         p.start(); self.addCleanup(p.stop)
+        os.environ.pop("PI_CODING_AGENT_DIR", None)
 
     def put(self, data):
         Path(self.dir, "models.json").write_text(data if isinstance(data, str) else json.dumps(data))
@@ -43,6 +44,24 @@ class PiLimits(unittest.TestCase):
         self.assertEqual(self.check(hard=False), (None, why))
         self.assertEqual(self.check(hosts="any"), (None, None))
         self.assertEqual(os.listdir(self.dir), [])  # bw wrote nothing in pi's dir
+
+    def test_another_api_sends_no_host_list(self):  # tested live: pi 1.10.0 drops the routing there
+        for data in (provider(api="openai-responses"), provider(models=[{"id": "x/y", "api": "openai-responses"}])):
+            self.put(data)
+            self.assertIn("api", self.check()[0])
+        self.put(provider(models=[{"id": "x/y", "api": "openai-completions"}]))
+        self.assertEqual(self.check(), (None, None))
+
+    def test_another_agent_dir(self):
+        self.put(GOOD)
+        with mock.patch.dict(os.environ, {"PI_CODING_AGENT_DIR": "~/.pi/agent"}):  # pi expands it too
+            self.assertEqual(self.check(), (None, None))
+        with mock.patch.dict(os.environ, {"PI_CODING_AGENT_DIR": self.state}):
+            self.assertIn("PI_CODING_AGENT_DIR", self.check()[0])
+
+    def test_a_fifo_does_not_block(self):
+        os.mkfifo(os.path.join(self.dir, "models.json"))
+        self.assertIn("not a regular file", self.check()[0])
 
     def test_good_files(self):
         for data in (GOOD, provider(**route("groq", "deepinfra/turbo")),

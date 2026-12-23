@@ -295,6 +295,11 @@ class SchemaV3(unittest.TestCase):
         g = load_obj(o)["guard"]
         self.assertEqual((g["model"], g["models"]), ("vendor/model-d", {"agy": "vendor/other"}))
 
+    def test_a_judge_with_no_guarded_lead_is_checked(self):  # `bw guard eval` can still run it
+        for key, change in (("guard.model", {"model": "vendor/j"}), ("guard.models.pi", {"models": {"pi": "vendor/j"}})):
+            o = v3(); o["guard"].update(change); o["model_limits"] = {"deny": ["vendor/j"]}
+            self.rejects(o, key, "model_limits.deny")
+
     def test_guard_models_default_empty(self):
         self.assertEqual(load_obj(v3())["guard"]["models"], {})
 

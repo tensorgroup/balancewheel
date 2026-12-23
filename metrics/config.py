@@ -453,7 +453,11 @@ def _check_limits(user, profiles, seats, leads, guard, triage, warnings):
     lead gets a warning instead: a bw update alone must not stop a working lead."""
     cfg = {"model_limits": user, "profiles": profiles}
 
-    def judged(names):
+    def judged(names, every=False):
+        if every:  # `bw guard eval` can run each of them, with no guarded lead
+            rows = [("guard.model", guard["model"])] + [(f"guard.models.{_k(rt)}", m) for rt, m in guard["models"].items()]
+            yield from ((key, "openrouter", m, []) for key, m in rows if m)
+            return
         for rt in {leads[n]["runtime"] for n in names if leads[n]["autonomy"] == "guard"}:
             key = f"guard.models.{_k(rt)}" if guard["models"].get(rt) else "guard.model"
             yield key, "openrouter", guard["models"].get(rt) or guard["model"], []
@@ -461,7 +465,7 @@ def _check_limits(user, profiles, seats, leads, guard, triage, warnings):
     def check(where, limits, seat_names, lead_names, triaged, hard):
         rows = [(f"seats.{_k(n)}", seats[n]["runtime"], seats[n]["model"], seats[n]["args"], True) for n in seat_names]
         rows += [(f"leads.{_k(n)}", leads[n]["runtime"], leads[n]["model"], leads[n]["args"], hard) for n in lead_names]
-        rows += [(*row, True) for row in judged(lead_names)]
+        rows += [(*row, True) for row in judged(lead_names, every=not where)]
         if triaged:
             rows.append(("triage.model", "openrouter", triage["model"], [], True))
         for key, runtime, model, args, stops in rows:

@@ -14,11 +14,14 @@ from .guard import guard_for
 from .paths import write_json_atomic
 
 FILE = "models.json"
+HOME_DIR = "~/.pi/agent"  # the one dir that bw's sandbox grants a pi lead (lead/runtimes.py)
+API = "openai-completions"  # pi sends openRouterRouting on this API only (pi 1.10.0, tested live 2026-12-22)
 PASTE = "pi-models.json"  # in the state dir: the JSON the user copies
 
 
 def agent_dir(env=None):
-    return (os.environ if env is None else env).get("PI_CODING_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
+    """The dir pi uses: it expands a `~` in the variable too."""
+    return os.path.expanduser((os.environ if env is None else env).get("PI_CODING_AGENT_DIR") or HOME_DIR)
 
 
 def _obj(x):
@@ -38,8 +41,13 @@ def weak(limit, folder):
     route = limits.routing(limit)
     if route is None:
         return None
+    if os.path.realpath(folder) != os.path.realpath(os.path.expanduser(HOME_DIR)):
+        return f"PI_CODING_AGENT_DIR is not {HOME_DIR}, the only one that bw's sandbox lets a pi lead read"
+    path = os.path.join(folder, FILE)
+    if os.path.exists(path) and not os.path.isfile(path):  # a FIFO would block the read
+        return "it is not a regular file"
     try:
-        with open(os.path.join(folder, FILE), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except FileNotFoundError:
         return "there is no such file"
@@ -49,6 +57,8 @@ def weak(limit, folder):
     allowed = set(route["only"])
     if "baseUrl" in provider:
         return "providers.openrouter.baseUrl sends the calls to another address"
+    if provider.get("api", API) != API:
+        return f"providers.openrouter.api is not {API}, and pi sends no host list on another one"
     if not _strict(_obj(provider.get("compat")).get("openRouterRouting"), allowed):
         return "providers.openrouter.compat.openRouterRouting.only is missing or names a host outside the limit"
     models = provider.get("models")
@@ -58,6 +68,8 @@ def weak(limit, folder):
         at = f"providers.openrouter.{where} for {name!r}"
         if "baseUrl" in row:
             return f"{at} has its own baseUrl"
+        if row.get("api", API) != API:
+            return f"{at} has an api other than {API}, and pi sends no host list on it"
         compat = _obj(row.get("compat"))
         if "openRouterRouting" in compat and not _strict(compat["openRouterRouting"], allowed):
             return f"{at} has its own openRouterRouting, which is weaker"

@@ -348,6 +348,9 @@ class _Run:
                                             reads=self.read_dirs)
         except ValueError as e:
             return self.refuse(f"sandbox: {safe(e)}", wt)
+        if not verify.limit_in_place(self.config, self.runtime, home):
+            cleanup()
+            return self.refuse("refused: models.json in the seat home no longer holds model_limits.hosts; run again", wt)
 
         cap_s = self.config["panel"]["deep_cap_min" if deep else "cap_min"] * 60
         start = self.now()

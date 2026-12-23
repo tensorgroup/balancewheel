@@ -23,7 +23,7 @@ CLAUDE_NAMES = {"default", "best", "opus", "sonnet", "haiku", "fable", "opusplan
 BARE = {"codex": (("gpt-", "openai"), ("codex-", "openai")), "claude-code": (("claude-", "anthropic"),),
         "agy": (("claude-", "anthropic"), ("gemini-", "google"), ("gpt-", "openai"))}
 # Args that pick another model, provider, or settings file than the config names.
-ARGS = {"pi": ("--model", "-m", "--models", "--provider"),
+ARGS = {"pi": ("--model", "-m", "--models", "--provider", "--agent-dir"),
         "codex": ("--model", "-m", "--profile", "-p", "--oss", "--local-provider"),
         "claude-code": ("--model", "--fallback-model", "--settings"),
         "agy": ("--model", "-model", "-m", "--gemini_dir", "-gemini_dir")}
@@ -69,12 +69,15 @@ def _denied(pattern, names):
 def refusal(limits, runtime, model):
     """Why the limits refuse this model (one line that names the key and the fix), or None."""
     m, who = canonical(runtime, model), maker(runtime, model)
-    names = [m, m.lstrip("~")] + ([f"{who}/{m}"] if who and "/" not in m else [])
+    raw = model.strip().lower()  # with its variant, so `*:free` and `vendor/m:free` match
+    if runtime == "pi" and raw.startswith("openrouter/"):
+        raw = raw[len("openrouter/"):]
+    names = [n for x in (m, raw) for n in [x, x.lstrip("~")] + ([f"{who}/{x}"] if who and "/" not in x else [])]
     for pattern in limits["deny"]:
         if _denied(pattern, names):
             return f"model_limits.deny refuses {m} ({pattern}); choose another model"
     limited = limits["makers"] != "any"
-    if (limited or limits["deny"]) and m.startswith(("openrouter/", "@preset/")):
+    if (limited or limits["deny"]) and (m.startswith("openrouter/") or "@preset/" in m):
         return (f"{m} is a router that picks a model itself, so model_limits cannot check it; "
                 "name one model")
     if runtime == "pi" and (limited or limits["hosts"] != "any") and not model.strip().lower().startswith("openrouter/"):
@@ -193,14 +196,14 @@ def pi_models(limits):
     return route and {"providers": {"openrouter": {"compat": {"openRouterRouting": route}}}}
 
 
-def is_pi_models(data):
-    """True for a models.json that holds a host limit and nothing else: bw wrote it."""
-    try:
-        only = data["providers"]["openrouter"]["compat"]["openRouterRouting"]["only"]
-    except (KeyError, TypeError):
-        return False
-    return isinstance(only, list) and data == {
-        "providers": {"openrouter": {"compat": {"openRouterRouting": {"only": only}}}}}
+def shown(config):
+    """The active limit in one line, for `bw seat list` and `bw start`; None when nothing is limited."""
+    lim = strictest(config)
+    if lim["hosts"] == lim["makers"] == "any" and not lim["deny"]:
+        return None
+    deny = f", deny {', '.join(lim['deny'])}" if lim["deny"] else ""
+    return f"model limits: hosts {lim['hosts']}, makers {lim['makers']}{deny}" + (
+        "" if explicit(config) else " (bw's default; set model_limits to change it)")
 
 
 def reach(profile, seats):

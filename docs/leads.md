@@ -984,12 +984,17 @@ What bw does with the limit:
 - **pi seats.** bw writes `models.json` in the seat home with the list of allowed hosts. All projects share the
   seat home, so the list is the strictest one of the user and all profiles.
 - **The judge and triage.** Each request names the allowed hosts of the active profile.
-- **pi leads.** A pi lead reads your own `models.json` (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`). bw checks the file
+- **pi leads.** A pi lead reads your own `models.json` in `~/.pi/agent`. bw's sandbox grants that dir only, so a
+  `PI_CODING_AGENT_DIR` that points to another dir does not hold the limit. bw checks the file
   before each launch and each attack, and does not write it. With `model_limits` in your config, a file that does
   not hold the limit stops the lead. Without the key, it is one warning. The line names a file with the JSON to merge.
 
+`bw seat list` and `bw start` show the active limit in one line.
+
 What is outside the limit:
 
+- OpenRouter's Claude models on pi. pi 1.10.0 calls them on another API and sends no host list. On 2026-12-22, every
+  host that OpenRouter listed for them was based in the US.
 - A codex, claude-code, or agy lead uses your own login and settings. bw checks the model id and the args. A
   provider override in the vendor's own settings is yours.
 - A model switch that you make inside a lead session.

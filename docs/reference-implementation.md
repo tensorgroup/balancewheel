@@ -240,7 +240,7 @@ warns that it is a custom id. `balancewheel.example.json` uses the dated id for 
 Invocation (from the target directory, `OPENROUTER_API_KEY` **exported**):
 
 ```
-pi -p --model openrouter/meta/muse-ember-1.1 --thinking medium \
+pi -p --model openrouter/meta/muse-ember-1.1-20261208 --thinking medium \
    --session-dir <seat-sessions> --session <seat-sessions>/<uuid>.jsonl \
    --no-extensions -e <guard.ts> --no-skills --no-prompt-templates --no-themes \
    --tools read,grep,find,ls,bash \

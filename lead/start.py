@@ -54,6 +54,8 @@ import termios
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from metrics import limits
+
 from . import bgchecks, handoff, selfupdate, startview
 from . import ccswitch, checks, inbox, instructions, orca, probes, proc, quota, registry, rotation, runner, taskworktree, turns, updates, verify as verifymod
 from .status import orca_checks
@@ -776,6 +778,8 @@ def start(config, state, path, run=proc.run, out=sys.stdout, now=None, dry_run=F
             + instruction_lines:
         (rep.bad if state_ == "warn" else rep.line)("Also", text)  # only a warning is a failure
     registry_line[0]("Also", registry_line[1])
+    if limits.shown(config):
+        rep.line("Also", limits.shown(config))
     for w in config.get("warnings", []):
         rep.line("Also", f"config warning: {w}")
     return launch() if launch else code  # the exec is last: nothing after it would run
