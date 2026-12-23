@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import secrets
+import signal
 import socketserver
 import sys
 import threading
@@ -38,6 +39,7 @@ def load_page():
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 32
+    interrupted = False  # Ctrl-C came (serve_until_interrupt)
     allow_reuse_address = False  # a port another listener holds is "in use", never a shared bind
 
     def __init__(self, port, views, page):
@@ -54,6 +56,24 @@ class _Server(ThreadingHTTPServer):
         on a machine with slow DNS (35 s on GitHub's Macs, 2026-12-23), and nothing here needs the name."""
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
+
+    def service_actions(self):  # serve_forever calls this at least every 0.5 s
+        if self.interrupted:
+            raise KeyboardInterrupt
+
+    def serve_until_interrupt(self):
+        """serve_forever until Ctrl-C, on the main thread. Python drops a KeyboardInterrupt that it raises inside
+        a weakref callback, and each request thread runs some: about 1 Ctrl-C in 300 right after a request got
+        lost. So the handler only sets a flag. A SIGINT that bw's parent ignores stays ignored."""
+        old = signal.getsignal(signal.SIGINT)
+        if old is signal.default_int_handler:
+            signal.signal(signal.SIGINT, lambda *_: setattr(self, "interrupted", True))
+        try:
+            self.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            signal.signal(signal.SIGINT, old)
 
     def exchange(self, offered):
         with self.token_lock:

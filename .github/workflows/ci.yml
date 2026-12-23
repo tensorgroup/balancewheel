@@ -18,11 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Not macos-latest: on 2026-12-22 and 2026-12-23 GitHub often had no machine for that label and
-        # cancelled the job after 15 minutes, while macos-15 started in seconds. Both are arm64.
-        os: [ubuntu-latest, macos-15]
-        # On macOS arm64, setup-python resolves 3.9 to the last arm64 build
-        # (3.9.13). That is enough for a syntax and stdlib check.
+        # An Intel Mac on purpose. GitHub is short of arm64 Macs (macos-latest, macos-15): on 2026-12-22 and
+        # 2026-12-23 it cancelled many of those jobs after 15 minutes without a machine. The Intel ones
+        # started in seconds.
+        os: [ubuntu-latest, macos-26-intel]
         python: ["3.9", "3.x"]
         # ubuntu-latest is Ubuntu 26.04, and actions/python-versions has no 3.9 build for it (the last
         # 3.9 builds are for 22.04 and 24.04), so setup-python fails there. Run 3.9 on 24.04 instead.

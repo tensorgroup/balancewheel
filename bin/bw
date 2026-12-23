@@ -310,9 +310,7 @@ def cmd_cockpit(a, config, state):
     else:
         print(f"bw: cockpit open at http://127.0.0.1:{port}/ (Ctrl-C stops)", flush=True)
     try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
+        srv.serve_until_interrupt()
     finally:
         srv.server_close()
     return 0

@@ -216,10 +216,12 @@ class Runner(RunnerCase):
         self.assertEqual(len(lost), 1)
 
     def test_return_logged_at_boundary(self):
-        quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 1.0)
+        quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 3600)
         p = self.start(env={"FAKE_MODE_b": "sleep"})
         self.assertTrue(wait_for(lambda: self.fake("b")))
-        time.sleep(1.3)  # pa's cap passes while b leads
+        # pa's cap passes while b leads. A short cap from the start could pass before bw starts on a busy machine.
+        quota.record_cap(str(self.state), "pa", time.time(), resets_at=time.time() + 0.2)
+        time.sleep(0.5)
         os.killpg(self.fake("b")["pgid"], signal.SIGTERM)
         self.assertEqual(p.wait(10), 0)
         out = p.stdout.read()

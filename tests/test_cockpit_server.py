@@ -1,4 +1,4 @@
-import contextlib, errno, http.client, io, json, os, re, signal, socket, struct, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, errno, http.client, io, json, os, re, signal, socket, struct, subprocess, sys, tempfile, threading, time, unittest, weakref
 from unittest import mock
 from pathlib import Path
 
@@ -329,6 +329,29 @@ class ServerHardening(unittest.TestCase):
             srv = server._Server(0, {}, "")
         self.addCleanup(srv.server_close)
         self.assertEqual((srv.server_name, srv.server_port), srv.server_address[:2])
+
+    def test_ctrl_c_inside_a_weakref_callback_still_stops_it(self):  # Python drops an exception raised there
+        class Thing:
+            pass
+        srv = server._Server(0, {}, "")
+        self.addCleanup(srv.server_close)
+        plain, calls = srv.service_actions, []
+
+        def interrupted_in_a_callback():
+            calls.append(1)
+            if len(calls) == 1:
+                thing = Thing()
+                keep = weakref.ref(thing, lambda _: signal.raise_signal(signal.SIGINT))
+                del thing
+                self.assertIsNone(keep())
+            elif len(calls) > 3:
+                raise AssertionError("the Ctrl-C got lost")
+            plain()
+        old = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, old)
+        with mock.patch.object(srv, "service_actions", interrupted_in_a_callback):
+            srv.serve_until_interrupt()
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
 
     def test_no_address_reuse_with_a_live_listener(self):
         self.assertFalse(server._Server.allow_reuse_address)
