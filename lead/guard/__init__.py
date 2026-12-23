@@ -45,12 +45,19 @@ def judge_model(config, runtime):
     return (g.get("models") or {}).get(runtime) or g.get("model")
 
 
+def judge_reasoning(config, runtime):
+    """`guard.reasonings[runtime]`, else `guard.reasoning`: judges of two makers can need different values."""
+    g = (config or {}).get("guard") or {}
+    return (g.get("reasonings") or {}).get(runtime) or g.get("reasoning") or "off"
+
+
 def guard_for(config, runtime, profile=None):
-    """The guard config with `model` resolved for one runtime, and `routing` from the model limits of the
+    """The guard config with `model` and `reasoning` resolved for one runtime, and `routing` from the model limits of the
     user and of `profile` (a copy). The one place that builds a judge's config: a JudgeRunner takes it whole.
     The eval has no profile, and it sends synthetic calls only."""
     g = dict((config or {}).get("guard") or {})
     g["model"] = judge_model(config, runtime)
+    g["reasoning"] = judge_reasoning(config, runtime)
     g.setdefault("key_env", "OPENROUTER_API_KEY")
     g["routing"] = limits.routing(limits.for_profile(config, profile))
     return g

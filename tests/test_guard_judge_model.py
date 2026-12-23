@@ -25,6 +25,14 @@ class JudgeModel(unittest.TestCase):
         self.assertEqual((g["model"], g["key_env"]), ("b/for-pi", "K"))
         self.assertEqual(CFG["guard"]["model"], "a/default")  # not mutated
 
+    def test_reasoning_for_each_runtime(self):
+        cfg = {"guard": {"model": "vendor/a", "reasoning": "minimal", "reasonings": {"pi": "off"}}}
+        self.assertEqual([guard_for(cfg, r)["reasoning"] for r in ("pi", "agy")], ["off", "minimal"])
+        self.assertEqual(guard_for({}, "pi")["reasoning"], "off")
+        for r in ("pi", "agy"):  # the gate counts evidence under the key the judge really runs with
+            self.assertEqual(gate.current_key(cfg, "p", r)[-1], gate.eval_key(cfg, r)["prompt_hash"])
+        self.assertNotEqual(gate.current_key(cfg, "p", "pi")[-1], gate.current_key(cfg, "p", "agy")[-1])
+
     def test_guard_for_carries_the_profiles_host_limit(self):
         cfg = {**CFG, "profiles": {"p": {"model_limits": {"hosts": "us"}}}}
         us, default = (limits.routing({**limits.DEFAULT, "hosts": h}) for h in ("us", "not-china"))

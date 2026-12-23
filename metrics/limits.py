@@ -5,7 +5,7 @@ sends one model id to many hosts. `routing` turns the host limit into OpenRouter
 OpenRouter enforces; it is a closed list, so a host that is not in metrics/model_origins.json gets no
 prompt. `refusal` checks a model id against the maker limit and the deny list.
 
-Limits here are dicts with `hosts`, `makers`, `allow`, and `deny` (metrics/config.py validates them).
+Limits here are dicts with `hosts`, `makers`, `allow`, `deny`, and `vendor_cli` (metrics/config.py validates them).
 Python 3.9+ standard library only.
 """
 import functools
@@ -13,10 +13,12 @@ import json
 import os
 import re
 
-DEFAULT = {"hosts": "not-china", "makers": "any", "allow": [], "deny": []}
+DEFAULT = {"hosts": "not-china", "makers": "any", "allow": [], "deny": [], "vendor_cli": False}
 STRICT = {"any": 0, "not-china": 1, "us": 2}  # a higher number is stricter
 LISTS = {"not-china": ("us", "other"), "us": ("us",)}  # the lists of the table that each limit accepts
 TABLE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "model_origins.json")
+# With `vendor_cli`, a model of one of these makers runs in its maker's own CLI only.
+VENDOR_CLI = {"anthropic": "claude-code", "google": "agy", "openai": "codex"}
 NO_HOST = "no host allowed by model_limits"
 # Vendor CLIs name their own models with no maker prefix. Any other bare id has no known maker.
 CLAUDE_NAMES = {"default", "best", "opus", "sonnet", "haiku", "fable", "opusplan"}
@@ -77,12 +79,18 @@ def refusal(limits, runtime, model):
         if _denied(pattern, names):
             return f"model_limits.deny refuses {m} ({pattern}); choose another model"
     limited = limits["makers"] != "any"
-    if (limited or limits["deny"]) and (m.startswith("openrouter/") or "@preset/" in m):
+    own = limits.get("vendor_cli")
+    if (limited or own or limits["deny"]) and (m.startswith("openrouter/") or "@preset/" in m):
         return (f"{m} is a router that picks a model itself, so model_limits cannot check it; "
                 "name one model")
-    if runtime == "pi" and (limited or limits["hosts"] != "any") and not model.strip().lower().startswith("openrouter/"):
-        return (f"model_limits.hosts and model_limits.makers hold on OpenRouter only; {m} must start with "
-                "openrouter/, or set both to any (needs schema_version 3)")
+    if runtime == "pi" and (limited or own or limits["hosts"] != "any") and not model.strip().lower().startswith("openrouter/"):
+        return (f"model_limits holds on OpenRouter only for pi; {m} must start with openrouter/, or set hosts "
+                "and makers to any and vendor_cli to false (needs schema_version 3)")
+    home = VENDOR_CLI.get(who) if own else None
+    if home and runtime != home:
+        where = "bw calls a judge or triage model on OpenRouter" if runtime == "openrouter" else f"this one runs in {runtime}"
+        return (f"model_limits.vendor_cli lets {m} run in {home} only, and {where}; "
+                f"{'choose a model of another maker' if runtime == 'openrouter' else f'use runtime {home}'}")
     if not limited or m in {canonical("openrouter", a) for a in limits["allow"]}:
         return None
     table, want = origins()["makers"], limits["makers"]
@@ -134,12 +142,13 @@ def merge(user, profile):
     """The user's limits made stricter by a profile's."""
     p = profile or {}
     out = {k: max(user[k], p.get(k, user[k]), key=STRICT.get) for k in ("hosts", "makers")}
+    out["vendor_cli"] = bool(user.get("vendor_cli") or p.get("vendor_cli"))
     return {**out, "allow": list(user["allow"]), "deny": user["deny"] + [d for d in p.get("deny", []) if d not in user["deny"]]}
 
 
 def _user(config):
     given = (config or {}).get("model_limits") or DEFAULT
-    return {k: given[k] for k in DEFAULT}
+    return {k: given.get(k, DEFAULT[k]) for k in DEFAULT}
 
 
 def for_profile(config, profile=None):
@@ -190,13 +199,13 @@ def check(limits, runtime, model, args=()):
     why = refusal(limits, runtime, model) if model else None
     if why:
         return "model", why
-    if limits["hosts"] == limits["makers"] == "any" and not limits["deny"]:
-        return None  # no limit is active
+    if not _active(limits):
+        return None
     arg = refused_arg(runtime, args)
     if arg is None:
         return None
     return "args", (f"{arg} can pick a model or provider that model_limits did not check; remove it, or set "
-                    "model_limits.hosts and model_limits.makers to any and deny to [] (needs schema_version 3)")
+                    "model_limits.hosts and model_limits.makers to any, vendor_cli to false, and deny to [] (needs schema_version 3)")
 
 
 def pi_models(limits):
@@ -205,13 +214,18 @@ def pi_models(limits):
     return route and {"providers": {"openrouter": {"compat": {"openRouterRouting": route}}}}
 
 
+def _active(limits):
+    return bool(limits["hosts"] != "any" or limits["makers"] != "any" or limits["deny"] or limits.get("vendor_cli"))
+
+
 def shown(config):
     """The active limit in one line, for `bw seat list` and `bw start`; None when nothing is limited."""
     lim = strictest(config)
-    if lim["hosts"] == lim["makers"] == "any" and not lim["deny"]:
+    if not _active(lim):
         return None
+    own = ", vendor models in their own CLI only" if lim["vendor_cli"] else ""
     deny = f", deny {', '.join(lim['deny'])}" if lim["deny"] else ""
-    return f"model limits: hosts {lim['hosts']}, makers {lim['makers']}{deny}" + (
+    return f"model limits: hosts {lim['hosts']}, makers {lim['makers']}{own}{deny}" + (
         "" if explicit(config) else " (bw's default; set model_limits to change it)")
 
 

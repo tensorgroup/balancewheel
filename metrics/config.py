@@ -33,7 +33,7 @@ V3_TOP_KEYS = {"guard", "triage", "improve", "inbox", "task_worktrees", "panel",
 CANVASES = {"terminal", "orca", "ghostty"}
 V3_LEAD_KEYS = {"autonomy"}
 V3_PROFILE_KEYS = {"protected_branches", "deploy_commands", "lead_share", "model_limits"}
-GUARD_KEYS = {"mode", "model", "models", "key_env", "on_judge_failure", "rules_on_native", "reasoning"}
+GUARD_KEYS = {"mode", "model", "models", "key_env", "on_judge_failure", "rules_on_native", "reasoning", "reasonings"}
 JUDGE_REASONING = {"off", "minimal"}  # minimal: for a judge model that refuses a request with reasoning off
 GUARD_MODES = {"shadow", "auto", "acting"}
 JUDGE_FAILURES = {"allow", "ask"}
@@ -422,7 +422,7 @@ def _validate_profiles(obj, leads, seats, version=2):
         _expect(_in(router, ROUTER_MODES), f"{kp}.router: must be one of {sorted(ROUTER_MODES)}")
         protected = _string_list(f"{kp}.protected_branches", pr.get("protected_branches", DEFAULT_PROTECTED_BRANCHES))
         deploy = _string_list(f"{kp}.deploy_commands", pr.get("deploy_commands", []))
-        limits = _validate_limits(f"{kp}.model_limits", pr["model_limits"], ("hosts", "makers", "deny")) if "model_limits" in pr else None
+        limits = _validate_limits(f"{kp}.model_limits", pr["model_limits"], ("hosts", "makers", "deny", "vendor_cli")) if "model_limits" in pr else None
         out[name] = {"model_limits": limits, "lead_order": order, "lead_share": share, "checkpoints": cps, "depth": depth, "router": router,
                      "protected_branches": protected, "deploy_commands": deploy}
     return out
@@ -439,6 +439,7 @@ def _validate_limits(kp, given, keys):
     for k in ("hosts", "makers"):
         if k in given:
             _expect(_in(given[k], limitsmod.STRICT), f"{kp}.{k}: must be one of {sorted(limitsmod.STRICT)}")
+    _expect(isinstance(given.get("vendor_cli", False), bool), f"{kp}.vendor_cli: must be true or false")
     for k in ("allow", "deny"):
         for m in _string_list(f"{kp}.{k}", given[k]) if k in given else ():
             _expect(not m.lower().startswith("openrouter/") or m.count("/") == 1,
@@ -485,6 +486,9 @@ def _check_limits(user, profiles, seats, leads, guard, triage, warnings):
             _expect(given is None or limitsmod.STRICT[given] >= limitsmod.STRICT[user[k]],
                     f"profiles.{_k(name)}.model_limits.{k}: {given} is looser than model_limits.{k} ({user[k]}); "
                     "a profile can only be stricter")
+        _expect((p.get("model_limits") or {}).get("vendor_cli", True) or not user["vendor_cli"],
+                f"profiles.{_k(name)}.model_limits.vendor_cli: false is looser than model_limits.vendor_cli (true); "
+                "a profile can only be stricter")
     check("", limitsmod.for_profile(cfg), [n for n, s in seats.items() if s["enabled"]], list(leads),
           any(m != "off" for m in triage["mode"].values()), user["explicit"])
     for name, p in profiles.items():
@@ -543,11 +547,18 @@ def _validate_guard(obj, profiles, leads, version):
     reasoning = given.get("reasoning", "off")
     _expect(version >= 3 or "reasoning" not in given, "guard.reasoning: needs schema_version 3")
     _expect(_in(reasoning, JUDGE_REASONING), f"guard.reasoning: must be one of {sorted(JUDGE_REASONING)}")
+    reasonings = given.get("reasonings", {})
+    _expect(version >= 3 or "reasonings" not in given, "guard.reasonings: needs schema_version 3")
+    _expect(isinstance(reasonings, dict), f"guard.reasonings: must be an object (runtime -> {sorted(JUDGE_REASONING)})")
+    for rt, r in reasonings.items():
+        judged = sorted(x for x, modes in SUPPORTED_AUTONOMY.items() if "guard" in modes)
+        _expect(_in(rt, judged), f"guard.reasonings.{_k(rt)}: not a runtime the guard judges; valid: {judged}")
+        _expect(_in(r, JUDGE_REASONING), f"guard.reasonings.{_k(rt)}: must be one of {sorted(JUDGE_REASONING)}")
     rules = given.get("rules_on_native", False)
     _expect(isinstance(rules, bool), "guard.rules_on_native: must be true or false")
     _expect(not rules, "guard.rules_on_native: not built yet")
     return {"mode": mode, "model": model, "models": dict(models), "key_env": key_env, "on_judge_failure": failure,
-            "rules_on_native": False, "reasoning": reasoning}
+            "rules_on_native": False, "reasoning": reasoning, "reasonings": dict(reasonings)}
 
 
 def _validate_triage(obj, profiles):

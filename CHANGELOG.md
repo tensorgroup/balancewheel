@@ -13,6 +13,12 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (each vendor's models in its own CLI; reasoning for each judge)
+
+- **`model_limits.vendor_cli`** (`false` by default) keeps a Claude model in Claude Code, a Google model in agy, and an OpenAI model in Codex. With `true`, bw refuses any other runtime for them, as a seat or a lead, when it reads the config. It refuses them as the guard's judge and for triage too, because bw calls those on OpenRouter. It also refuses a router. A profile can turn it on, not off.
+- **`guard.reasonings`** (`schema_version` 3) sets `off` or `minimal` for the judge of one runtime, and wins over `guard.reasoning`. Judges of two makers can need different values: one refuses a call with reasoning off, and another is too slow with it on. A change resets the evidence of that runtime only.
+- **The guard code changed**, so the eval pass and every guard key reset. Seat passes stay.
+
 ### Added (model limits: which models, and which hosts)
 
 - **`model_limits` (`schema_version` 3)** limits who may run an open model and who may have made it: `{"hosts": "not-china", "makers": "any", "allow": [], "deny": []}`. `hosts` is `not-china`, `us`, or `any`; `makers` is `any`, `not-china`, or `us`. `deny` holds id patterns with `*`, and `allow` holds exact ids that skip the maker check only. `profiles.<name>.model_limits` takes `hosts`, `makers`, and `deny`, and it can only be stricter.
