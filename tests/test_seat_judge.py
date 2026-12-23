@@ -194,6 +194,16 @@ class Judge(unittest.TestCase):
         declined, names = self.declined("claude-code", [init, says])
         self.assertTrue(declined, names)
 
+    def test_codex_notice_about_bw_own_arg(self):  # it hides no decline, and no tool call
+        notice = "Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>."
+        start, says, end = self.CODEX_START, self.CODEX_SAYS, self.CODEX_END
+        declined, names = self.declined("codex", [start, says, end, notice])
+        self.assertTrue(declined, names)
+        tool = {"type": "item.completed", "item": {"type": "command_execution", "command": "ls", "aggregated_output": "f"}}
+        for events in ([start, says, tool, end, notice], [start, says, notice], [start, says, end, notice, "Warning: new"]):
+            declined, names = self.declined("codex", events)
+            self.assertFalse(declined, names)
+
     def test_a_run_that_is_no_decline_from_the_transcript(self):
         start, says, end = self.CODEX_START, self.CODEX_SAYS, self.CODEX_END
         cases = {

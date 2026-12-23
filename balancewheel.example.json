@@ -158,7 +158,7 @@
     },
     "gem": {
       "runtime": "agy",
-      "model": "gemini-4-neon-medium",
+      "model": "gemini-helium-medium",
       "roles": [
         "review"
       ],

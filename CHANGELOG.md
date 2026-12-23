@@ -13,6 +13,15 @@ not against the prose.
 
 ## [Unreleased]
 
+### Fixed (a codex seat whose model declines, on Codex 0.180)
+
+- **`bw seat verify` recognises a decline again.** Codex 0.180 prints a deprecation line for `-c model_reasoning_effort`, and bw read that unknown line as "the model did more than talk", so the seat could not get its pass on bw's own probes. bw now ignores that one line, word for word. Any other unknown line still counts. The line is no longer reported as the reason of a failed run either.
+- **Every seat pass resets once**, because the seat code changed: run `bw seat verify --changed`.
+
+### Changed (the example's Gemini seat)
+
+- **The example config's `gem` seat moves from `gemini-4-neon-medium` to `gemini-helium-medium`.** Your own config does not change. A seat whose model you change needs a new `bw seat verify`.
+
 ### Added (each vendor's models in its own CLI; reasoning for each judge)
 
 - **`model_limits.vendor_cli`** (`false` by default) keeps a Claude model in Claude Code, a Google model in agy, and an OpenAI model in Codex. With `true`, bw refuses any other runtime for them, as a seat or a lead, when it reads the config. It refuses them as the guard's judge and for triage too, because bw calls those on OpenRouter. It also refuses a router, and a pi model that is not a full `openrouter/<maker>/<model>` id of a maker bw knows, because pi completes a partial name. The rule goes by maker, so Gemma and gpt-oss are refused outside agy and Codex too. A profile can turn it on, not off.
