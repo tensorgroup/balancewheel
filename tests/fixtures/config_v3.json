@@ -10,12 +10,12 @@
     "lead-cc": {"runtime": "claude-code", "model": "vendor/model-a", "plan": "plan-a"},
     "lead-cx": {"runtime": "codex", "model": "vendor/model-b", "plan": "plan-b"},
     "lead-agy": {"runtime": "agy", "model": "vendor/model-d", "plan": "plan-c"},
-    "lead-pi": {"runtime": "pi", "model": "router/vendor/model-c", "plan": "metered"},
+    "lead-pi": {"runtime": "pi", "model": "openrouter/vendor/model-c", "plan": "metered"},
     "lead-bypass": {"runtime": "claude-code", "model": "vendor/model-a", "plan": "plan-a", "autonomy": "bypass"}
   },
   "seats": {
     "alpha": {"runtime": "codex", "model": "vendor/model-b", "roles": ["review"], "plan": "plan-b"},
-    "beta": {"runtime": "pi", "model": "router/vendor/model-c", "roles": ["review"], "plan": "metered"}
+    "beta": {"runtime": "pi", "model": "openrouter/vendor/model-c", "roles": ["review"], "plan": "metered"}
   },
   "profiles": {
     "careful": {

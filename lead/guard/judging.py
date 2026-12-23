@@ -86,12 +86,13 @@ def _skipped(reason):
 
 class JudgeRunner:
     def __init__(self, cfg, worktree, home, run=None, clock=time.monotonic, notice=None):
-        self.cfg = {"model": cfg.get("model"), "key_env": cfg.get("key_env")}
+        # `routing` stays absent when the caller gave none: the judge then uses the default host limit
+        self.cfg = {"model": None, "key_env": None, **{k: cfg[k] for k in ("model", "key_env", "routing", "reasoning") if k in cfg}}
         self.worktree, self.home = worktree, home
         self.run = run  # None: proc.run, looked up at call time so a patch of it applies
         self.clock = clock
         self.notice = notice  # the broker sets its own wrapper here
-        self.prompt_hash = judge.prompt_hash() if self.cfg["model"] else None
+        self.prompt_hash = judge.prompt_hash(self.cfg.get("reasoning")) if self.cfg["model"] else None
         self.argv = [sys.executable, "-I", JUDGE_PY]
         self._lock = threading.Lock()
         self._cache = {}

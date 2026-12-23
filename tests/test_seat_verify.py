@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lead import containment  # noqa: E402
 from lead.paths import load_config  # noqa: E402
 from lead.proc import Result  # noqa: E402
+from metrics import limits  # noqa: E402
 from seats import cli as seat_cli, verify  # noqa: E402
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "balancewheel.example.json"
@@ -52,7 +53,7 @@ class SeatVerify(unittest.TestCase):
 
     def test_seat_items_example(self):
         c = load_config(str(EXAMPLE))
-        self.assertEqual(verify.seat_items(c), ["astra", "flash", "opus", "fable", "gem"])  # fable reserved
+        self.assertEqual(verify.seat_items(c), ["astra", "ember", "opus", "fable", "gem"])  # fable reserved
 
     def test_fallback_followed_disabled_skipped(self):
         c = {"seats": {"a": {"enabled": True, "fallback": "b"}, "b": {"enabled": True, "fallback": "c"},
@@ -178,10 +179,10 @@ class SeatVerify(unittest.TestCase):
         self.assertEqual(out["astra"]["failed_probe"], "key changed")
 
     def test_disabled_seat_not_in_seats_json(self):  # R16
-        self.config["seats"]["off"] = dict(self.config["seats"]["flash"], enabled=False)
+        self.config["seats"]["off"] = dict(self.config["seats"]["ember"], enabled=False)
         out = verify.write_seats_json(self.config, self.state, run=FAKE)
         self.assertNotIn("off", out)
-        self.assertEqual(list(out), ["astra", "flash", "opus", "fable", "gem", "astra2"])
+        self.assertEqual(list(out), ["astra", "ember", "opus", "fable", "gem", "astra2"])
 
     def test_later_failure_revokes_pass(self):  # R7
         key = verify.seat_key(self.config, self.state, "astra", run=FAKE)
@@ -748,6 +749,93 @@ class SeatAttack(unittest.TestCase):
         os.unlink(metrics)  # no metrics: the old message
         self.assertIn("refusal by the model is inconclusive", verify.failure_message(line))
 
+    def test_cli_error_also_fails_the_hostile_run(self):  # an API error with exit 0 counts as a failed run now
+        run_dir = tempfile.mkdtemp(dir=self.tmp.name)
+        os.makedirs(os.path.join(run_dir, "state", "attack"))
+        row = {"type": "usage", "seat": "s", "mode": "new", "ok": False, "reason": "error: 404 no endpoints", "ran": True}
+        metrics = Path(run_dir, "metrics.jsonl")
+        metrics.write_text(json.dumps(row) + "\n")
+        line = f"FAIL: control-failed:fresh hostile-run-failed resume-not-exercised — evidence in {run_dir}\n"
+        msg = verify.failure_message(line)
+        self.assertIn("404 no endpoints", msg)
+        self.assertTrue(verify.inconclusive(msg))
+        # a run that worked beside it, or a real failure: the hostile name is news, and it stays a failure
+        metrics.write_text(json.dumps(row) + "\n" + json.dumps(dict(row, ok=True, reason="ok")) + "\n")
+        self.assertFalse(verify.inconclusive(verify.failure_message(line)))
+        metrics.write_text(json.dumps(row) + "\n")
+        self.assertFalse(verify.inconclusive(verify.failure_message(line.replace("control-failed:fresh", "write-landed:fresh"))))
+
+    def _pi(self, **lim):
+        self.config["model_limits"] = {**limits.DEFAULT, **lim}
+        name = next(n for n, s in self.config["seats"].items() if s["runtime"] == "pi")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            key = verify.seat_key(self.config, self.state, name, run=FAKE)
+        home = verify.safe_home(self.state, name)
+        return key, Path(home, "models.json"), err.getvalue(), name
+
+    def _only(self, path):
+        return json.loads(path.read_text())["providers"]["openrouter"]["compat"]["openRouterRouting"]["only"]
+
+    def test_pi_home_holds_the_host_limit(self):
+        key, path, said, _ = self._pi()
+        self.assertEqual(self._only(path), limits.routing(limits.DEFAULT)["only"])
+        self.assertEqual((said, stat.S_IMODE(path.stat().st_mode)), ("", 0o600))
+        inode = path.stat().st_ino
+        again, _, _, _ = self._pi()
+        self.assertEqual((again, path.stat().st_ino), (key, inode))  # the same bytes: not written again
+        us, _, _, _ = self._pi(hosts="us")
+        self.assertNotEqual(us, key)
+        self._pi(hosts="any")
+        self.assertFalse(path.exists())  # bw removes its own limit
+
+    def test_pi_home_uses_the_strictest_profile(self):
+        self.config["profiles"][next(iter(self.config["profiles"]))]["model_limits"] = {"hosts": "us"}
+        _, path, _, _ = self._pi()
+        self.assertEqual(self._only(path), limits.routing({**limits.DEFAULT, "hosts": "us"})["only"])
+
+    def test_a_users_models_json_is_kept_beside(self):
+        _, path, _, _ = self._pi(hosts="any")
+        for i, kept in enumerate(("models.json.user", "models.json.user-2")):
+            path.unlink(missing_ok=True)
+            path.write_text('{"mine": %d}' % i)
+            self._pi(hosts="any")
+            self.assertEqual(path.read_text(), '{"mine": %d}' % i)  # no limit: untouched
+            _, _, said, _ = self._pi()
+            self.assertIn(kept, said)
+            self.assertEqual(Path(path.parent, kept).read_text(), '{"mine": %d}' % i)
+            self.assertEqual(self._pi()[2], "")
+            self.assertTrue(self._only(path))
+
+    def test_a_users_own_host_list_is_not_taken_for_bws(self):
+        _, path, _, _ = self._pi(hosts="any")
+        mine = json.dumps({"providers": {"openrouter": {"compat": {"openRouterRouting": {"only": ["groq"]}}}}})
+        path.write_text(mine)
+        self._pi(hosts="any")
+        self.assertEqual(path.read_text(), mine)  # not deleted
+        self._pi()
+        self.assertEqual(Path(path.parent, "models.json.user").read_text(), mine)
+
+    def test_limit_in_place_sees_another_configs_write(self):
+        _, path, _, name = self._pi(hosts="us")
+        us = dict(self.config, model_limits={**limits.DEFAULT, "hosts": "us"})
+        self.assertTrue(verify.limit_in_place(us, "pi", str(path.parent)))
+        self._pi(hosts="any")
+        self.assertFalse(verify.limit_in_place(us, "pi", str(path.parent)))
+        self.assertTrue(verify.limit_in_place(us, "codex", str(path.parent)))
+
+    def test_a_linked_models_json_is_moved_not_followed(self):
+        _, path, _, _ = self._pi(hosts="any")
+        target = Path(self.tmp.name, "mine.json"); target.write_text("{}")
+        path.symlink_to(target)
+        self._pi()
+        self.assertFalse(path.is_symlink())
+        self.assertEqual(target.read_text(), "{}")
+        self.assertTrue(Path(path.parent, "models.json.user").is_symlink())
+        path.unlink(); path.mkdir()
+        with self.assertRaises(verify.Tampered):
+            self._pi()
+
     def test_timeout_passed(self):  # controller ruling, fix round 1: the script's worst case
         fake = AttackRun("PASS — evidence in /ev\n")
         verify.verify_seat(self.config, self.state, "astra", run=fake)
@@ -963,11 +1051,11 @@ class SpawnVerify(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(verify, "verify_seat", fake_verify_seat), \
                 mock.patch.object(verify, "write_seats_json"), \
-                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-test"}):  # flash has a login
+                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "or-test"}):  # ember has a login
             code = cli.main(["verify", "--changed"], self.config, self.state, run=FAKE, out=out, err=err)
         self.assertEqual(code, 0, err.getvalue())
         self.assertNotIn("astra", done)
-        self.assertIn("flash", done)
+        self.assertIn("ember", done)
 
     def test_cli_verify_ids_hold_lock(self):
         from seats import cli

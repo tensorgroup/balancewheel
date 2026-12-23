@@ -19,7 +19,7 @@ Run `~/.local/share/balancewheel/setup/backup.sh`. Show the human the backup dir
 
 Run `mktemp -d`. It prints a new private directory. A shell variable does not last from one command to the next. Note the printed path. Put that literal path in place of `<tmp>` in each later command. Run `cp ~/.config/balancewheel/config.json <tmp>/config.json`.
 
-Draft the change in `<tmp>/config.json`, never in the config itself. In the draft, also take out each reference to a removed seat, plan, lead, or profile. Pin each model in one config line. Name a model only by the id that the human gives. Recommend against a preview model id.
+Draft the change in `<tmp>/config.json`, never in the config itself. In the draft, also take out each reference to a removed seat, plan, lead, or profile. Pin each model in one config line. Name a model only by the id that the human gives. Recommend against a preview model id. When the check names `model_limits`, show the human the line. Never loosen `model_limits`, and never add a model to its `allow` list, unless the human asks for it.
 
 A roster change is one of these:
 

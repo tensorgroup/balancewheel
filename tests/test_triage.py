@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from lead import triage  # noqa: E402
+from metrics import limits  # noqa: E402
 
 GOOD = {"strong_case": 0.9, "only_person_knows": 0.2, "outward_or_irreversible": 0.05, "high_stakes": 0.02}
 ASK = "Name it parse_row or parseRow?\nRecommendation: parse_row, the module uses snake_case."
@@ -76,7 +77,9 @@ class Judge(unittest.TestCase):
         self.assertEqual(seen["key"], "secret")
         self.assertEqual(seen["body"]["model"], "m")
         self.assertEqual(sorted(seen["body"]["questions"]), sorted(GOOD))
-        self.assertEqual(seen["body"]["provider"], {"zdr": True})
+        self.assertEqual(seen["body"]["provider"], limits.provider({}))  # no routing given: the default limit
+        triage.judge(ASK, cfg(routing={"only": ["h"]}), post=post, env={"K": "secret"})
+        self.assertEqual(seen["body"]["provider"], {"zdr": True, "only": ["h"]})
         self.assertNotIn("a@b.co", json.dumps(seen["body"]))
 
     def test_prefiltered_text_makes_no_request(self):
@@ -95,6 +98,12 @@ class Judge(unittest.TestCase):
             raise urllib.error.URLError("https://x?key=SECRET")
         v = triage.judge(ASK, cfg(), post=post, env={"K": "SECRET"})
         self.assertEqual(v, {"verdict": "ask", "reason": "URLError", "failed": True})
+
+    def test_404_under_a_host_limit_is_named(self):
+        def post(*a):
+            raise urllib.error.HTTPError("https://x", 404, "x", {}, None)
+        self.assertEqual(triage.judge(ASK, cfg(), post=post, env={"K": "s"})["reason"], limits.NO_HOST)
+        self.assertEqual(triage.judge(ASK, cfg(routing=None), post=post, env={"K": "s"})["reason"], "HTTPError")
 
     def test_a_reply_without_all_four_scores_asks(self):
         for bad in ({"answers": {}}, {"answers": None}, {}, reply({**GOOD, "high_stakes": "low"}), reply({**GOOD, "high_stakes": 2}),

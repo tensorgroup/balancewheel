@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-22 (latest): bw no longer supports the Kimi Code runtime; its lead, seat, guard, and login text is gone
+*Updated 2026-12-22 (last): `model_limits` ("Limiting models and hosts") and `guard.reasoning` ("The judge, in shadow").
+Updated 2026-12-22 (earlier): bw no longer supports the Kimi Code runtime; its lead, seat, guard, and login text is gone
 ([the CHANGELOG](../CHANGELOG.md) has the upgrade steps, [the stack](stack.md) the reason). Updated 2026-12-22: `lead_share`, leads that take turns ("Sharing the lead evenly"). Also 2026-12-22: a seat whose model declines the attack test ("Seats" in the first-run steps). Updated 2026-12-06: learned rules, part 2 ("Learned rules: rule shadow"): `bw guard review` suggests
 rules, `bw guard learned` lists them, `bw guard forget`. Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
 show open panels ("bw status"). Updated 2026-12-05
@@ -268,6 +269,9 @@ lists the dirs (`"reads"`, the home as `~`).
     The key comes from the variable that `guard.key_env` names (default `OPENROUTER_API_KEY`).
     The lead gets its `allow` at once; the judge runs after the reply, and its verdict goes into
     `guard.jsonl`. This sends gray calls to OpenRouter, redacted and with zero data retention.
+    The request names the hosts that `model_limits` allows; when none of them serves the model, the
+    reason is `no host allowed by model_limits`. Some models refuse a request with reasoning off: set
+    `guard.reasoning` (schema 3) to `minimal` for one of them. A change of it starts the evidence again.
     After 3 judge failures in a row, bw stops calling the judge for 5 minutes and writes one
     `guard-judge-down` notice to `bw inbox`. Every judge failure or skip records the rules' own
     decision. `guard.on_judge_failure` is deprecated: it is still accepted and changes nothing.
@@ -947,6 +951,55 @@ their places in `lead_order`, so `agy-claude` above starts only when none of the
 - An even share counts the times bw chose a lead, not tokens or hours. A failed launch counts.
 
 Without `lead_share`, nothing changes.
+
+## Limiting models and hosts
+
+An open model has a maker (the company that made it) and a host (the company that runs it). OpenRouter
+sends one model id to many hosts. `model_limits` (`schema_version` 3) limits both:
+
+    "model_limits": {"hosts": "not-china", "makers": "any", "allow": [], "deny": []}
+
+| Key | Values | What it does |
+|---|---|---|
+| `hosts` | `not-china` (default), `us`, `any` | which hosts may run a model on OpenRouter |
+| `makers` | `any` (default), `not-china`, `us` | which companies may have made a model |
+| `deny` | id patterns, for example `vendor/*` | refuses these models; it wins over `allow` |
+| `allow` | exact ids | skips the maker check for a model bw does not know. It does not skip the host limit |
+
+The default holds with no key in the config, and for schema 1 and 2. For US-made models on US hosts, set
+both to `us`. For no limit, set `hosts` to `any`.
+
+A profile can be stricter than the user: `profiles.<name>.model_limits` takes `hosts`, `makers`, and `deny`.
+A looser value is a config error, and the `deny` lists add together.
+
+bw reads the countries from `metrics/model_origins.json`: the country of the parent company, not of
+the data centre. A host that is not in the table gets no prompt. A maker that is not in the table is refused when
+`makers` is set.
+
+What bw does with the limit:
+
+- **Config.** Each enabled seat, lead, judge, and triage model is checked when bw reads the config. A pi model must
+  start with `openrouter/`, because the limit holds on OpenRouter only. An arg that picks another model, provider, or
+  settings file is refused. With no `model_limits` in your config, a lead gets a warning and not an error.
+- **pi seats.** bw writes `models.json` in the seat home with the list of allowed hosts. All projects share the
+  seat home, so the list is the strictest one of the user and all profiles.
+- **OpenRouter's Claude models on pi.** pi 1.10.0 calls them on another API and sends no host list. With `model_limits`
+  in your config, bw refuses such a seat or lead; use the claude-code runtime. Without the key, it is one warning.
+- **The judge and triage.** Each request names the allowed hosts of the active profile.
+- **pi leads.** A pi lead reads your own `models.json` in `~/.pi/agent`. bw's sandbox grants that dir only, so a
+  `PI_CODING_AGENT_DIR` that points to another dir does not hold the limit. bw checks the file
+  before each launch and each attack, and does not write it. With `model_limits` in your config, a file that does
+  not hold the limit stops the lead. Without the key, it is one warning. The line names a file with the JSON to merge.
+
+`bw seat list` and `bw start` show the active limit in one line.
+
+What is outside the limit:
+
+- An extension that you add to a pi seat or lead with `-e`. It is your own code, and bw does not read it.
+- A codex, claude-code, or agy lead uses your own login and settings. bw checks the model id and the args. A
+  provider override in the vendor's own settings is yours.
+- A model switch that you make inside a lead session.
+- Your own wrappers under `local.seats`. bw reads their numbers and does not run them.
 
 ## Where a lead works
 

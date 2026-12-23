@@ -199,7 +199,7 @@ class SchemaV3(unittest.TestCase):
     def test_guard_resolved(self):
         g = cfg.load_config(str(V3))["guard"]
         self.assertEqual(g, {"mode": {"careful": "auto", "quick": "auto"}, "model": "vendor/judge-model", "models": {},
-                             "key_env": "OPENROUTER_API_KEY", "on_judge_failure": "allow", "rules_on_native": False})
+                             "key_env": "OPENROUTER_API_KEY", "on_judge_failure": "allow", "reasoning": "off", "rules_on_native": False})
 
     def test_guard_defaults_when_absent(self):
         for path in (V2,):
@@ -294,6 +294,18 @@ class SchemaV3(unittest.TestCase):
         o = v3(); o["guard"]["model"] = "vendor/model-d"; o["guard"]["models"] = {"agy": "vendor/other"}
         g = load_obj(o)["guard"]
         self.assertEqual((g["model"], g["models"]), ("vendor/model-d", {"agy": "vendor/other"}))
+
+    def test_a_judge_with_no_guarded_lead_is_checked(self):  # `bw guard eval` can still run it
+        for key, change in (("guard.model", {"model": "vendor/j"}), ("guard.models.pi", {"models": {"pi": "vendor/j"}})):
+            o = v3(); o["guard"].update(change); o["model_limits"] = {"deny": ["vendor/j"]}
+            self.rejects(o, key, "model_limits.deny")
+
+    def test_claude_on_a_pi_seat(self):  # pi sends no host list with it
+        o = v3(); name = next(n for n, s in o["seats"].items() if s["runtime"] == "pi")
+        o["seats"][name]["model"] = "openrouter/anthropic/claude-x"; o.pop("model_limits", None)
+        self.assertTrue(any("no host list" in w for w in load_obj(o)["warnings"]))
+        o["model_limits"] = {"hosts": "us"}
+        self.rejects(o, f"seats.{name}.model", "no host list")
 
     def test_guard_models_default_empty(self):
         self.assertEqual(load_obj(v3())["guard"]["models"], {})
@@ -595,6 +607,98 @@ class Triage(unittest.TestCase):
             with self.assertRaises(cfg.ConfigError) as c:
                 self.load(bad)
             self.assertIn(needle, str(c.exception))
+
+
+class ModelLimits(unittest.TestCase):
+    US = {"makers": "us"}
+
+    def cfg(self, **top):
+        o = v3()
+        for i, s in enumerate(o["seats"].values()):  # makers the table knows
+            s["model"] = ("gpt-x", "openrouter/meta/model-c")[i]
+        for name, m in (("lead-cc", "opus"), ("lead-bypass", "opus"), ("lead-cx", "gpt-x"), ("lead-agy", "gemini-x"),
+                        ("lead-pi", "openrouter/meta/model-c")):
+            o["leads"][name]["model"] = m
+        o["guard"]["model"] = "google/judge"
+        o.update(top)
+        return o
+
+    def rejects(self, o, *words):
+        with self.assertRaises(cfg.ConfigError) as e:
+            load_obj(o)
+        self.assertNotIn("\n", str(e.exception))
+        for w in words:
+            self.assertIn(w, str(e.exception))
+
+    def test_absent_is_the_default(self):
+        for o in (v3(), v2()):
+            self.assertEqual(load_obj(o)["model_limits"],
+                             {"hosts": "not-china", "makers": "any", "allow": [], "deny": [], "explicit": False})
+        got = load_obj(self.cfg(model_limits={"hosts": "us", "makers": "us"}))
+        self.assertEqual((got["model_limits"]["hosts"], got["model_limits"]["explicit"]), ("us", True))
+
+    def test_shape(self):
+        for bad, word in (({"x": 1}, "model_limits.x"), ({"hosts": "eu"}, "model_limits.hosts"), ([], "must be an object"),
+                          ({"makers": ["us"]}, "model_limits.makers"), ({"deny": "x"}, "model_limits.deny"),
+                          ({"deny": ["openrouter/deepseek/*"]}, "without the leading openrouter/"),
+                          ({"allow": ["x/*"]}, "exact model ids")):
+            self.rejects(self.cfg(model_limits=bad), word)
+        o = v2(); o["model_limits"] = {}
+        self.rejects(o, "schema_version 3")
+
+    def test_each_place_a_model_is_named(self):
+        cn = "openrouter/qwen/q"
+        for change, key in ((lambda o: o["seats"]["beta"].update(model=cn), "seats.beta.model"),
+                            (lambda o: o["leads"]["lead-pi"].update(model=cn), "leads.lead-pi.model"),
+                            (lambda o: o["guard"].update(model="qwen/q"), "guard.model"),
+                            (lambda o: o["guard"].update(models={"pi": "qwen/q"}), "guard.models.pi"),
+                            (lambda o: o.update(triage={"mode": {"quick": "shadow"}, "model": "qwen/q"}), "triage.model")):
+            o = self.cfg(model_limits=self.US); change(o)
+            self.rejects(o, key, "model_limits.makers")
+            o = self.cfg(); change(o)
+            load_obj(o)  # the default limits hosts, not makers
+        o = self.cfg(model_limits=self.US)
+        o["seats"]["beta"].update(model=cn, enabled=False)
+        load_obj(o)
+
+    def test_args(self):
+        o = self.cfg(); o["seats"]["beta"]["args"] = ["--provider", "x"]
+        self.rejects(o, "seats.beta.args", "--provider")
+        o["model_limits"] = {"hosts": "any"}
+        load_obj(o)
+        o["model_limits"] = {"hosts": "any", "deny": ["x/*"]}
+        self.rejects(o, "seats.beta.args")
+
+    def test_a_lead_only_warns_until_the_user_sets_a_limit(self):
+        o = self.cfg(); o["leads"]["lead-cc"]["args"] = ["--settings", "f"]
+        self.assertTrue(any("leads.lead-cc.args" in w for w in load_obj(o)["warnings"]))
+        o["model_limits"] = {}
+        self.rejects(o, "leads.lead-cc.args")
+
+    def test_a_profile_is_only_stricter(self):
+        o = self.cfg(model_limits={"hosts": "us"}); o["profiles"]["careful"]["model_limits"] = {"hosts": "not-china"}
+        self.rejects(o, "profiles.careful.model_limits.hosts", "looser")
+        o["profiles"]["careful"]["model_limits"] = {"allow": ["a/b"]}
+        self.rejects(o, "profiles.careful.model_limits.allow", "stricter")
+
+    def test_a_profile_checks_what_it_can_run(self):
+        def strict(change):
+            o = self.cfg(); o["profiles"]["careful"]["model_limits"] = {"makers": "us"}; change(o)
+            return o
+        cn = {"runtime": "pi", "model": "openrouter/qwen/q", "roles": ["review"], "plan": "metered"}
+        load_obj(strict(lambda o: o["seats"].update(free=cn)))  # no path from the profile to it
+        self.rejects(strict(lambda o: o["seats"].update(res=dict(cn, tier="reserved"))), "profile careful", "seats.res")
+
+        def via_fallback(o):
+            o["seats"]["free"] = cn; o["seats"]["alpha"]["fallback"] = "free"
+        self.rejects(strict(via_fallback), "profile careful", "seats.free")
+        load_obj(strict(lambda o: o["leads"]["lead-pi"].update(model="openrouter/qwen/q")))  # quick's lead, not careful's
+
+    def test_judge_reasoning(self):
+        o = self.cfg(); o["guard"]["reasoning"] = "minimal"
+        self.assertEqual(load_obj(o)["guard"]["reasoning"], "minimal")
+        o["guard"]["reasoning"] = "high"
+        self.rejects(o, "guard.reasoning")
 
 
 class LocalSection(unittest.TestCase):

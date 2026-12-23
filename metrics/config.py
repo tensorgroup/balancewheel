@@ -9,6 +9,11 @@ import os
 import re
 from pathlib import Path
 
+if __package__:  # `metrics.config`; every other caller has metrics/ on sys.path
+    from . import limits as limitsmod
+else:
+    import limits as limitsmod
+
 RUNTIMES = {"claude-code", "codex", "pi", "agy"}
 # Runtimes an older bw supported, by the name the user knows: a config that still names one gets a line that
 # says so (_expect_runtime), not a list of the valid names.
@@ -24,11 +29,12 @@ TASK_WORKTREE_DISPOSABLE = (
     "node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/",
     ".ruff_cache/", "dist/", "build/", "target/", ".next/", ".DS_Store")
 V3_TOP_KEYS = {"guard", "triage", "improve", "inbox", "task_worktrees", "panel", "canvas", "claude_pane", "local",
-               "instructions"}
+               "instructions", "model_limits"}
 CANVASES = {"terminal", "orca", "ghostty"}
 V3_LEAD_KEYS = {"autonomy"}
-V3_PROFILE_KEYS = {"protected_branches", "deploy_commands", "lead_share"}
-GUARD_KEYS = {"mode", "model", "models", "key_env", "on_judge_failure", "rules_on_native"}
+V3_PROFILE_KEYS = {"protected_branches", "deploy_commands", "lead_share", "model_limits"}
+GUARD_KEYS = {"mode", "model", "models", "key_env", "on_judge_failure", "rules_on_native", "reasoning"}
+JUDGE_REASONING = {"off", "minimal"}  # minimal: for a judge model that refuses a request with reasoning off
 GUARD_MODES = {"shadow", "auto", "acting"}
 JUDGE_FAILURES = {"allow", "ask"}
 INBOX_DEFAULTS = {"stale_hours": 24}  # `bw inbox` marks an open ask older than this "maybe stale"; 0: never
@@ -416,15 +422,75 @@ def _validate_profiles(obj, leads, seats, version=2):
         _expect(_in(router, ROUTER_MODES), f"{kp}.router: must be one of {sorted(ROUTER_MODES)}")
         protected = _string_list(f"{kp}.protected_branches", pr.get("protected_branches", DEFAULT_PROTECTED_BRANCHES))
         deploy = _string_list(f"{kp}.deploy_commands", pr.get("deploy_commands", []))
-        out[name] = {"lead_order": order, "lead_share": share, "checkpoints": cps, "depth": depth, "router": router,
+        limits = _validate_limits(f"{kp}.model_limits", pr["model_limits"], ("hosts", "makers", "deny")) if "model_limits" in pr else None
+        out[name] = {"model_limits": limits, "lead_order": order, "lead_share": share, "checkpoints": cps, "depth": depth, "router": router,
                      "protected_branches": protected, "deploy_commands": deploy}
     return out
 
 
-def _bare_model(m):
-    """A model id without a `:variant` suffix on its last part (pi's thinking level, OpenRouter's `:free`)."""
-    head, _, last = m.strip().lower().rpartition("/")
-    return (head + "/" if head else "") + last.split(":", 1)[0]
+def _validate_limits(kp, given, keys):
+    """The keys the user gave, checked."""
+    _expect(isinstance(given, dict), f"{kp}: must be an object")
+    bad = sorted(set(given) - set(keys))
+    if bad:
+        why = (" (a profile can only make a limit stricter; put allow in the top-level model_limits)"
+               if bad[0] == "allow" else "")
+        raise ConfigError(f"{kp}.{_k(bad[0])}: unknown key{why}")
+    for k in ("hosts", "makers"):
+        if k in given:
+            _expect(_in(given[k], limitsmod.STRICT), f"{kp}.{k}: must be one of {sorted(limitsmod.STRICT)}")
+    for k in ("allow", "deny"):
+        for m in _string_list(f"{kp}.{k}", given[k]) if k in given else ():
+            _expect(not m.lower().startswith("openrouter/") or m.count("/") == 1,
+                    f"{kp}.{k}: write a model id without the leading openrouter/")
+            _expect(k == "deny" or "*" not in m, f"{kp}.allow: names exact model ids, with no *")
+    return dict(given)
+
+
+def _check_limits(user, profiles, seats, leads, guard, triage, warnings):
+    """Refuse each model the limits forbid: every enabled seat, lead, judge, and triage model against the
+    user's limits, and those a profile can run against that profile's. With no `model_limits` anywhere, a
+    lead gets a warning instead: a bw update alone must not stop a working lead."""
+    cfg = {"model_limits": user, "profiles": profiles}
+
+    def judged(names, every=False):
+        if every:  # `bw guard eval` can run each of them, with no guarded lead
+            rows = [("guard.model", guard["model"])] + [(f"guard.models.{_k(rt)}", m) for rt, m in guard["models"].items()]
+            yield from ((key, "openrouter", m, []) for key, m in rows if m)
+            return
+        for rt in {leads[n]["runtime"] for n in names if leads[n]["autonomy"] == "guard"}:
+            key = f"guard.models.{_k(rt)}" if guard["models"].get(rt) else "guard.model"
+            yield key, "openrouter", guard["models"].get(rt) or guard["model"], []
+
+    def check(where, limits, seat_names, lead_names, triaged, hard):
+        rows = [(f"seats.{_k(n)}", seats[n]["runtime"], seats[n]["model"], seats[n]["args"], True) for n in seat_names]
+        rows += [(f"leads.{_k(n)}", leads[n]["runtime"], leads[n]["model"], leads[n]["args"], hard) for n in lead_names]
+        rows += [(*row, True) for row in judged(lead_names, every=not where)]
+        if triaged:
+            rows.append(("triage.model", "openrouter", triage["model"], [], True))
+        for key, runtime, model, args, stops in rows:
+            found = limitsmod.check(limits, runtime, model, args)
+            if found is None and limitsmod.unrouted(limits, runtime, model):
+                found, stops = ("model", limitsmod.unrouted(limits, runtime, model)), hard
+            if found is None:
+                continue
+            line = (f"{key}.{found[0]}" if key.startswith(("seats.", "leads.")) else key) + f": {found[1]}"
+            if stops:
+                raise ConfigError(where + line)
+            warnings.append(where + line)
+
+    for name, p in profiles.items():
+        for k in ("hosts", "makers"):
+            given = (p.get("model_limits") or {}).get(k)
+            _expect(given is None or limitsmod.STRICT[given] >= limitsmod.STRICT[user[k]],
+                    f"profiles.{_k(name)}.model_limits.{k}: {given} is looser than model_limits.{k} ({user[k]}); "
+                    "a profile can only be stricter")
+    check("", limitsmod.for_profile(cfg), [n for n, s in seats.items() if s["enabled"]], list(leads),
+          any(m != "off" for m in triage["mode"].values()), user["explicit"])
+    for name, p in profiles.items():
+        if p.get("model_limits"):
+            check(f"profile {_k(name)}: ", limitsmod.for_profile(cfg, name), limitsmod.reach(p, seats), p["lead_order"],
+                  triage["mode"][name] != "off", True)
 
 
 def same_model(lead_runtime, lead_model, judge):
@@ -434,7 +500,7 @@ def same_model(lead_runtime, lead_model, judge):
     lead = lead_model.strip().lower()
     if lead_runtime == "pi" and lead.startswith("openrouter/"):
         lead = lead[len("openrouter/"):]
-    return _bare_model(lead) == _bare_model(judge)
+    return limitsmod.bare_model(lead) == limitsmod.bare_model(judge)
 
 
 def _validate_guard(obj, profiles, leads, version):
@@ -474,11 +540,14 @@ def _validate_guard(obj, profiles, leads, version):
     # validated, so an older file loads. It is in neither the policy digest nor the eval key.
     failure = given.get("on_judge_failure", "allow")
     _expect(_in(failure, JUDGE_FAILURES), f"guard.on_judge_failure: must be one of {sorted(JUDGE_FAILURES)}")
+    reasoning = given.get("reasoning", "off")
+    _expect(version >= 3 or "reasoning" not in given, "guard.reasoning: needs schema_version 3")
+    _expect(_in(reasoning, JUDGE_REASONING), f"guard.reasoning: must be one of {sorted(JUDGE_REASONING)}")
     rules = given.get("rules_on_native", False)
     _expect(isinstance(rules, bool), "guard.rules_on_native: must be true or false")
     _expect(not rules, "guard.rules_on_native: not built yet")
     return {"mode": mode, "model": model, "models": dict(models), "key_env": key_env, "on_judge_failure": failure,
-            "rules_on_native": False}
+            "rules_on_native": False, "reasoning": reasoning}
 
 
 def _validate_triage(obj, profiles):
@@ -779,6 +848,10 @@ def _from_obj(obj, p):
         _expect(_in(prof, profiles), f"projects.{_k(path_key)}: unknown profile")
     guard = _validate_guard(obj, profiles, leads, version)
     triage = _validate_triage(obj, profiles)
+    given_limits = _validate_limits("model_limits", obj.get("model_limits", {}), limitsmod.DEFAULT)
+    model_limits = {**{k: list(v) if isinstance(v, list) else v for k, v in limitsmod.DEFAULT.items()}, **given_limits,
+                    "explicit": "model_limits" in obj}
+    _check_limits(model_limits, profiles, seats, leads, guard, triage, warnings)
     improve = _validate_improve(obj)
     task_worktrees = _validate_task_worktrees(obj)
     instructions = _validate_instructions(obj)
@@ -828,6 +901,7 @@ def _from_obj(obj, p):
         "panel": panel,
         "cockpit": cockpit,
         "guard": guard,
+        "model_limits": model_limits,
         "triage": triage,
         "improve": improve,
         "task_worktrees": task_worktrees,

@@ -6,6 +6,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from metrics import limits  # noqa: E402
 from lead.guard import any_judge, evaluate, gate, guard_for, judge_model  # noqa: E402
 
 CFG = {"guard": {"model": "a/default", "models": {"pi": "b/for-pi"}, "key_env": "K", "mode": {"p": "auto"}},
@@ -23,6 +24,22 @@ class JudgeModel(unittest.TestCase):
         g = guard_for(CFG, "pi")
         self.assertEqual((g["model"], g["key_env"]), ("b/for-pi", "K"))
         self.assertEqual(CFG["guard"]["model"], "a/default")  # not mutated
+
+    def test_guard_for_carries_the_profiles_host_limit(self):
+        cfg = {**CFG, "profiles": {"p": {"model_limits": {"hosts": "us"}}}}
+        us, default = (limits.routing({**limits.DEFAULT, "hosts": h}) for h in ("us", "not-china"))
+        self.assertEqual((guard_for(cfg, "pi", "p")["routing"], guard_for(cfg, "pi")["routing"]), (us, default))
+        cfg["model_limits"] = {**limits.DEFAULT, "hosts": "any"}
+        self.assertIsNone(guard_for(cfg, "pi")["routing"])
+
+    def test_the_judge_child_gets_the_whole_config(self):
+        cfg = {"guard": {**CFG["guard"], "reasoning": "minimal"}, "profiles": {"p": {}}}
+        j = evaluate.judging.JudgeRunner(guard_for(cfg, "pi", "p"), "/w", "/h")
+        self.assertEqual(j.cfg, {"model": "b/for-pi", "key_env": "K", "reasoning": "minimal",
+                                 "routing": limits.routing(limits.DEFAULT)})
+        self.assertEqual(j.prompt_hash, gate.current_key(cfg, "p", "pi")[5])  # a row's key is the gate's
+        self.assertNotEqual(gate.current_key(cfg, "p", "pi"), gate.current_key(CFG, "p", "pi"))
+        self.assertEqual(gate.eval_key(cfg, "pi")["prompt_hash"], j.prompt_hash)
 
     def test_any_judge(self):
         self.assertTrue(any_judge(CFG))

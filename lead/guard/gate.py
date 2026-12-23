@@ -51,7 +51,7 @@ def current_key(config, profile, runtime):
     model = judge_model(config, runtime)
     return (profile, runtime, rules_version(),
             record.policy_digest(prof.get("protected_branches"), prof.get("deploy_commands")),
-            model, judge.prompt_hash() if model else None)
+            model, judge.prompt_hash((config.get("guard") or {}).get("reasoning")) if model else None)
 
 
 def eval_key(config, runtime):

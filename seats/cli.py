@@ -13,6 +13,7 @@ import time
 
 from lead import proc, runs
 from lead.paths import write_json_atomic
+from metrics import limits
 from metrics.config import SEAT_NAME
 from panel.state import PANEL_ID
 from seats import caps, readdirs, verify
@@ -87,6 +88,9 @@ def _list(argv, config, state, run, out, err):
     if a.json:
         print(json.dumps(rows, indent=2), file=out)
         return 0
+    shown = limits.shown(config)
+    if shown:
+        print(shown, file=out)
     for r in rows:
         yes = "yes (bw's probes only; the model declined)" if r["model_declined"] else "yes"
         verified = yes if r["verified"] else f"no ({r['failed_probe'] or 'never verified'})"

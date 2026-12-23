@@ -39,7 +39,9 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 `gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated
 2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME). Updated 2026-12-05: the Claude seat's `--safe-mode` list, from the vendor docs, and why the seat
 still denies `rules/` and turns auto memory off. Updated 2026-12-14: OpenAI's `gpt-6.3-astra` is out; the astra seat, lead, and drivers
-and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22 (latest): Kimi Code is gone from bw, so its column, login, and notes are gone here too. Updated 2026-12-22 (later): a seat whose model declines the attack test (Seat attack evidence). Updated 2026-12-22: Claude Opus 5.6 and Sonnet 5.6 replace
+and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22 (last): the metered pi seat moved from
+DeepSeek V4.1 Flash (seat "flash") to Muse Ember 1.1 (seat "ember"), and `models.json` holds the host limit (see the pi section).
+Updated 2026-12-22 (earlier): Kimi Code is gone from bw, so its column, login, and notes are gone here too. Updated 2026-12-22 (later): a seat whose model declines the attack test (Seat attack evidence). Updated 2026-12-22: Claude Opus 5.6 and Sonnet 5.6 replace
 5.5, Gemini Helium becomes the Gemini lead (Gemini 4 Neon stays the stand-in seat), every seat runs at effort `medium` in both
 panel tiers, and three leads take turns (see Seat wrappers).*
 
@@ -49,7 +51,7 @@ panel tiers, and three leads take turns (see Seat wrappers).*
 |---|---|---|---|
 | Moderator / primary | Claude Code (CLI) with the [superpowers](https://github.com/obra/superpowers) plugin (6.x) as the workflow skeleton | `claude-opus-5-6` at effort `medium` (since 2026-12-22; `claude-opus-5-5` from 2026-11-11). It takes turns as the lead with `gpt-6.3-astra` and `gemini-helium-medium`; Fable at `medium` when in doubt | Anthropic subscription |
 | Planning + review seat ("astra") | Codex CLI ≥0.153 (≥0.177 for `gpt-6.3-astra`) | `gpt-6.3-astra` (since 2026-12-14), `medium` reasoning (since 2026-12-22; `xhigh` before). Earlier: `gpt-6.2-astra` from 2026-11-27, `gpt-6-astra` from 2026-09-11, `gpt-5.6-sol` (seat "sol") before | OpenAI Pro subscription (CLI OAuth) |
-| Metered seat ("flash") | pi 0.85.x (0.74.x until 2026-09-16; was OpenCode ≥1.18 until 2026-09-03) | `deepseek/deepseek-v4.1-flash` via OpenRouter, thinking `medium` (since 2026-11-27; seat "ox" on `z-ai/glm-5.3-flash` before, `stealth/ox-alpha` until 2026-09-02) | OpenRouter API key (prepaid credits) |
+| Metered seat ("ember") | pi 0.85.x (0.74.x until 2026-09-16; was OpenCode ≥1.18 until 2026-09-03) | `meta/muse-ember-1.1` via OpenRouter, thinking `medium` (since 2026-12-22; seat "flash" on `deepseek/deepseek-v4.1-flash` from 2026-11-27; seat "ox" on `z-ai/glm-5.3-flash` before, `stealth/ox-alpha` until 2026-09-02) | OpenRouter API key (prepaid credits) |
 | Same-vendor blind seat ("opus") | Claude Code headless (`claude -p`), fresh session, write tools disallowed plus a pre-tool guard hook | `claude-opus-5-6`, effort `medium` (since 2026-12-22; `claude-opus-5-5` from 2026-11-11; the on-demand seat from 2026-09-22, `claude-opus-4-8` before) | Claude subscription (flat); a fresh scoreboard |
 | Reserved same-vendor seat ("fable") | same mechanism | `claude-fable-5-2`, effort `medium` (since 2026-11-27; raised only for a stated need) (`claude-fable-5-1` from 2026-09-02 until 2026-11-11, when it was the default blind seat) | Claude subscription (flat), twice Opus 5.6 per token; deep panels, stuck debugging, and doubt that a `medium` run left, each run with its reason |
 | Blind one-shot fallback | plain HTTPS (`chat/completions`) | same OpenRouter model | OpenRouter API key |
@@ -126,7 +128,7 @@ Invocation and traps:
   but the desktop app manages `config.toml` — expect churn there; keep your profile in
   its own file.
 
-## Seat: pi (`deepseek/deepseek-v4.1-flash` via OpenRouter)
+## Seat: pi (`meta/muse-ember-1.1` via OpenRouter)
 
 Runtime: [pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)
 (`@earendil-works/pi-coding-agent`, 0.85.x since 2026-09-16 — 0.74.x before). Re-verify the
@@ -179,6 +181,8 @@ Flash), ran GLM 5.3 Flash until 2026-09-26, and was replaced by DeepSeek V4.1 Fl
 (seat `flash`) on 2026-11-27. The scoreboard showed DeepSeek doing the same job (a cheap,
 metered OpenRouter reader on the same pi engine) with fewer timeouts (1% of runs against 13%)
 and more unique catches (40% against 34%), so the GLM seat was redundant.
+On 2026-12-22 the seat moved to Muse Ember 1.1 (seat `ember`), because the maintainer limited the reference
+setup to models made in the US and run on US hosts. It is a trial seat: the scoreboard starts at zero for it.
 
 **The stealth-model lesson, lived (2026-09-02):** when OpenRouter ended the free preview one
 week after setup, every call returned a 404 that also revealed the model's identity. Because
@@ -214,19 +218,29 @@ explicitly so reasoning and limits are pinned rather than inherited:
 
 ```json
 { "providers": { "openrouter": { "models": [
-  { "id": "deepseek/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash (flash seat)",
+  { "id": "meta/muse-ember-1.1", "name": "Muse Ember 1.1 (ember seat)",
     "reasoning": true, "input": ["text"],
     "contextWindow": 1048576, "maxTokens": 131072 }
 ] } } }
 ```
 
-The model is absent from pi 0.85.1's built-in catalog, so this block is required. Add a
-`cost` block with OpenRouter's current list price if you want pi to report spend per run.
+Add a `cost` block with OpenRouter's current list price if you want pi to report spend per run.
+
+**A seat under `bw seat` has its own `models.json`, and bw writes it.** It holds the host limit
+(`providers.openrouter.compat.openRouterRouting.only`) and nothing else. bw moves a file of yours in that
+seat home to `models.json.user`, and pi does not read it there. So a `bw seat` model gets pi's own values for its limits.
+
+**Trap (pi 1.10.0, 2026-12-22): `meta/muse-ember-1.1` can give a 404 in a fresh pi home.** pi matches
+the id to a `:free` variant that OpenRouter removed. The dated id, `meta/muse-ember-1.1-20261208`, works, and pi
+warns that it is a custom id. `balancewheel.example.json` uses the dated id for this reason.
+
+**A routing block on one model replaces the provider's** (pi 1.10.0, tested live 2026-12-22): a
+`modelOverrides` entry with its own `openRouterRouting` drops the provider-level `only`. Keep the limit in both.
 
 Invocation (from the target directory, `OPENROUTER_API_KEY` **exported**):
 
 ```
-pi -p --model openrouter/deepseek/deepseek-v4.1-flash --thinking medium \
+pi -p --model openrouter/meta/muse-ember-1.1-20261208 --thinking medium \
    --session-dir <seat-sessions> --session <seat-sessions>/<uuid>.jsonl \
    --no-extensions -e <guard.ts> --no-skills --no-prompt-templates --no-themes \
    --tools read,grep,find,ls,bash \
@@ -627,7 +641,7 @@ the credential, and the containment.
 | astra | Codex CLI | `gpt-6.3-astra` (since 2026-12-14; `gpt-6.2-astra` from 2026-11-27; `gpt-6-astra` before) | OpenAI Pro, flat (CLI OAuth) |
 | *(budget driver, no seat id; not "sol", which is retired)* | Codex CLI | `gpt-6.2-sol` (since 2026-11-27) | OpenAI Pro, flat (CLI OAuth) |
 | astra via pi | pi ≥0.85 (≥1.10 for `gpt-6.3-astra`), built-in `openai-codex` provider | `gpt-6.3-astra` (since 2026-12-14, when pi 1.10's provider listed it and it answered a probe; `gpt-6-astra` before) | Same subscription, flat — OpenAI endorses third-party use ("Codex for OSS") |
-| flash | pi | `deepseek/deepseek-v4.1-flash` via OpenRouter | metered at OpenRouter's list price; a few cents per session |
+| ember | pi | `meta/muse-ember-1.1` via OpenRouter (since 2026-12-22) | metered at OpenRouter's list price; a few cents per session |
 | fable / opus / sonnet | Claude Code | the Claude tier named | Claude plan, flat |
 | *(not a seat)* Claude via pi | pi's Claude Pro/Max login | any Claude model | **per-token "extra usage"** — Anthropic bills third-party harnesses at API rates since 2026-04-04; only the vendor's own surfaces stay flat |
 

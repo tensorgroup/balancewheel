@@ -161,7 +161,8 @@ config error: seatz: unknown key
 Step 3 shows what the example looks like. Before step 4, edit the config for the tools and
 accounts you have: `tools`, `plans` (your subscriptions and API keys), `leads`, `seats`, and
 `profiles` (the lead order, the leads that take turns, and the panel rules for each project). Remove what you do not use,
-and remove the references to it. Then run the check again. Otherwise step 4 spends quota on
+and remove the references to it. `model_limits` says which companies may run or make a model: by default, no
+seat sends a prompt to a host based in China ([the keys](docs/leads.md#limiting-models-and-hosts)). Then run the check again. Otherwise step 4 spends quota on
 seats you do not use, and step 5 updates tools you did not install.
 
 **3. Look at the state.**
@@ -198,6 +199,7 @@ bw seat list
 ```
 
 ```text
+model limits: hosts not-china, makers any
 astra  codex  gpt-6.3-astra  plan=chatgpt-plan  fallback=gem  tier=default  verified=no (never verified)  capped=no
 opus  claude-code  claude-opus-5-6  plan=claude-plan  fallback=-  tier=default  verified=no (never verified)  capped=no
 …
@@ -524,7 +526,7 @@ is a liability. In the reference setup the paths are:
 | `~/.claude/scripts/` | seat wrappers, guards, driver launcher | creates files |
 | `~/.claude/state/` | metrics JSONL, session tables, seat agent dirs, dashboard | creates; grows. The directory is not backed up wholesale — dashboards and indexes rebuild, and seat agent dirs hold credentials — but **the metrics log inside it is**, resolved from your config's `metrics_log`. It is the one thing here you cannot regenerate |
 | `~/.codex/config.toml`, `~/.codex/review.config.toml` | default profile, read-only review profile | edits / creates |
-| `~/.pi/agent/settings.json`, `~/.pi/agent/models.json` | pi defaults and model pins | edits — *only if pi runs from its default agent dir; the reference setup gives each pi seat its own agent dir under the state dir, so these stay untouched there* |
+| `~/.pi/agent/settings.json`, `~/.pi/agent/models.json` | pi defaults and model pins | edits — *only if pi runs from its default agent dir; the reference setup gives each pi seat its own agent dir under the state dir, so these stay untouched there*. bw reads `models.json` to check a pi lead against `model_limits`, and writes nothing there |
 | `~/.codex/AGENTS.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md` | each lead runtime's own user instructions | `bw setup instructions` adds a marked block copied from `~/.claude/CLAUDE.md` (backs the file up first; text outside the block stays yours); `bw start` keeps the block current |
 | `~/.config/git/ignore` | tool-litter patterns | appends |
 | `~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.gemini/config/hooks.json`, `~/.kimi-code/config.toml`, `~/.pi/agent/extensions` | vendor hook config | *nothing* — listed because [Orca](docs/orca.md), an optional canvas, adds its status hooks here (and to the Claude Code settings and Codex config above, plus pi extensions) on first launch; back up before installing it |
@@ -623,7 +625,7 @@ bw setup skills: source ~/.local/share/balancewheel/skills
 ```
 
 To check which skills a runtime loads, see the
-[pi section of the reference guide](docs/reference-implementation.md#seat-pi-deepseekdeepseek-v41-flash-via-openrouter).
+[pi section of the reference guide](docs/reference-implementation.md#seat-pi-metamuse-ember-11-via-openrouter).
 
 </details>
 

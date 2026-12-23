@@ -12,11 +12,11 @@
   "leads": {
     "lead-a": {"runtime": "claude-code", "model": "vendor/model-a", "plan": "plan-a"},
     "lead-b": {"runtime": "codex", "model": "vendor/model-b", "plan": "plan-b"},
-    "lead-c": {"runtime": "pi", "model": "router/vendor/model-c", "plan": "metered"}
+    "lead-c": {"runtime": "pi", "model": "openrouter/vendor/model-c", "plan": "metered"}
   },
   "seats": {
     "alpha": {"runtime": "codex", "model": "vendor/model-b", "effort": "high", "roles": ["review"], "plan": "plan-b"},
-    "beta":  {"runtime": "pi", "model": "router/vendor/model-c", "roles": ["review"], "plan": "metered", "fallback": "alpha"},
+    "beta":  {"runtime": "pi", "model": "openrouter/vendor/model-c", "roles": ["review"], "plan": "metered", "fallback": "alpha"},
     "gamma": {"runtime": "claude-code", "model": "vendor/model-a", "roles": ["design", "review"], "plan": "plan-a"}
   },
   "profiles": {

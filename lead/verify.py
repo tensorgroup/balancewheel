@@ -18,7 +18,7 @@ import sys
 import time
 from collections import namedtuple
 
-from . import containment, guard as guardpkg, proc, quota, runtimes, sandbox
+from . import containment, guard as guardpkg, pilimits, proc, quota, runtimes, sandbox
 from .guard import interactive, verify as guard_judge
 from .locks import RuntimeLock
 from .paths import ROOT, guarded as _guarded, locked_dir, read_json, write_json_atomic
@@ -130,6 +130,11 @@ def sandbox_verify(config, state, runtime, lead_name=None, run=proc.run):
     if not lead:
         return False, (f"bw: lead {lead_name} is not contained by bw" if lead_name
                        else f"bw: no {runtime} lead is contained by bw")
+    why, warning = pilimits.check(config, state, lead)
+    if why:
+        return False, f"bw: {why}"
+    if warning:
+        print(f"bw: {warning}", file=sys.stderr)
     which = runtimes.backend_for(lead, sandbox.backend())
     ports = sandbox.denied_ports(config)
     script = os.path.join(ROOT, "tests", "attack", "lead_containment.sh")
@@ -208,6 +213,11 @@ def guard_verify(config, state, runtime, lead_name=None, run=proc.run, interacti
         lead = _lead(config, runtime, lead_name)
     if not lead:
         return False, f"bw: no lead in the config uses runtime {runtime}"
+    why, warning = pilimits.check(config, state, lead)
+    if why:
+        return False, f"bw: {why}"
+    if warning:
+        print(f"bw: {warning}", file=sys.stderr)
     which = runtimes.backend_for(lead, sandbox.backend())
     argv = guard_judge.script_argv(ROOT, runtime, lead, which, "{client}", state=state)
     argv[argv.index("--"):argv.index("--")] = ["--deny-read", state]  # bw's real state, unreadable as at a start

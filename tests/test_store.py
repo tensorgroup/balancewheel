@@ -70,7 +70,7 @@ class ReadAndLoad(unittest.TestCase):
         self.assertEqual(len(d["usage"]), 3)
         self.assertEqual([p["id"] for p in d["panels"]], ["p0000001", "p0000002"])
         p1 = d["panels"][0]
-        self.assertEqual(p1["seats"], {"alpha": "vendor/model-a", "beta": "router/vendor/model-b"})
+        self.assertEqual(p1["seats"], {"alpha": "vendor/model-a", "beta": "openrouter/vendor/model-b"})
         self.assertEqual(p1["notes"], "amended note")
         self.assertEqual(p1["amendments"][0]["note"], "added a note")
         self.assertEqual(p1["findings"]["alpha"]["unique"], 1)

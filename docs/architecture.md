@@ -27,12 +27,14 @@ Updated 2026-11-23: `bw panel` runs the mechanical half of the panel protocol; t
 the judgment (see "The panel protocol"). Updated again 2026-11-23 after the review fixes: a
 worktree has up to three open panels and one running job, and bw fails work that no job holds.
 Updated 2026-11-24: `packs/` is shipped, not planned. Updated 2026-11-27: seat B is
-"flash" (DeepSeek V4.1 Flash), which replaced the GLM seat "ox".
+"flash" (DeepSeek V4.1 Flash), which replaced the GLM seat "ox"; "ember" (Muse Ember 1.1) replaced it
+on 2026-12-22.
 Updated 2026-11-28: `packs/` edits the bw-owned entries of `pack.json`.
 Updated 2026-11-29: two lessons on the moderator's own setup (its instruction file, and how many
 subagents it runs). Updated 2026-12-05: a lesson on where each instruction loads, and how the
 panel fits the vendor's newer single-loop guidance. Updated 2026-12-22: `medium` effort in both
-panel tiers, the reserved seat as the second opinion when in doubt, and leads that take turns.*
+panel tiers, the reserved seat as the second opinion when in doubt, and leads that take turns. Also
+2026-12-22: model limits ("Who made a model, and who runs it").*
 
 ## The problem
 
@@ -56,7 +58,7 @@ their disagreement into signal instead of noise.
 |---|---|---|
 | Moderator / orchestrator | Primary agent (Claude Code session) | its own transcript + instruction files |
 | Seat A ("astra") | Codex CLI headless (`codex exec -p review`), pinned model, read-only sandbox | Codex session store (resumable) |
-| Seat B ("flash") | pi headless (`pi -p --tools read,grep,find,ls,bash -e guard.ts`), pinned OpenRouter model, in-process read-only guard | JSONL session file chosen by the wrapper (resumable) |
+| Seat B ("ember") | pi headless (`pi -p --tools read,grep,find,ls,bash -e guard.ts`), pinned OpenRouter model, in-process read-only guard | JSONL session file chosen by the wrapper (resumable) |
 | Seat C ("opus"; "fable" when reserved) | the moderator's own vendor CLI, headless, in a fresh session with none of the moderator's conversation; write tools disallowed plus a pre-tool guard | the CLI's own session store (resumable) |
 
 Seat C is the **same-vendor blind seat** (added to the reference roster 2026-09-02):
@@ -197,6 +199,25 @@ the operating system's sandbox wrapped around the whole process. Only then is th
 worktree a boundary rather than a suggestion — and, as with everything else here, the
 proof is an attack in both directions, not the settings file.
 
+### Who made a model, and who runs it
+
+An open model has a maker and a host. OpenRouter sends one model id to many hosts, so a model id
+says nothing about where a prompt goes. `model_limits` in the config limits both, and bw enforces it
+where it controls the request:
+
+- **The host limit is a closed list.** bw sends OpenRouter an `only` list of host slugs, and OpenRouter
+  enforces it. bw does not send an `ignore` list, because a host that OpenRouter adds later would pass one.
+- **The table is data** (`metrics/model_origins.json`). It records the country of the parent company, because
+  OpenRouter lists several China-based groups under Singapore. An unknown host is left out, and an unknown
+  maker is refused.
+- **A limit fails closed.** When no allowed host serves the model, the call fails, and bw's line names the key.
+- **bw limits what bw sends.** A seat, the guard's judge, and triage are inside the limit. The one
+  exception is a Claude model on pi, which bw refuses or warns about. A lead runs on the
+  user's own login and settings, so bw checks it and cannot enforce it. A company's home country says
+  nothing about where its data centre is.
+
+[leads.md](leads.md#limiting-models-and-hosts) has the keys and the checks.
+
 ## The panel protocol
 
 **Where it sits.** The panel is not a separate workflow; it is a set of checkpoints inside
@@ -276,14 +297,14 @@ type `bw panel` in normal use.
 Append-only JSONL, two event types:
 
 ```jsonc
-{"type": "usage", "seat": "flash", "mode": "resume", "dir": "...", "duration_s": 87, "ok": true}
-{"type": "panel", "target": "PR #123 diff", "seats": ["astra", "flash"], "rounds": 2,
+{"type": "usage", "seat": "ember", "mode": "resume", "dir": "...", "duration_s": 87, "ok": true}
+{"type": "panel", "target": "PR #123 diff", "seats": ["astra", "ember"], "rounds": 2,
  "immediate_agreement": false,
  "findings": {"astra": {"total": 4, "confirmed": 3, "refuted": 1},
-              "flash": {"total": 5, "confirmed": 5, "refuted": 0}},
+              "ember": {"total": 5, "confirmed": 5, "refuted": 0}},
  "disputes": [{"summary": "...", "challenger": "astra",
-               "proposals": {"flash": "...", "astra": "..."},
-               "winner": "flash", "reason": "..."}]}
+               "proposals": {"ember": "...", "astra": "..."},
+               "winner": "ember", "reason": "..."}]}
 ```
 
 `confirmed`/`refuted` are the moderator's *code-verification verdicts*, not

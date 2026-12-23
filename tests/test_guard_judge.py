@@ -5,11 +5,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 from lead.guard import broker as brk
 from lead.guard import judge
 from lead.guard.normalise import Call
+from metrics import limits
 
 WT = "/tmp/bw-judge-test/wt"
 HOME = "/tmp/bw-judge-test/home"
@@ -198,12 +200,23 @@ class TestPost(unittest.TestCase):
 
 class TestBody(unittest.TestCase):
     def test_body_has_zdr_temperature_zero_and_schema(self):
-        b = judge.body("test/judge", "{}")
+        b = judge.body({"model": "test/judge", "routing": None}, "{}")
         self.assertEqual((b["provider"], b["temperature"], b["response_format"]["json_schema"]["strict"]),
                          ({"zdr": True}, 0, True))
 
+    def test_the_host_limit_goes_with_zdr_and_a_lost_one_is_the_default(self):
+        self.assertEqual(judge.body({"model": "m", "routing": {"only": ["h"]}}, "{}")["provider"], {"zdr": True, "only": ["h"]})
+        self.assertEqual(judge.body({"model": "m"}, "{}")["provider"], limits.provider({}))
+        self.assertIn("only", limits.provider({}))
+
+    def test_minimal_reasoning(self):
+        b = judge.body({"model": "m", "reasoning": "minimal"}, "{}")
+        self.assertEqual((b["reasoning"], b["max_tokens"]), ({"effort": "minimal"}, 600))
+        self.assertEqual(judge.prompt_hash(), judge.prompt_hash("off"))  # evidence stays for everyone else
+        self.assertNotEqual(judge.prompt_hash(), judge.prompt_hash("minimal"))
+
     def test_body_turns_reasoning_off_caps_tokens_and_sends_system_then_user(self):
-        b = judge.body("test/judge", "{}")
+        b = judge.body(CFG, "{}")
         self.assertEqual(b["reasoning"], judge.REASONING_OFF)
         self.assertEqual(b["max_tokens"], judge.MAX_TOKENS)
         self.assertEqual([m["role"] for m in b["messages"]], ["system", "user"])
@@ -247,6 +260,13 @@ class TestJudgeOnce(unittest.TestCase):
         out = judge.judge_once("{}", CFG, 1.0, post=boom, env={"K": "v"})
         self.assertEqual(out, {"ok": False, "reason": "TimeoutError"})
 
+    def test_404_under_a_host_limit_is_named(self):
+        def no_host(*a):
+            raise urllib.error.HTTPError(judge.URL, 404, "x", {}, None)
+        for routing, why in (({"only": ["h"]}, limits.NO_HOST), (None, "HTTPError")):
+            out = judge.judge_once("{}", {**CFG, "routing": routing}, 1.0, post=no_host, env={"K": "v"})
+            self.assertEqual(out, {"ok": False, "reason": why})
+
     def test_key_unset(self):
         self.assertEqual(judge.judge_once("{}", CFG, 1.0, post=fail_if_called, env={})["reason"], "key unset")
 
@@ -259,7 +279,7 @@ class TestJudgeOnce(unittest.TestCase):
         out = judge.judge_once('{"call": "ls"}', CFG, 1.5, post=post, env={"K": "v"})
         self.assertEqual(out, {"ok": True, "decision": "allow", "reason": "ok"})
         self.assertEqual((seen["key"], seen["timeout"]), ("v", 1.5))
-        self.assertEqual(seen["body"], judge.body("test/judge", '{"call": "ls"}'))
+        self.assertEqual(seen["body"], judge.body(CFG, '{"call": "ls"}'))
 
     def test_bad_reply_is_a_value_error(self):
         out = judge.judge_once("{}", CFG, 1.0, post=lambda *a: reply("nope"), env={"K": "v"})

@@ -143,14 +143,14 @@ window.USAGE_MAP_INFRA = {
     {
       id: 'vendors', title: 'Vendor CLIs', subtitle: 'Reached by running each vendor\'s own agent', tone: 'vendor',
       x: 2080, y: 360, w: 480, h: 860, cols: 1, nodeGap: 12,
-      desc: 'Balancewheel is not a router or a proxy: it runs each vendor\'s own CLI agent, as a lead or a seat. Its only direct HTTP calls are OpenRouter\'s key endpoint (quota) and the decision model (triage).',
+      desc: 'Balancewheel is not a router or a proxy: it runs each vendor\'s own CLI agent, as a lead or a seat. Its only direct HTTP calls are OpenRouter\'s key endpoint (quota), the decision model (triage), and the guard\'s judge. model_limits says which hosts may run a model.',
       files: ['lead/runtimes.py', 'docs/stack.md'],
       nodes: [
         { id: 'v-claude', title: 'Claude Code', sub: 'Anthropic · contained by its own sandbox' },
         { id: 'v-codex', title: 'Codex CLI', sub: 'OpenAI · own sandbox, --approve-for-me' },
         { id: 'v-agy', title: 'Antigravity (agy)', sub: 'Google · Gemini or Claude models' },
         { id: 'v-pi', title: 'pi', sub: 'Any OpenRouter model · runs under bw sandbox' },
-        { id: 'v-openrouter', title: 'OpenRouter API', sub: 'Key endpoint (quota) and decisions (triage)', files: ['lead/probes.py', 'lead/triage.py'] },
+        { id: 'v-openrouter', title: 'OpenRouter API', sub: 'Key endpoint (quota) and decisions (triage)', files: ['lead/probes.py', 'lead/triage.py', 'metrics/limits.py'] },
       ],
     },
 

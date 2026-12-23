@@ -6,6 +6,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "metrics"))
 import store  # noqa: E402
+from metrics import limits  # noqa: E402
 from lead import proc, quota, runner  # noqa: E402
 from lead.guard import AGY_AWAITS  # noqa: E402
 
@@ -698,6 +699,14 @@ class GuardRunner(RunnerCase):
         said = [l for l in ctx.out.getvalue().splitlines() if "guard" in l]
         self.assertEqual(len(said), 1, said)  # one line: the key has no attack pass yet
         self.assertIn("bw guard verify pi", said[0])
+
+    def test_the_judge_gets_the_profiles_host_limit(self):
+        self.schema3({"model": "test/judge", "key_env": "BW_TEST_UNSET_JUDGE_KEY"})  # never called: bind stops
+        ctx = self.in_process()
+        ctx.config["profiles"]["p"]["model_limits"] = {"hosts": "us"}
+        with mock.patch.object(runner, "_launch_ready", return_value=None):
+            broker = self.build_until_bind(ctx, runner.gate.decide)
+        self.assertEqual(broker.judge.cfg["routing"], limits.routing({**limits.DEFAULT, "hosts": "us"}))
 
     def test_explicit_shadow_never_promotes(self):  # G-p
         self.schema3({"mode": {"p": "shadow"}})
@@ -1697,7 +1706,7 @@ class PanelRunner(RunnerCase):
         cfg["schema_version"] = 3
         cfg["seats"] = {"a": {"runtime": "codex", "model": "model-a", "roles": ["design", "review"], "fallback": "g"},
                         "o": {"runtime": "claude-code", "model": "model-o", "roles": ["design", "review"]},
-                        "g": {"runtime": "pi", "model": "router/model-g", "roles": ["design", "review"]}}
+                        "g": {"runtime": "pi", "model": "openrouter/model-g", "roles": ["design", "review"]}}
         cfg["profiles"]["p"]["checkpoints"] = {"design": {"seats": ["a", "o", "g"], "required": ["a"]}}
         cfg["panel"] = {"cap_min": 1}
         return cfg

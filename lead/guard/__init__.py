@@ -7,6 +7,8 @@ names everything that runs. AGY_SPIKE_PASSED records that agy's hook payloads we
 import hashlib
 import os
 
+from metrics import limits
+
 AGY_SPIKE_PASSED = True  # 2026-12-01: PreToolUse payload {toolCall: {name, args}}; {"decision": "deny"} blocks
 AGY_AWAITS = "agy guard is unavailable until agy's hook behaviour is verified; set autonomy manual or bypass"
 DECIDING = ("lexer.py", "rules.py", "normalise.py", "redact.py")
@@ -43,10 +45,14 @@ def judge_model(config, runtime):
     return (g.get("models") or {}).get(runtime) or g.get("model")
 
 
-def guard_for(config, runtime):
-    """The guard config with `model` resolved for one runtime (a copy)."""
+def guard_for(config, runtime, profile=None):
+    """The guard config with `model` resolved for one runtime, and `routing` from the model limits of the
+    user and of `profile` (a copy). The one place that builds a judge's config: a JudgeRunner takes it whole.
+    The eval has no profile, and it sends synthetic calls only."""
     g = dict((config or {}).get("guard") or {})
     g["model"] = judge_model(config, runtime)
+    g.setdefault("key_env", "OPENROUTER_API_KEY")
+    g["routing"] = limits.routing(limits.for_profile(config, profile))
     return g
 
 
