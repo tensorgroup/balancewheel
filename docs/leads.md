@@ -271,7 +271,8 @@ lists the dirs (`"reads"`, the home as `~`).
     `guard.jsonl`. This sends gray calls to OpenRouter, redacted and with zero data retention.
     The request names the hosts that `model_limits` allows; when none of them serves the model, the
     reason is `no host allowed by model_limits`. Some models refuse a request with reasoning off: set
-    `guard.reasoning` (schema 3) to `minimal` for one of them, or `guard.reasonings` (for example `{"pi": "off"}`) for the judge of one runtime. A change of it starts the evidence again.
+    `guard.reasoning` (schema 3) to `minimal` for one of them, or `guard.reasonings` (for example
+    `{"pi": "off"}`) for the judge of one runtime. A change starts the evidence of the runtimes it covers again.
     After 3 judge failures in a row, bw stops calling the judge for 5 minutes and writes one
     `guard-judge-down` notice to `bw inbox`. Every judge failure or skip records the rules' own
     decision. `guard.on_judge_failure` is deprecated: it is still accepted and changes nothing.
@@ -972,7 +973,8 @@ both to `us`. For no limit, set `hosts` to `any`.
 
 `vendor_cli` keeps each vendor's models on the vendor's own login and plan. It refuses a Claude model in agy or pi, and a
 GPT model in pi. It refuses a router, because a router can pick any vendor. It also refuses these models as the
-guard's judge or for triage, because bw calls those on OpenRouter. Models of other makers run as before.
+guard's judge or for triage, because bw calls those on OpenRouter. pi completes a partial model name, so a pi model
+must be a full `openrouter/<maker>/<model>` id with a maker that bw knows (or an id in `allow`).
 
 A profile can be stricter than the user: `profiles.<name>.model_limits` takes `hosts`, `makers`, `deny`, and `vendor_cli`.
 A looser value is a config error, and the `deny` lists add together.

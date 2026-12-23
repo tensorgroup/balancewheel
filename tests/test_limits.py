@@ -67,6 +67,18 @@ class VendorCli(unittest.TestCase):
         self.assertEqual(limits.check(on, "pi", "openrouter/meta/m", ["--model", "x"])[0], "args")
         self.assertIn("own CLI only", limits.shown({"model_limits": {**on, "explicit": True}}))
 
+    def test_names_that_pi_completes(self):  # pi 1.10.0 resolves each of these to a restricted model or a router
+        on = lim(hosts="any", vendor_cli=True)
+        for m in ("auto", "free", "router/free", "gemma-3", "oogle/gemma-3", "claude-x", "gpt-x", "nthropic/claude-x"):
+            self.assertIsNotNone(limits.refusal(on, "pi", "openrouter/" + m), m)
+        self.assertIsNone(limits.refusal(lim(vendor_cli=True, allow=["newlab/m"]), "pi", "openrouter/newlab/m"))
+        self.assertIsNotNone(limits.unrouted(lim(), "pi", "openrouter/claude-x"))
+
+    def test_a_vendor_name_in_another_vendors_cli(self):
+        on = lim(vendor_cli=True)
+        for rt, m in (("codex", "claude-x"), ("claude-code", "gpt-x"), ("claude-code", "gemini-x"), ("agy", "opus"), ("agy", "o4-mini")):
+            self.assertIn("vendor_cli", limits.refusal(on, rt, m) or "", (rt, m))
+
     def test_allow_does_not_skip_it(self):
         self.assertIsNotNone(limits.refusal(lim(makers="us", allow=["openai/gpt-x"], vendor_cli=True), "pi", "openrouter/openai/gpt-x"))
 

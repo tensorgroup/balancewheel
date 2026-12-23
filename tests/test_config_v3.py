@@ -308,15 +308,24 @@ class SchemaV3(unittest.TestCase):
         self.rejects(o, f"seats.{name}.model", "no host list")
 
     def test_vendor_cli(self):
+        on = {"vendor_cli": True, "allow": ["vendor/model-c"]}  # the fixture's pi model has a made-up maker
         o = v3(); name = next(n for n, s in o["seats"].items() if s["runtime"] == "pi")
         o["seats"][name]["model"] = "openrouter/openai/gpt-x"; load_obj(o)
         o["model_limits"] = {"vendor_cli": "yes"}
         self.rejects(o, "model_limits.vendor_cli", "true or false")
         o["model_limits"] = {"vendor_cli": True}
         self.rejects(o, f"seats.{name}.model", "codex only")
-        o = v3(); o["model_limits"] = {"vendor_cli": True}; o["guard"].update(model="google/gemini-x")
+        o = v3(); o["model_limits"] = {**on}; o["guard"].update(model="google/gemini-x")
         self.rejects(o, "guard.model", "agy only")
-        o = v3(); prof = next(iter(o["profiles"])); o["model_limits"] = {"vendor_cli": True}
+        o = v3(); o["model_limits"] = {**on}; o["guard"].update(models={"pi": "openai/gpt-x"})
+        self.rejects(o, "guard.models.pi", "codex only")
+        o = v3(); o["model_limits"] = {**on}; o["triage"] = {**o.get("triage", {}), "model": "anthropic/claude-x"}
+        prof = next(iter(o["profiles"])); o["triage"]["mode"] = {prof: "acting"}
+        self.rejects(o, "triage.model", "claude-code only")
+        o = v3(); lead = next(iter(o["leads"])); o["leads"][lead].update(runtime="agy", model="claude-x-medium", args=[])
+        o["model_limits"] = {**on}
+        self.rejects(o, f"leads.{lead}.model", "claude-code only")
+        o = v3(); prof = next(iter(o["profiles"])); o["model_limits"] = {**on}
         o["profiles"][prof]["model_limits"] = {"vendor_cli": False}
         self.rejects(o, f"profiles.{prof}.model_limits.vendor_cli", "stricter")
 

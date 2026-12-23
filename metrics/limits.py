@@ -19,6 +19,9 @@ LISTS = {"not-china": ("us", "other"), "us": ("us",)}  # the lists of the table 
 TABLE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "model_origins.json")
 # With `vendor_cli`, a model of one of these makers runs in its maker's own CLI only.
 VENDOR_CLI = {"anthropic": "claude-code", "google": "agy", "openai": "codex"}
+# Names with no maker prefix that a CLI can still take for one of those vendors' models.
+VENDOR_NAMES = ((re.compile(r"claude|^(opus|sonnet|haiku|fable)"), "anthropic"), (re.compile(r"gemini|gemma"), "google"),
+                (re.compile(r"gpt-|^codex|^o\d"), "openai"))
 NO_HOST = "no host allowed by model_limits"
 # Vendor CLIs name their own models with no maker prefix. Any other bare id has no known maker.
 CLAUDE_NAMES = {"default", "best", "opus", "sonnet", "haiku", "fable", "opusplan"}
@@ -86,6 +89,12 @@ def refusal(limits, runtime, model):
     if runtime == "pi" and (limited or own or limits["hosts"] != "any") and not model.strip().lower().startswith("openrouter/"):
         return (f"model_limits holds on OpenRouter only for pi; {m} must start with openrouter/, or set hosts "
                 "and makers to any and vendor_cli to false (needs schema_version 3)")
+    if own and "/" not in m:
+        who = next((v for rx, v in VENDOR_NAMES if rx.search(m)), who)
+    if own and runtime == "pi" and who not in VENDOR_CLI and m not in {canonical("openrouter", a) for a in limits["allow"]} \
+            and not any(who in table for table in origins()["makers"].values()):
+        return (f"pi completes a partial model name, so model_limits.vendor_cli needs the full id of a maker that bw knows: "
+                f"openrouter/<maker>/<model>, not {m}; or add {m} to model_limits.allow")
     home = VENDOR_CLI.get(who) if own else None
     if home and runtime != home:
         where = "bw calls a judge or triage model on OpenRouter" if runtime == "openrouter" else f"this one runs in {runtime}"
@@ -109,7 +118,8 @@ def refusal(limits, runtime, model):
 def unrouted(limits, runtime, model):
     """Why pi sends no host list with this model, or None. pi 1.10.0 calls OpenRouter's Claude models on its
     `anthropic-messages` API, and it sends openRouterRouting on `openai-completions` only."""
-    if runtime != "pi" or limits["hosts"] == "any" or not canonical(runtime, model or "").lstrip("~").startswith("anthropic/"):
+    if runtime != "pi" or limits["hosts"] == "any" or not re.match(
+            r"anthropic/|[^/]*claude[^/]*$", canonical(runtime, model or "").lstrip("~")):
         return None
     return (f"pi sends OpenRouter no host list for {canonical(runtime, model)}, so model_limits.hosts does not hold for it; "
             "use the claude-code runtime for a Claude model, or set model_limits.hosts to any")
