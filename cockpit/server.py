@@ -50,6 +50,7 @@ class _Server(ThreadingHTTPServer):
         self.token_used = False
         self.token_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), _Handler)
+        self.socket.settimeout(1)  # accept() only: a client that is gone by then must not block Ctrl-C
 
     def server_bind(self):
         """HTTPServer.server_bind without its socket.getfqdn call: that reverse lookup of 127.0.0.1 can hang
@@ -57,7 +58,7 @@ class _Server(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
-    def service_actions(self):  # serve_forever calls this at least every 0.5 s
+    def service_actions(self):  # serve_forever calls this after each request, and every 0.5 s when idle
         if self.interrupted:
             raise KeyboardInterrupt
 
@@ -65,6 +66,7 @@ class _Server(ThreadingHTTPServer):
         """serve_forever until Ctrl-C, on the main thread. Python drops a KeyboardInterrupt that it raises inside
         a weakref callback, and each request thread runs some: about 1 Ctrl-C in 300 right after a request got
         lost. So the handler only sets a flag. A SIGINT that bw's parent ignores stays ignored."""
+        self.interrupted = False
         old = signal.getsignal(signal.SIGINT)
         if old is signal.default_int_handler:
             signal.signal(signal.SIGINT, lambda *_: setattr(self, "interrupted", True))
@@ -168,7 +170,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 def make_server(port, views, page):
     """Bind 127.0.0.1:<port> (0 picks one); `views` maps "/api/<name>" to a zero-argument callable
-    returning JSON-able data. Returns (server, token); the caller runs `serve_forever`."""
+    returning JSON-able data. Returns (server, token); the caller runs `serve_until_interrupt`."""
     srv = _Server(port, views, page)
     return srv, srv.token
 

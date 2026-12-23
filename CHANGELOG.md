@@ -16,7 +16,7 @@ not against the prose.
 ### Fixed (a slow start of the cockpit, and a lost Ctrl-C)
 
 - **`bw cockpit` no longer looks up the name of 127.0.0.1 when it starts.** On a machine with slow DNS that lookup could hang; on GitHub's Macs it took 35 seconds.
-- **Ctrl-C stops `bw cockpit` every time.** Python dropped about 1 in 300 when it came right after a page request, and the cockpit went on.
+- **A Ctrl-C right after a page request no longer gets lost.** Python dropped about 1 in 300 of them, and `bw cockpit` went on.
 
 ### Fixed (a codex seat whose model declines, on Codex 0.180)
 

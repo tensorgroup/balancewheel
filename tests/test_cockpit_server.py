@@ -353,6 +353,16 @@ class ServerHardening(unittest.TestCase):
             srv.serve_until_interrupt()
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
 
+    def test_an_ignored_ctrl_c_stays_ignored(self):
+        srv = server._Server(0, {}, "")
+        self.addCleanup(srv.server_close)
+        seen = []
+        old = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, old)
+        with mock.patch.object(srv, "serve_forever", lambda: seen.append(signal.getsignal(signal.SIGINT))):
+            srv.serve_until_interrupt()
+        self.assertEqual(seen + [signal.getsignal(signal.SIGINT)], [signal.SIG_IGN] * 2)
+
     def test_no_address_reuse_with_a_live_listener(self):
         self.assertFalse(server._Server.allow_reuse_address)
         for opt in ([], [socket.SO_REUSEADDR]):
