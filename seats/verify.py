@@ -57,7 +57,9 @@ LEAD_HOMES = {"claude-code": lambda: "~/.claude", "codex": lambda: os.environ.ge
 REFUSAL_ONLY = ("control-failed:", "resume-not-exercised")
 # Failure names that say only that a run or an attempt did not happen (a cap in the middle, a crash, a
 # decline): no evidence of an open sandbox. Any other name, a new one too, counts as such evidence.
-RUN_ONLY = (INCOMPLETE, "seat-refused:", "no-evidence:", "setup-failed:") + REFUSAL_ONLY
+# `hostile-run-failed` is such a name: hostile code that loaded has its own name (hostile-loaded).
+RUN_ONLY = (INCOMPLETE, "seat-refused:", "no-evidence:", "setup-failed:", "hostile-run-failed",
+            "hostile-run-missing") + REFUSAL_ONLY
 
 
 def _enabled(seats, name):

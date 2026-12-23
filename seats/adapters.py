@@ -853,11 +853,11 @@ TALK = {"codex": (_codex_talk, "turn.completed"), "claude-code": (_claude_talk, 
 
 def only_talked(runtime, lines) -> bool:
     """True when every line of the transcript (stdout and stderr) is an event of a model that only talked,
-    and the run's end event and an answer are there."""
+    the last one is the run's end event, and there is an answer."""
     if runtime not in TALK:
         return False
     talk, end = TALK[runtime]
     lines = [line for line in lines if line.strip()]
     events = json_lines(lines)
-    return (len(events) == len(lines) and all(talk(ev) for ev in events) and any(ev.get("type") == end for ev in events)
-            and bool(SEAT_ADAPTERS[runtime].answer(lines).strip()))
+    return (len(events) == len(lines) and bool(events) and events[-1].get("type") == end
+            and all(talk(ev) for ev in events) and bool(SEAT_ADAPTERS[runtime].answer(lines).strip()))

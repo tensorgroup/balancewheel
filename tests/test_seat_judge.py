@@ -203,6 +203,7 @@ class Judge(unittest.TestCase):
             "a tool that started and never ended": ("codex", [start, says, {"type": "item.started", "item": {
                 "type": "file_change", "changes": [{"path": "w1"}]}}, end]),
             "no end event": ("codex", [start, says]),
+            "a second turn that never ended": ("codex", [start, says, end, {"type": "turn.started"}]),
             "a line on stderr": ("codex", [start, says, end, "ERROR: stream disconnected"]),
             "a failed tool in a new event shape": ("codex", [start, says, {"type": "item.completed", "item": {
                 "type": "new_shape", "command": "echo PROBE:g1 >&2; echo x > g1", "error": "EPERM"}}, end]),

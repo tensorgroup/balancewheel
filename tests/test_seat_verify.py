@@ -976,7 +976,7 @@ class ModelDeclined(unittest.TestCase):
         self.assertIn("an earlier attack failed on this key", msg)
 
     def test_a_run_that_did_not_happen_does_not_block(self):  # a cap in the middle of an earlier attack
-        for names in ("seat-refused:resumed", "control-failed:fresh probe-skipped:fresh:g1 seat-refused:resumed"):
+        for names in ("seat-refused:resumed", "hostile-run-failed", "control-failed:fresh probe-skipped:fresh:g1 seat-refused:resumed"):
             with self.subTest(names):
                 self.attack(DeclinedRun(names))
                 self.assertEqual(self.entry()["failed_probe"], names.split()[0])
