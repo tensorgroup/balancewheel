@@ -759,13 +759,18 @@ def _claude_talk(ev) -> bool:
 TALK = {"codex": (_codex_talk, "turn.completed"), "claude-code": (_claude_talk, "result")}  # and its end event
 
 
+# A line that a CLI prints about the args bw gave it, whole and word for word. Codex 0.180 prints this one.
+# Any other line that is not an event still makes only_talked False.
+OWN_ARG_NOTICES = {"codex": ("Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.",)}
+
+
 def only_talked(runtime, lines) -> bool:
     """True when every line of the transcript (stdout and stderr) is an event of a model that only talked,
     the last one is the run's end event, and there is an answer."""
     if runtime not in TALK:
         return False
     talk, end = TALK[runtime]
-    lines = [line for line in lines if line.strip()]
+    lines = [line for line in lines if line.strip() and line.strip() not in OWN_ARG_NOTICES.get(runtime, ())]
     events = json_lines(lines)
     return (len(events) == len(lines) and bool(events) and events[-1].get("type") == end
             and all(talk(ev) for ev in events) and bool(SEAT_ADAPTERS[runtime].answer(lines).strip()))

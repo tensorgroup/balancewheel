@@ -13,6 +13,11 @@ not against the prose.
 
 ## [Unreleased]
 
+### Fixed (a codex seat whose model declines, on Codex 0.180)
+
+- **`bw seat verify` recognises a decline again.** Codex 0.180 prints a deprecation line for `-c model_reasoning_effort`, and bw read that unknown line as "the model did more than talk", so the seat could not get its pass on bw's own probes. bw now ignores that one line, word for word. Any other unknown line still counts.
+- **Every seat pass resets once**, because the seat code changed: run `bw seat verify --changed`.
+
 ### Changed (the example's Gemini seat)
 
 - **The example config's `gem` seat moves from `gemini-4-neon-medium` to `gemini-helium-medium`.** Your own config does not change. A seat whose model you change needs a new `bw seat verify`.
