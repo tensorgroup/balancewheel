@@ -308,7 +308,7 @@ class SchemaV3(unittest.TestCase):
         self.rejects(o, f"seats.{name}.model", "no host list")
 
     def test_vendor_cli(self):
-        on = {"vendor_cli": True, "allow": ["vendor/model-c"]}  # the fixture's pi model has a made-up maker
+        on = {"vendor_cli": True, "allow": ["vendor/model-c", "vendor/judge-model"]}  # the fixture has made-up makers
         o = v3(); name = next(n for n, s in o["seats"].items() if s["runtime"] == "pi")
         o["seats"][name]["model"] = "openrouter/openai/gpt-x"; load_obj(o)
         o["model_limits"] = {"vendor_cli": "yes"}
@@ -328,6 +328,10 @@ class SchemaV3(unittest.TestCase):
         o = v3(); prof = next(iter(o["profiles"])); o["model_limits"] = {**on}
         o["profiles"][prof]["model_limits"] = {"vendor_cli": False}
         self.rejects(o, f"profiles.{prof}.model_limits.vendor_cli", "stricter")
+
+    def test_guard_reasonings_need_schema_3(self):
+        with self.assertRaisesRegex(cfg.ConfigError, "guard.reasonings: needs schema_version 3"):
+            cfg._validate_guard({"guard": {"reasonings": {}}}, {}, {}, 2)
 
     def test_guard_reasonings(self):
         o = v3(); o["guard"]["reasonings"] = {"pi": "minimal"}

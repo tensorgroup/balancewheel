@@ -15,7 +15,8 @@ not against the prose.
 
 ### Added (each vendor's models in its own CLI; reasoning for each judge)
 
-- **`model_limits.vendor_cli`** (`false` by default) keeps a Claude model in Claude Code, a Google model in agy, and an OpenAI model in Codex. With `true`, bw refuses any other runtime for them, as a seat or a lead, when it reads the config. It refuses them as the guard's judge and for triage too, because bw calls those on OpenRouter. It also refuses a router, and a pi model that is not a full `openrouter/<maker>/<model>` id of a maker bw knows, because pi completes a partial name. A profile can turn it on, not off.
+- **`model_limits.vendor_cli`** (`false` by default) keeps a Claude model in Claude Code, a Google model in agy, and an OpenAI model in Codex. With `true`, bw refuses any other runtime for them, as a seat or a lead, when it reads the config. It refuses them as the guard's judge and for triage too, because bw calls those on OpenRouter. It also refuses a router, and a pi model that is not a full `openrouter/<maker>/<model>` id of a maker bw knows, because pi completes a partial name. The rule goes by maker, so Gemma and gpt-oss are refused outside agy and Codex too. A profile can turn it on, not off.
+- **A pi seat with a bare Claude name** (`openrouter/claude-…`, `openrouter/opus`) is now refused under your own `hosts` limit, like the full `openrouter/anthropic/…` id: pi completes the name and sends no host list with it.
 - **`guard.reasonings`** (`schema_version` 3) sets `off` or `minimal` for the judge of one runtime, and wins over `guard.reasoning`. Judges of two makers can need different values: one refuses a call with reasoning off, and another is too slow with it on. A change resets the evidence of that runtime only.
 - **The guard code changed**, so the eval pass and every guard key reset. Seat passes stay.
 

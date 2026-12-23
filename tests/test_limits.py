@@ -72,11 +72,23 @@ class VendorCli(unittest.TestCase):
         for m in ("auto", "free", "router/free", "gemma-3", "oogle/gemma-3", "claude-x", "gpt-x", "nthropic/claude-x"):
             self.assertIsNotNone(limits.refusal(on, "pi", "openrouter/" + m), m)
         self.assertIsNone(limits.refusal(lim(vendor_cli=True, allow=["newlab/m"]), "pi", "openrouter/newlab/m"))
-        self.assertIsNotNone(limits.unrouted(lim(), "pi", "openrouter/claude-x"))
+        self.assertIsNotNone(limits.refusal(lim(vendor_cli=True, allow=["auto"]), "pi", "openrouter/auto"))  # not a full id
+        for m in ("claude-x", "opus"):
+            self.assertIsNotNone(limits.unrouted(lim(), "pi", "openrouter/" + m))
+        self.assertIsNone(limits.unrouted(lim(), "pi", "openrouter/newlab/claude-like"))
+
+    def test_routers_as_the_judge(self):
+        on = lim(hosts="any", vendor_cli=True)
+        for m in ("openrouter/auto", "typesafe/jev-router", "nvidia/switchyard"):
+            self.assertIn("router", limits.refusal(on, "openrouter", m) or "", m)
+            self.assertIsNone(limits.refusal(lim(hosts="any"), "openrouter", m))
+        self.assertIn("can be a router", limits.refusal(on, "openrouter", "somelab/mix"))  # a maker bw does not know
+        self.assertIsNone(limits.refusal(on, "openrouter", "typesafe/jev-1.13"))
+        self.assertIn("must start with openrouter/", limits.refusal(on, "pi", "meta/m"))
 
     def test_a_vendor_name_in_another_vendors_cli(self):
         on = lim(vendor_cli=True)
-        for rt, m in (("codex", "claude-x"), ("claude-code", "gpt-x"), ("claude-code", "gemini-x"), ("agy", "opus"), ("agy", "o4-mini")):
+        for rt, m in (("codex", "claude-x"), ("claude-code", "gpt-x"), ("claude-code", "gemini-x"), ("agy", "opus"), ("agy", "o4-mini"), ("agy", "models/claude-x")):
             self.assertIn("vendor_cli", limits.refusal(on, rt, m) or "", (rt, m))
 
     def test_allow_does_not_skip_it(self):

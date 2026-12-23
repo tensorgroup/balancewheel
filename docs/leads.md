@@ -1,6 +1,7 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-22 (last): `model_limits` ("Limiting models and hosts") and `guard.reasoning` ("The judge, in shadow").
+*Updated 2026-12-22 (last): `model_limits` with `vendor_cli` ("Limiting models and hosts"), and `guard.reasoning` and
+`guard.reasonings` ("The judge, in shadow").
 Updated 2026-12-22 (earlier): bw no longer supports the Kimi Code runtime; its lead, seat, guard, and login text is gone
 ([the CHANGELOG](../CHANGELOG.md) has the upgrade steps, [the stack](stack.md) the reason). Updated 2026-12-22: `lead_share`, leads that take turns ("Sharing the lead evenly"). Also 2026-12-22: a seat whose model declines the attack test ("Seats" in the first-run steps). Updated 2026-12-06: learned rules, part 2 ("Learned rules: rule shadow"): `bw guard review` suggests
 rules, `bw guard learned` lists them, `bw guard forget`. Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
@@ -974,7 +975,9 @@ both to `us`. For no limit, set `hosts` to `any`.
 `vendor_cli` keeps each vendor's models on the vendor's own login and plan. It refuses a Claude model in agy or pi, and a
 GPT model in pi. It refuses a router, because a router can pick any vendor. It also refuses these models as the
 guard's judge or for triage, because bw calls those on OpenRouter. pi completes a partial model name, so a pi model
-must be a full `openrouter/<maker>/<model>` id with a maker that bw knows (or an id in `allow`).
+must be a full `openrouter/<maker>/<model>` id with a maker that bw knows (or a full id in `allow`). A judge or triage
+model needs a known maker too. The rule goes by maker, so it also refuses the open-weight models of Google and OpenAI
+(Gemma, gpt-oss) outside agy and Codex.
 
 A profile can be stricter than the user: `profiles.<name>.model_limits` takes `hosts`, `makers`, `deny`, and `vendor_cli`.
 A looser value is a config error, and the `deny` lists add together.
