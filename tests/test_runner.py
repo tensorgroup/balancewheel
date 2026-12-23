@@ -180,7 +180,8 @@ class Runner(RunnerCase):
     def test_all_capped_keeps_session(self):
         p = self.start(env={"FAKE_MODE_a": "sleep"})
         self.assertTrue(wait_for(lambda: self.fake("a")))
-        for plan in ("pa", "pb"):
+        # The spare plan first: between the two writes bw must not see a free lead, or it switches to it.
+        for plan in ("pb", "pa"):
             quota.record_cap(str(self.state), plan, time.time(), resets_at=time.time() + 3600)
         time.sleep(1.2)
         self.assertIsNone(p.poll())
