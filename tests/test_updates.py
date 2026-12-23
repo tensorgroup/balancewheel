@@ -159,6 +159,14 @@ class Updates(unittest.TestCase):
         self.assertEqual(run.ran(["foo", "up"]), [])
         self.assertEqual(seen[0].result, "skipped-no-lock")
 
+    def test_a_tool_of_a_removed_runtime_updates_with_no_lock(self):
+        # Not "set tools.kimi.runtime": the config refuses that value.
+        run = FakeRun(updates={("kimi", "up"): (0, 0, False)}, versions={("kimi", "-v"): ["1.0", "1.1"]})
+        out = updates.update_all(cfg({"kimi": {"update": ["kimi", "up"], "version": ["kimi", "-v"]}}),
+                                 self.state, NOW, run=run)
+        self.assertEqual(out["kimi"]["result"], "updated")
+        self.assertIsNone(out["kimi"]["runtime"])
+
     def test_explicit_runtime_key_maps_lock(self):
         run = FakeRun(updates={("foo", "up"): (0, 0, False)}, versions={("foo", "-v"): ["1.0", "1.1"]})
         out = updates.update_all(cfg({"foo": {"update": ["foo", "up"], "version": ["foo", "-v"], "runtime": "pi"}}),

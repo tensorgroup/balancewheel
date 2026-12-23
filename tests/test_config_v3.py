@@ -54,6 +54,8 @@ class SchemaV3(unittest.TestCase):
         stops(lambda o: o.update(tools={"k": {"update": ["x"], "runtime": "kimi"}}), f"tools.k.runtime: {gone}tools.k")
         stops(lambda o: o.update(instructions={"targets": {"kimi": "/x/AGENTS.md"}}),
               f"instructions.targets.kimi: {gone}instructions.targets.kimi")
+        stops(lambda o: o.update(local={"seats": [{"name": "mine", "match": "x", "runtime": "kimi"}]}),
+              f"local.seats[0].runtime: {gone}local.seats[0].runtime")
         stops(lambda o: o["guard"].update(models={"kimi": "vendor/j"}), f"guard.models.kimi: {gone}guard.models.kimi")
         o = v3(); o["tools"] = {"kimi": {"update": ["x"]}}  # a tool to update, with no runtime: still fine
         self.assertIn("kimi", load_obj(o)["tools"])

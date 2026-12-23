@@ -35,7 +35,6 @@ window.USAGE_MAP_INFRA = {
     { tone: 'anthropic', label: 'Anthropic', color: '#d97706' },
     { tone: 'openai', label: 'OpenAI', color: '#10a37f' },
     { tone: 'google', label: 'Google', color: '#3b78e7' },
-    { tone: 'moonshot', label: 'Moonshot', color: '#7c3aed' },
     { tone: 'openrouter', label: 'OpenRouter', color: '#e11d48' },
     { tone: 'command', label: 'command', color: '#0891b2' },
     { tone: 'module', label: 'module', color: '#64748b' },

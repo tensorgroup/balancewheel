@@ -65,7 +65,7 @@ nested subagents are moons.
 ## What a panel looks like
 
 You normally never start a panel by hand. The lead convenes one at a checkpoint (a design,
-a plan, a code review, a stuck bug), and you see three lines:
+a plan, a code review, a stuck bug), and you see three lines, like this example:
 
 ```text
 Review panel (astra, opus; gem absent: usage cap): 7 findings, 5 confirmed, 2 refuted, 0 dropped.

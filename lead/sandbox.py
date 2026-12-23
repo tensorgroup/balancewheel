@@ -43,7 +43,7 @@ RuntimeGrants = namedtuple("RuntimeGrants", "read write env private_home deny_wr
 # cannot kill or stop the guard's hook process, which agy reads as "allow" (measured 2026-12-05).
 # deny_node: dirs inside `write` whose node is write-denied (no rename or removal), so the denies on the
 # names inside them cannot be got around by renaming the dir.
-# deny_keychain: no keychain service and no read of ~/Library/Keychains (a runtime whose login is a file).
+# deny_keychain: no keychain service and no read of ~/Library/Keychains (a runtime whose login is a file; none today).
 RuntimeGrants.__new__.__defaults__ = ((), (), False, (), False)
 KEYCHAIN_SERVICES = ("com.apple.SecurityServer", "com.apple.securityd", "com.apple.securityd.xpc")
 

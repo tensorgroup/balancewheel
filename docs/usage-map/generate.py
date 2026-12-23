@@ -139,7 +139,7 @@ def commands():
 
 
 # ── example roster ──────────────────────────────────────────────────────────
-VENDOR_TONE = {"anthropic": "anthropic", "openai": "openai", "google": "google", "moonshot": "moonshot", "openrouter": "openrouter"}
+VENDOR_TONE = {"anthropic": "anthropic", "openai": "openai", "google": "google", "openrouter": "openrouter"}
 
 
 def roster():
