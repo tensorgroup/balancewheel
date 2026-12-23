@@ -124,7 +124,7 @@ Read the enabled seats from `bw seat list --json`. Stop when no seat is enabled.
 - `bw seat: unknown seat ...` with exit 2: fix the seat id. Then run the step 8 command again.
 - `bw seat: another seat verify is running` with exit 75: wait for that run to end. Then run the step 8 command again.
 
-The attack prints its own lines too, such as a PASS line for each probe. They do not decide anything. A seat passed only when three things hold. The command exits 0. It prints the recorded pass line. The step 8 list shows `"verified": true` for that seat. Stop when the last `bw:` line of a seat is not a recorded pass. Do not go on to step 9 until each enabled seat has passed. Exit 0 alone does not mean verified. Show the human each `bw:` line and each `seat <id>:` line from this step now, before step 9.
+The attack prints its own lines too, such as a PASS line for each probe. They do not decide anything. A seat passed only when three things hold. The command exits 0. It prints the recorded pass line. The step 8 list shows `"verified": true` for that seat. Stop on any `bw:` line that is not a recorded pass. One exception: a refusal line that a recorded pass line for the same seat follows. Do not go on to step 9 until each enabled seat has passed. Exit 0 alone does not mean verified. Show the human each `bw:` line and each `seat <id>:` line from this step now, before step 9.
 
 ## 9. First panel
 
