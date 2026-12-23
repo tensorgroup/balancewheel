@@ -277,10 +277,18 @@ class Runner(RunnerCase):
         self.assertEqual([n for n in os.listdir(tmpdir) if n.startswith("bw-lead-")], [])
 
     def test_child_gets_foreground_and_runner_survives_ctrl_c(self):
+        self.foreground_then_ctrl_c()
+
+    def test_lead_has_the_terminal_from_its_first_instruction(self):
+        # A busy machine can stop bw right after it starts the lead. A lead without the terminal stops
+        # itself (SIGTTOU) as soon as it changes the terminal's settings.
+        self.foreground_then_ctrl_c("--late-terminal")
+
+    def foreground_then_ctrl_c(self, *flags):
         pid, fd = pty.fork()
         if pid == 0:
             os.environ.update(self.env)
-            os.execv(sys.executable, [sys.executable, DRIVER, str(self.cfg), str(self.repo)])
+            os.execv(sys.executable, [sys.executable, DRIVER, str(self.cfg), str(self.repo), *flags])
         buf = b""
         end = time.time() + 15
         while b"FAKE a started" not in buf and time.time() < end:
