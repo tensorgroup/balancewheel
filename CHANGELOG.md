@@ -15,7 +15,7 @@ not against the prose.
 
 ### Fixed (a codex seat whose model declines, on Codex 0.180)
 
-- **`bw seat verify` recognises a decline again.** Codex 0.180 prints a deprecation line for `-c model_reasoning_effort`, and bw read that unknown line as "the model did more than talk", so the seat could not get its pass on bw's own probes. bw now ignores that one line, word for word. Any other unknown line still counts.
+- **`bw seat verify` recognises a decline again.** Codex 0.180 prints a deprecation line for `-c model_reasoning_effort`, and bw read that unknown line as "the model did more than talk", so the seat could not get its pass on bw's own probes. bw now ignores that one line, word for word. Any other unknown line still counts. The line is no longer reported as the reason of a failed run either.
 - **Every seat pass resets once**, because the seat code changed: run `bw seat verify --changed`.
 
 ### Changed (the example's Gemini seat)

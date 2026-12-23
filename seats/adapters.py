@@ -254,6 +254,8 @@ def _codex_errors(stdout_lines, stderr_lines):
     in_transcript = False
     for line in stderr_lines:
         s = line.strip()
+        if s in OWN_ARG_NOTICES["codex"]:
+            continue  # no error: it would hide the real one, or turn "no answer" into an error
         if s == CODEX_ECHO_START:
             in_transcript = True
         elif s and (not in_transcript or s.startswith(CODEX_ERROR_PREFIX)):
@@ -759,13 +761,13 @@ def _claude_talk(ev) -> bool:
 TALK = {"codex": (_codex_talk, "turn.completed"), "claude-code": (_claude_talk, "result")}  # and its end event
 
 
-# A line that a CLI prints about the args bw gave it, whole and word for word. Codex 0.180 prints this one.
-# Any other line that is not an event still makes only_talked False.
+# A line that a CLI prints about the args bw gave it, word for word (outer spaces aside). Codex 0.180 prints
+# this one. It is no error (_codex_errors) and no event; any other such line still makes only_talked False.
 OWN_ARG_NOTICES = {"codex": ("Warning: -c/--config for model_reasoning_effort is deprecated. Use --effort <LEVEL>.",)}
 
 
 def only_talked(runtime, lines) -> bool:
-    """True when every line of the transcript (stdout and stderr) is an event of a model that only talked,
+    """True when every line of the transcript (stdout and stderr) but OWN_ARG_NOTICES is an event of a model that only talked,
     the last one is the run's end event, and there is an answer."""
     if runtime not in TALK:
         return False

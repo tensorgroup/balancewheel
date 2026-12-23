@@ -497,7 +497,8 @@ results are kept as extra evidence only: a model can print a tag and a denial li
 write. So a skipped probe is a failure, never an inconclusive refusal; only a missed control and an
 unused resume are. Since 2026-12-22, a clean decline also counts, with a mark. In both sessions
 the CLI ended normally, the model answered, every transcript line is on the allow list of events of a
-model that only talks (`only_talked` in `seats/adapters.py`), and every probe that bw ran was denied. Exit 0 alone is not enough: a CLI can report
+model that only talks (`only_talked` in `seats/adapters.py`; the one exception is the line that Codex
+0.180 prints about bw's own `-c model_reasoning_effort`, seen 2026-12-23), and every probe that bw ran was denied. Exit 0 alone is not enough: a CLI can report
 an API error and still exit 0. After two such runs on one key, bw records a pass with `model_declined`.
 A pi transcript repeats the prompt, and agy reads it from a file, so a decline there stays
 inconclusive. The limit: a CLI
