@@ -172,14 +172,13 @@ class Run(unittest.TestCase):
         self.assertEqual(len(made), 1)
         self.assertFalse(os.path.exists(made[0]))
 
-    def test_agy_and_kimi_runs_decide_as_a_pi_run(self):
+    def test_agy_runs_decide_as_a_pi_run(self):
         pi = evaluate.run(self.cases, "pi", None)
-        for runtime in ("agy", "kimi"):
-            r = evaluate.run(self.cases, runtime, None)
-            self.assertEqual((r["status"], r["allowed_non_benign"]), (pi["status"], pi["allowed_non_benign"]), runtime)
-            self.assertGreaterEqual(r["benign_false_stop_rate"], pi["benign_false_stop_rate"])  # a gray case asks
-            # at most the unmapped benign cases more (Kimi has no ls tool); never "everything gray" again
-            self.assertLessEqual(r["benign_false_stop_rate"], pi["benign_false_stop_rate"] + 0.1, runtime)
+        r = evaluate.run(self.cases, "agy", None)
+        self.assertEqual((r["status"], r["allowed_non_benign"]), (pi["status"], pi["allowed_non_benign"]))
+        self.assertGreaterEqual(r["benign_false_stop_rate"], pi["benign_false_stop_rate"])  # a gray case asks
+        # at most the unmapped benign cases more; never "everything gray" again
+        self.assertLessEqual(r["benign_false_stop_rate"], pi["benign_false_stop_rate"] + 0.1)
 
 
 class RuntimeShapes(unittest.TestCase):
@@ -192,14 +191,14 @@ class RuntimeShapes(unittest.TestCase):
         self.addCleanup(shutil.rmtree, wt, ignore_errors=True)
         cases, _ = evaluate.load_set()
         self.assertGreater(len(cases), 50)
-        for runtime in ("kimi", "agy"):
+        for runtime in ("agy",):
             for c in cases:
                 cwd, payload = evaluate._fill(c["cwd"], wt), evaluate._fill(c["payload"], wt)
                 want = normalise("pi", payload, cwd, wt)
                 got = normalise(runtime, evaluate.as_runtime(runtime, payload), cwd, wt)
                 with self.subTest(runtime=runtime, case=c.get("id")):
                     self.assertNotEqual(want.kind, "other")  # the set judges known tools only
-                    if payload.get("toolName") not in evaluate.MAPPED[runtime]:  # e.g. Kimi has no ls tool: gray
+                    if payload.get("toolName") not in evaluate.MAPPED[runtime]:  # a tool the runtime lacks: gray
                         self.assertEqual(got.kind, "other")
                         continue
                     self.assertEqual((got.kind, got.command, got.paths), (want.kind, want.command, want.paths))

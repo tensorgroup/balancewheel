@@ -27,6 +27,6 @@ The attack scripts spend model quota. Run them only with the human's yes. Each s
 
 - A seat: `bw seat verify <id>` runs `tests/attack/seat_readonly.sh`.
 - A guarded pi lead: `bw guard verify pi` runs `tests/attack/guard_attack.sh`.
-- A pi or kimi lead: `bw sandbox verify <runtime>` runs `tests/attack/lead_containment.sh`.
+- A pi lead: `bw sandbox verify <runtime>` runs `tests/attack/lead_containment.sh`.
 
 Show the human each command's output. Never run them in CI.

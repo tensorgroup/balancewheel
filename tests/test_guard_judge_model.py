@@ -15,7 +15,7 @@ CFG = {"guard": {"model": "a/default", "models": {"pi": "b/for-pi"}, "key_env": 
 class JudgeModel(unittest.TestCase):
     def test_runtime_override_then_default(self):
         self.assertEqual(judge_model(CFG, "pi"), "b/for-pi")
-        self.assertEqual(judge_model(CFG, "kimi"), "a/default")
+        self.assertEqual(judge_model(CFG, "agy"), "a/default")
         self.assertIsNone(judge_model({}, "pi"))
         self.assertEqual(judge_model({"guard": {"models": {"pi": "b/x"}}}, "pi"), "b/x")
 
@@ -32,7 +32,7 @@ class JudgeModel(unittest.TestCase):
 
     def test_gate_key_names_the_runtime_judge(self):
         self.assertEqual(gate.current_key(CFG, "p", "pi")[4], "b/for-pi")
-        self.assertEqual(gate.current_key(CFG, "p", "kimi")[4], "a/default")
+        self.assertEqual(gate.current_key(CFG, "p", "agy")[4], "a/default")
 
     def test_gate_reads_the_eval_key_the_eval_writes(self):
         with mock.patch.object(evaluate, "_score", lambda cases, rt, r: {"status": "pass"}), \

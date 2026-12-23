@@ -16,14 +16,14 @@ class WriteSeeds(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.state = os.path.join(os.path.realpath(self.tmp.name), "state")
-        self.home = verify.safe_home(self.state, "kimi")
+        self.home = verify.safe_home(self.state, "s1")
         self.target = os.path.join(self.home, "config.toml")
 
     def write(self, text=NEW):
-        seed.write_seeds(self.state, "kimi", self.home, {"config.toml": text})
+        seed.write_seeds(self.state, "s1", self.home, {"config.toml": text})
 
     def staged(self):
-        return os.listdir(seed.staging_dir(self.state, "kimi"))
+        return os.listdir(seed.staging_dir(self.state, "s1"))
 
     def test_exact_bytes_mode_and_one_link(self):
         self.write()
@@ -39,8 +39,8 @@ class WriteSeeds(unittest.TestCase):
         self.assertEqual(Path(self.target).read_bytes(), 'x = "café"\n'.encode("utf-8"))
 
     def test_staging_dir_under_state_not_home(self):
-        d = seed.staging_dir(self.state, "kimi")
-        self.assertEqual(d, os.path.join(self.state, "seats", "staging", "kimi"))
+        d = seed.staging_dir(self.state, "s1")
+        self.assertEqual(d, os.path.join(self.state, "seats", "staging", "s1"))
         self.assertEqual(stat.S_IMODE(os.lstat(d).st_mode), 0o700)
         self.assertFalse(sandbox._inside(d, [self.home]))
 
@@ -54,7 +54,7 @@ class WriteSeeds(unittest.TestCase):
                 created.append((path, os.fstat(fd).st_ino if fd is not None else None))
             return real_open(path, flags, *a, **kw)
 
-        staging_ino = os.stat(seed.staging_dir(self.state, "kimi")).st_ino
+        staging_ino = os.stat(seed.staging_dir(self.state, "s1")).st_ino
         with mock.patch("seats.seed.os.open", spy):
             self.write()
         self.assertEqual(len(created), 1)
@@ -147,7 +147,7 @@ class WriteSeeds(unittest.TestCase):
         self.assertEqual(os.lstat(self.target).st_nlink, 1)
 
     def test_stale_staged_files_removed(self):
-        staging = seed.staging_dir(self.state, "kimi")
+        staging = seed.staging_dir(self.state, "s1")
         stale = os.path.join(staging, ".config.toml.deadbeefdeadbeef.tmp")
         Path(stale).write_text('api_key = "left by a crash"\n')
         keep = os.path.join(staging, "keep")
@@ -199,7 +199,7 @@ class WriteSeeds(unittest.TestCase):
         elsewhere = os.path.join(self.tmp.name, "elsewhere")
         os.mkdir(elsewhere)
         os.makedirs(os.path.join(self.state, "seats", "staging"))
-        os.symlink(elsewhere, os.path.join(self.state, "seats", "staging", "kimi"))
+        os.symlink(elsewhere, os.path.join(self.state, "seats", "staging", "s1"))
         with self.assertRaises(verify.Tampered):
             self.write()
         self.assertEqual(os.listdir(elsewhere), [])
@@ -208,7 +208,7 @@ class WriteSeeds(unittest.TestCase):
         other = os.path.join(self.tmp.name, "other-home")
         os.mkdir(other)
         with self.assertRaises(verify.Tampered):
-            seed.write_seeds(self.state, "kimi", self._link(other), {"config.toml": NEW})
+            seed.write_seeds(self.state, "s1", self._link(other), {"config.toml": NEW})
         self.assertEqual(os.listdir(other), [])
 
     def _link(self, aim):
@@ -232,11 +232,11 @@ class StagingOutsideTheSeatSandbox(unittest.TestCase):
                 subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True)
             project = resolve_project(repo, {"projects": {}, "default_profile": "d"})
             state = os.path.join(root, "state")
-            home = verify.safe_home(state, "kimi")
-            staging = seed.staging_dir(state, "kimi")
+            home = verify.safe_home(state, "s1")
+            staging = seed.staging_dir(state, "s1")
             scratch = tempfile.mkdtemp(dir=grants.seat_scratch_root())
             try:
-                rg = adapters.KIMI.grants({"model": "m"}, home)
+                rg = adapters.CODEX.grants({"model": "m"}, home)
                 g = grants.seat_grants(project, home, rg, state, scratch)
             finally:
                 os.rmdir(scratch)
@@ -250,29 +250,29 @@ class StagingOutsideTheSeatSandbox(unittest.TestCase):
 
 
 class WriteSeedsIntoADirFd(unittest.TestCase):
-    """The copy-back and the login move write bytes into a dir bw opened itself (S3)."""
+    """The lead homes write bytes into a dir bw opened itself (S3)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.state = os.path.join(os.path.realpath(self.tmp.name), "state")
-        verify.safe_home(self.state, "kimi")
+        verify.safe_home(self.state, "s1")
 
     def test_bytes_into_a_dir_fd(self):
-        fd = seed.open_dir(self.state, ("seats", "homes", "kimi", "credentials"))
+        fd = seed.open_dir(self.state, ("seats", "homes", "s1", "credentials"))
         try:
-            seed.write_seeds(self.state, "kimi", None, {"x.json": b"{}"}, home_fd=fd)
+            seed.write_seeds(self.state, "s1", None, {"x.json": b"{}"}, home_fd=fd)
         finally:
             os.close(fd)
-        path = os.path.join(self.state, "seats", "homes", "kimi", "credentials", "x.json")
+        path = os.path.join(self.state, "seats", "homes", "s1", "credentials", "x.json")
         self.assertEqual(Path(path).read_bytes(), b"{}")
         self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.lstat(os.path.dirname(path)).st_mode), 0o700)
-        self.assertEqual(os.listdir(seed.staging_dir(self.state, "kimi")), [])
+        self.assertEqual(os.listdir(seed.staging_dir(self.state, "s1")), [])
 
     def test_open_dir_without_make(self):
         with self.assertRaises(FileNotFoundError):
-            seed.open_dir(self.state, ("seats", "logins", "kimi"), make=False)
+            seed.open_dir(self.state, ("seats", "logins", "s1"), make=False)
         self.assertFalse(os.path.lexists(os.path.join(self.state, "seats", "logins")))
 
     def test_open_dir_refuses_a_link(self):
@@ -281,61 +281,8 @@ class WriteSeedsIntoADirFd(unittest.TestCase):
         os.symlink(other, os.path.join(self.state, "seats", "logins"))
         for make in (True, False):
             with self.assertRaises(verify.Tampered):
-                seed.open_dir(self.state, ("seats", "logins", "kimi"), make=make)
+                seed.open_dir(self.state, ("seats", "logins", "s1"), make=make)
         self.assertEqual(os.listdir(other), [])
-
-
-class ReadRegular(unittest.TestCase):
-    """S1: a credential read never follows a link, never blocks on a FIFO, and takes one regular file."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.d = os.path.realpath(self.tmp.name)
-        self.fd = os.open(self.d, os.O_RDONLY | os.O_DIRECTORY)
-        self.addCleanup(os.close, self.fd)
-        Path(self.d, "ok.json").write_bytes(b'{"a": 1}')
-
-    def read(self, name, limit=64):
-        return seed.read_regular(self.fd, name, limit)
-
-    def test_reads_bytes_and_stat(self):
-        data, st = self.read("ok.json")
-        self.assertEqual(data, b'{"a": 1}')
-        self.assertEqual(st.st_ino, os.lstat(os.path.join(self.d, "ok.json")).st_ino)
-
-    def test_mode_set_on_the_open_file(self):
-        os.chmod(os.path.join(self.d, "ok.json"), 0o644)
-        seed.read_regular(self.fd, "ok.json", 64, mode=0o600)
-        self.assertEqual(stat.S_IMODE(os.lstat(os.path.join(self.d, "ok.json")).st_mode), 0o600)
-
-    def test_missing(self):
-        with self.assertRaises(FileNotFoundError):
-            self.read("nope.json")
-
-    def test_hostile(self):
-        secret = os.path.join(self.d, "secret")
-        Path(secret).write_text("secret-bytes")
-        os.symlink(secret, os.path.join(self.d, "link.json"))
-        os.mkfifo(os.path.join(self.d, "fifo.json"))
-        os.mkdir(os.path.join(self.d, "dir.json"))
-        Path(self.d, "hard.json").write_text("{}")
-        os.link(os.path.join(self.d, "hard.json"), os.path.join(self.d, "hard2"))
-        Path(self.d, "big.json").write_bytes(b"x" * 65)
-        for name in ("link.json", "fifo.json", "dir.json", "hard.json", "big.json"):
-            with self.assertRaises(seed.Unsafe, msg=name) as c:
-                self.read(name)
-            self.assertNotIn("secret-bytes", str(c.exception))
-            self.assertNotIn("xxxx", str(c.exception))
-
-    def test_other_owner_refused(self):
-        real = os.fstat
-        def fake(fd):
-            st = real(fd)
-            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, st.st_uid + 1) + tuple(st[5:10]))
-        with mock.patch("seats.seed.os.fstat", fake):
-            with self.assertRaises(seed.Unsafe):
-                self.read("ok.json")
 
 
 class RemoveAt(unittest.TestCase):

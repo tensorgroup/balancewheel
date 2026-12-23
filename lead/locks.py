@@ -12,8 +12,8 @@ import fcntl
 import os
 from typing import Optional
 
-DEFAULT_TOOL_RUNTIME = {"claude": "claude-code", "codex": "codex", "agy": "agy", "pi": "pi", "kimi": "kimi"}
-NON_RUNTIME_TOOLS = frozenset({"orca", "cc-switch"})
+DEFAULT_TOOL_RUNTIME = {"claude": "claude-code", "codex": "codex", "agy": "agy", "pi": "pi"}
+NON_RUNTIME_TOOLS = frozenset({"orca", "cc-switch", "kimi"})  # kimi: a removed runtime, so no lead can be on it
 
 
 def tool_runtime(name, tool_cfg) -> Optional[str]:

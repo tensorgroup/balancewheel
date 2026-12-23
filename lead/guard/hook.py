@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""hook.py — the guard client for agy and Kimi (`hook.py [agy|kimi]`): forward the hook payload to the
-broker, answer what it says in the runtime's own shape.
-
-Kimi (PreToolUse, checked 2026-12-01 in print mode): no output allows; a JSON
-`hookSpecificOutput.permissionDecision = "deny"` stops the call before it runs. A Kimi lead runs
-unattended (`--auto`), so a guard `ask` is a deny with the reason: nobody is there to answer.
+"""hook.py — the guard client for agy (`hook.py agy`): forward the hook payload to the broker, answer
+what it says in agy's own shape. A guarded agy lead runs unattended, so a guard `ask` is a deny with the
+reason: nobody is there to answer.
 
 Thin on purpose. Normalisation and every decision live in the broker. This process has mode
 logic only for failure: an unreachable broker, an error or malformed reply, or no reply within
@@ -12,7 +9,7 @@ the deadline is "allow plus a marker line" in shadow and "deny" in acting. It is
 opinion) only when BW_GUARD_MODE is unset; BW_GUARD_MODE set with the socket or token missing
 is a failure. Python 3.9+ standard library only. bw copies this file to a dir no lead can write.
 """
-CLIENT_DEADLINE = 20  # s: the whole client, well inside the runtimes' 60 s hook timeout (a timeout is an allow)
+CLIENT_DEADLINE = 20  # s: the whole client, well inside agy's 60 s hook timeout (a timeout is an allow)
 
 if __name__ == "__main__":
     # First, before the other imports: SIGALRM ends this process at CLIENT_DEADLINE, and hook.sh then
@@ -39,8 +36,8 @@ INERT_ANSWER = ""
 AGY_ALLOW = '{"decision": "allow"}'
 DEADLINE = 2.0
 MAX_REQUEST = 1024 * 1024  # a request line over this is replaced by a stub
-RUNTIME = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in ("agy", "kimi") else "agy"
-DECISIONS = ("allow", "ask", "block")  # the broker's answers; answer() puts each in the runtime's shape
+RUNTIME = "agy"
+DECISIONS = ("allow", "ask", "block")  # the broker's answers; answer() puts each in agy's shape
 
 
 def drain():
@@ -129,12 +126,6 @@ def ask_broker(sock_path, token, payload, cwd):
 
 
 def answer(decision, reason):
-    if RUNTIME == "kimi":
-        if decision == "allow":
-            return ""
-        why = reason if decision == "block" else "bw guard would ask, and this lead runs unattended: " + reason
-        return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                  "permissionDecisionReason": why}})
     if decision == "allow":  # explicit, so that empty output can only mean the client failed (hook.sh)
         return AGY_ALLOW
     why = reason if decision == "block" else "bw guard would ask, and this lead runs unattended: " + reason
@@ -178,7 +169,7 @@ def main():
     except BaseException as exc:  # last resort: a hook that dies silently has no opinion, so fail closed
         shadow = os.environ.get("BW_GUARD_MODE") == "shadow"
         out = answer("allow" if shadow else "block", "guard unavailable: %s" % type(exc).__name__)
-    if out:  # agy and Kimi read no output as "no opinion"
+    if out:  # agy reads no output as "no opinion"
         sys.stdout.write(out + "\n")
         sys.stdout.flush()
 

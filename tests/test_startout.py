@@ -101,8 +101,8 @@ class Terminal(unittest.TestCase):
 
     def test_rows_align_on_the_longest_name(self):
         r, out = report(True)
-        r.rows("Quota", [("claude-max", "63% left"), ("kimi", "unknown")], "quota")
-        self.assertEqual(out.getvalue().splitlines()[2:], ["  claude-max  63% left", "  kimi        unknown"])
+        r.rows("Quota", [("claude-max", "63% left"), ("plan", "unknown")], "quota")
+        self.assertEqual(out.getvalue().splitlines()[2:], ["  claude-max  63% left", "  plan        unknown"])
 
     def test_details_print_under_their_line_with_no_mark(self):
         r, out = report(True)
@@ -115,11 +115,11 @@ class Terminal(unittest.TestCase):
         r.begin("Updates")
         r.line("Updates", "pi: updated")
         r.ok("Checks", "pi sandbox: passed")
-        r.line("Updates", "kimi: current")
+        r.line("Updates", "codex: current")
         self.assertNotIn("Checks", out.getvalue())
         r.end("Updates")
         self.assertEqual(out.getvalue(),
-                         "\nUpdates\n  · pi: updated\n  · kimi: current\n"
+                         "\nUpdates\n  · pi: updated\n  · codex: current\n"
                          "\nChecks\n  ✓ pi sandbox: passed\n")
 
     def test_a_wait_line_is_never_held_and_prints_under_the_section_on_screen(self):

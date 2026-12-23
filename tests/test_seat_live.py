@@ -33,10 +33,6 @@ def _pi_lines(cwd, ctx):
                 "input": ctx, "output": 1, "cacheRead": 0, "cacheWrite": 0, "cost": {"total": 0.5}}}}]
 
 
-def _kimi_lines(ctx):
-    return [{"type": "token_counting.measured", "tokens": ctx}]
-
-
 class SeatLive(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -68,9 +64,6 @@ class SeatLive(unittest.TestCase):
         shutil.copyfile(FIX / src, p)
         return self.home
 
-    def kimi_index(self, entries):
-        self.write("session_index.jsonl", entries)
-
     def two_worktree_home(self, rt):
         """/w1 has the older session (ctx 1000); /w2 the newer (ctx 2000), next to it where the layout allows."""
         if rt == "codex":
@@ -81,15 +74,9 @@ class SeatLive(unittest.TestCase):
             # a newer file for /w2 inside /w1's folder: only the header's cwd tells them apart
             self.write("sessions/--w1--/b.jsonl", _pi_lines("/w2", 2000), NEW)
             self.write("sessions/--w2--/b.jsonl", _pi_lines("/w2", 2000), NEW)
-        elif rt == "kimi":
-            self.write("sessions/h1/session_a/agents/main/wire.jsonl", _kimi_lines(1000), OLD)
-            self.write("sessions/h2/session_b/agents/main/wire.jsonl", _kimi_lines(2000), NEW)
-            self.kimi_index([
-                {"sessionId": "a", "sessionDir": os.path.join(self.home, "sessions/h1/session_a"), "workDir": "/w1"},
-                {"sessionId": "b", "sessionDir": "h2/session_b", "workDir": "/w2"}])
         return self.home
 
-    # -- the four runtimes ---------------------------------------------------------------------
+    # -- each runtime ---------------------------------------------------------------------
     def test_codex_from_the_seat_home(self):
         u = live.live_usage("codex", str(FIX / "codex"), None, "/w", 0.0)
         self.assertEqual((u["ctx"], u["window"], u["tokens_in"], u["tokens_out"], u["ctx_peak"]),
@@ -117,22 +104,8 @@ class SeatLive(unittest.TestCase):
         u = live.live_usage("pi", home, None, "/w", 0.0, {"provider": {"contextWindow": True}})
         self.assertIsNone(u["window"])
 
-    def test_kimi_from_the_index(self):
-        self.copy_to_home("kimi/session.jsonl", "sessions/wd/session_1/agents/main/wire.jsonl")
-        self.kimi_index([{"sessionId": "s1", "sessionDir": "wd/session_1", "workDir": "/w"}])
-        u = live.live_usage("kimi", self.home, None, "/w", 0.0)
-        self.assertEqual((u["ctx"], u["ctx_peak"], u["window"]), (7000, 7000, None))
-        self.assertEqual(live.live_usage("kimi", self.home, None, "/other", 0.0), live.EMPTY)
-
-    def test_kimi_session_dir_outside_the_root_is_refused(self):
-        self.write("elsewhere/session_1/agents/main/wire.jsonl", _kimi_lines(5))
-        self.kimi_index([{"sessionId": "s1", "sessionDir": "../elsewhere/session_1", "workDir": "/w"},
-                         {"sessionId": "s2", "sessionDir": os.path.join(self.home, "elsewhere/session_1"),
-                          "workDir": "/w"}])
-        self.assertEqual(live.live_usage("kimi", self.home, None, "/w", 0.0), live.EMPTY)
-
     def test_two_worktrees_never_mix(self):
-        for rt in ("codex", "pi", "kimi"):
+        for rt in ("codex", "pi"):
             home = self.two_worktree_home(rt)
             self.assertEqual(live.live_usage(rt, home, None, "/w1", 0.0)["ctx"], 1000, rt)
             self.assertEqual(live.live_usage(rt, home, None, "/w2", 0.0)["ctx"], 2000, rt)
@@ -146,14 +119,6 @@ class SeatLive(unittest.TestCase):
         self.assertEqual(live.live_usage("codex", self.home, "zzz999", "/w", 0.0)["ctx"], 2000)
         # an id that is not a valid session id is ignored, never matched as a pattern
         self.assertEqual(live.live_usage("codex", self.home, "../abc123", "/w", 0.0)["ctx"], 2000)
-        # kimi matches on the index's sessionId
-        self.two_worktree_home("kimi")
-        self.write("sessions/h1/session_c/agents/main/wire.jsonl", _kimi_lines(3000), NEW + 50)
-        self.kimi_index([
-            {"sessionId": "a", "sessionDir": "h1/session_a", "workDir": "/w1"},
-            {"sessionId": "c", "sessionDir": "h1/session_c", "workDir": "/w1"}])
-        self.assertEqual(live.live_usage("kimi", self.home, "a", "/w1", 0.0)["ctx"], 1000)
-        self.assertEqual(live.live_usage("kimi", self.home, None, "/w1", 0.0)["ctx"], 3000)
 
     def test_file_older_than_start_is_ignored(self):
         self.write("sessions/2026/11/27/rollout-a.jsonl", _codex_lines("/w", 1000), OLD)
@@ -296,25 +261,21 @@ class SeatLive(unittest.TestCase):
         self.assertEqual(live.session_root("codex", h, "/w"), "/h/sessions")
         self.assertEqual(live.session_root("claude-code", h, "/w/a.b_c"), "/h/.claude/projects/-w-a-b-c")
         self.assertEqual(live.session_root("pi", h, "/Users/x/repo"), "/h/sessions/--Users-x-repo--")
-        self.assertEqual(live.session_root("kimi", h, "/w"), "/h/sessions")
         self.assertIsNone(live.session_root("agy", h, "/w"))
 
     def test_session_root_without_a_seat_home(self):
         fake = os.path.join(self.tmp.name, "realhome")
         env = {"HOME": fake}
         with mock.patch.dict(os.environ, env):
-            for k in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "KIMI_CODE_HOME"):
+            for k in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
                 os.environ.pop(k, None)
             self.assertEqual(live.session_root("codex", None, "/w"), os.path.join(fake, ".codex", "sessions"))
             self.assertEqual(live.session_root("claude-code", None, "/w"),
                              os.path.join(fake, ".claude", "projects", "-w"))
             self.assertEqual(live.session_root("pi", None, "/w"), os.path.join(fake, ".pi", "agent", "sessions", "--w--"))
-            self.assertEqual(live.session_root("kimi", None, "/w"), os.path.join(fake, ".kimi-code", "sessions"))
-        with mock.patch.dict(os.environ, {"HOME": fake, "CODEX_HOME": "/c", "CLAUDE_CONFIG_DIR": "/cc",
-                                          "KIMI_CODE_HOME": "/k"}):
+        with mock.patch.dict(os.environ, {"HOME": fake, "CODEX_HOME": "/c", "CLAUDE_CONFIG_DIR": "/cc"}):
             self.assertEqual(live.session_root("codex", None, "/w"), "/c/sessions")
             self.assertEqual(live.session_root("claude-code", None, "/w"), "/cc/projects/-w")
-            self.assertEqual(live.session_root("kimi", None, "/w"), "/k/sessions")
 
     def test_local_seat_reads_the_real_home_layout(self):
         fake = os.path.join(self.tmp.name, "realhome")

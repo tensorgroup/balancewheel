@@ -28,7 +28,7 @@ CLONE = "~/.local/share/balancewheel/"
 USER_SKILLS = ("bw-setup", "bw-new-project", "bw-configure", "bw-maintain")
 MAINTAINER_SKILLS = ("bw-privacy-check", "bw-regen-docs", "bw-test")
 
-EXPLICIT = {("bw", "seat"): {"list", "verify", "login"}, ("bw", "panel"): {"ask", "log", "amend", "status"}}
+EXPLICIT = {("bw", "seat"): {"list", "verify"}, ("bw", "panel"): {"ask", "log", "amend", "status"}}
 
 KEEP_CHAIN = "If the existing command already runs bw-statusline, keep its `BW_STATUSLINE_CHAIN` value."
 CHAIN_NEW = "Otherwise, if a `statusLine` command exists, put it in `BW_STATUSLINE_CHAIN` in front of the new command."

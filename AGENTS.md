@@ -19,12 +19,12 @@ refresh that runs the probes with one Orca read; agy awaits its shape), `improve
 as files, bw-owned `inbox.jsonl`, the answers-only view), `ccswitch.py` (`bw setup cc-switch` and the sealed-copy usage reader), `registry.py` (`bw registry`, the derived graph), `checks.py`, and `proc.py`
 (the one shell-out helper modules take as `run=`). `tests/attack/lead_containment.sh`
 attack-tests a lead runtime (spends model quota; not part of `unittest discover`).
-`lead/guard/` holds `bw guard`: the broker, the lexer and rules, the thin clients (`pi_guard.ts`; `hook.py` for agy and Kimi, run through `hook.sh`, which fails closed when `hook.py` dies),
+`lead/guard/` holds `bw guard`: the broker, the lexer and rules, the thin clients (`pi_guard.ts`; `hook.py` for agy, run through `hook.sh`, which fails closed when `hook.py` dies),
 the evidence record, review, learned rules (`learn.py`: eligibility, candidates, the rule fold, the snapshot, and the lift the broker calls; `trust.py`: when the guard log's layout can be trusted), and verification; `tests/attack/guard_attack.sh` attacks it
 (also spends model quota). `seats/` holds `bw seat`: the adapters (`adapters.py`), the brief
 (`brief.py`), sessions and caps (`sessions.py`, `caps.py`), one run (`run.py`), verification
-state and the attack judge (`verify.py`, `judge.py`), a kimi seat's generated config (`kimiconf.py`),
-seeded files in a seat home (`seed.py`), a seat's own login (`login.py`), the other repos a seat may read
+state and the attack judge (`verify.py`, `judge.py`),
+the files bw seeds into a private lead home and the no-follow file helpers (`seed.py`), the other repos a seat may read
 (`readdirs.py`), and the command line (`cli.py`);
 `tests/attack/seat_readonly.sh` attacks it (also spends model quota). `panel/` holds `bw panel`:
 the seat briefs (`templates/`, `render.py`), the roster and stand-ins (`roster.py`), the worker that runs round 1 (`run.py`), merging

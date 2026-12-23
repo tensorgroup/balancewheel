@@ -134,7 +134,7 @@ class RuntimeLockTest(unittest.TestCase):
 class ToolRuntimeTest(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(locks.tool_runtime("claude", {}), "claude-code")
-        self.assertEqual(locks.tool_runtime("kimi", None), "kimi")
+        self.assertEqual(locks.tool_runtime("agy", None), "agy")
 
     def test_config_runtime_wins(self):
         self.assertEqual(locks.tool_runtime("claude", {"runtime": "pi"}), "pi")

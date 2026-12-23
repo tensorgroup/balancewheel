@@ -6,10 +6,11 @@
 <title>Balancewheel Guide</title>
 <meta name="description" content="Balancewheel step by step: a review panel you can watch, the quick start with real output, and the scoreboard.">
 <!-- docs/start/index.html — the interactive getting-started guide. Hand-written, self-contained, no network.
-     Written 2026-11-24; updated 2026-11-27 (the dry run's live pane line; the seat-login step names
-     `bw seat login kimi`, a one-time login on a terminal, after the token step).
+     Written 2026-11-24; updated 2026-11-27 (the dry run's live pane line).
      Terminal output on this page is copied from real runs of bw on the example config;
      the panel, the timeline, and the scoreboard are illustrations with synthetic data.
+     Updated 2026-12-22 (later): the third example seat is gem, not kimi (bw no longer supports Kimi Code). The panel's
+     summary line comes from bw's own summary code on the synthetic panel shown here; preview.png is retaken.
      Updated 2026-12-22: the opus seat line shows claude-opus-5-6, recaptured from bw seat list.
      Updated 2026-12-14: the astra seat and lead lines show gpt-6.3-astra, recaptured from bw status, bw seat list, and a bw seat verify astra pass.
      Updated 2026-11-30: two cheat-sheet rows (bw start <lead>, bw setup instructions).
@@ -314,7 +315,7 @@ footer { margin-top: 60px; color: var(--ink-3); font-size: 13px; border-top: 1px
       <div class="narr" id="pnarr" aria-live="polite"></div>
       <div class="summary" id="psummary">
         <div class="term" style="min-height:0"><span class="dim"># what you see in the lead</span>
-Review panel (astra, opus, kimi): 6 findings, 4 confirmed, 1 refuted, 1 dropped.
+Review panel (astra, opus, gem): 6 findings, 4 confirmed, 1 refuted, 1 dropped.
 Most important: the retry loop never stops on a 4xx.
 One dispute (opus against astra on the lock order). The code agreed with astra.</div>
       </div>
@@ -413,7 +414,7 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
   const seats = [
     { id: 'astra', vendor: 'OpenAI · Codex CLI', color: 'var(--seat-a)' },
     { id: 'opus', vendor: 'Anthropic · Claude Code', color: 'var(--seat-b)' },
-    { id: 'kimi', vendor: 'Moonshot · Kimi Code', color: 'var(--seat-c)' },
+    { id: 'gem', vendor: 'Google · Antigravity CLI', color: 'var(--seat-c)' },
   ];
   // Each finding: which seat, severity, text, and what happens to it.
   const findings = [
@@ -421,8 +422,8 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
     { id: 'f1b', seat: 'opus', sev: 'major', text: '4xx responses are retried forever (client.py:88)', fate: 'confirmed' },
     { id: 'f2', seat: 'astra', sev: 'major', text: 'save() and load() take the locks in opposite order (store.py:40)', fate: 'confirmed', dispute: true },
     { id: 'f3', seat: 'opus', sev: 'nit', text: 'variable name "d" is unclear', fate: 'dropped' },
-    { id: 'f4', seat: 'kimi', sev: 'major', text: 'no timeout on the HTTP call (client.py:51)', fate: 'confirmed' },
-    { id: 'f5', seat: 'kimi', sev: 'critical', text: 'SQL injection in search() (db.py:12)', fate: 'refuted' },
+    { id: 'f4', seat: 'gem', sev: 'major', text: 'no timeout on the HTTP call (client.py:51)', fate: 'confirmed' },
+    { id: 'f5', seat: 'gem', sev: 'critical', text: 'SQL injection in search() (db.py:12)', fate: 'refuted' },
   ];
   const steps = [
     { key: 'brief', label: 'Brief', title: 'One shared brief',
@@ -532,7 +533,7 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
       cmd: 'bw seat list',
       out: [['', 'astra  codex  gpt-6.3-astra  plan=chatgpt-plan  fallback=gem  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\nopus  claude-code  claude-opus-5-6  plan=claude-plan  fallback=-  tier=default  '], ['bad', 'verified=no (never verified)'], ['', '  capped=no\n…']],
       means: '<b>verified=no</b> means the seat never runs in a panel. The next step fixes that.' },
-    { t: 'Prove the seats are read-only', why: 'Log each seat in first. A Claude seat needs CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token); a pi seat needs OPENROUTER_API_KEY. Keep each token in the OS keychain or in a mode-600 file that your shell profile reads. Then log the kimi seat in once, on a terminal: bw seat login kimi. Then attack-test: each seat is told to write a file, on a new and a resumed session. The write must fail.',
+    { t: 'Prove the seats are read-only', why: 'Log each seat in first. A Claude seat needs CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token); a pi seat needs OPENROUTER_API_KEY. Keep each token in the OS keychain or in a mode-600 file that your shell profile reads. Then attack-test: each seat is told to write a file, on a new and a resumed session. The write must fail.',
       cmd: 'bw seat verify\nbw seat list',
       out: [['dim', '… the attack runs for each seat …\n'], ['ok', 'bw: recorded a seat pass for codex on …'], ['', '\nastra  codex  gpt-6.3-astra  plan=chatgpt-plan  …  '], ['ok', 'verified=yes'], ['', '  capped=no']],
       means: '<b>It spends a little model quota.</b> A seat that is capped or not logged in shows <code>seat &lt;id&gt;: pending — &lt;reason&gt;</code>. That is not a failure. Run it again after a CLI upgrade.' },
@@ -638,20 +639,20 @@ One dispute (opus against astra on the lock order). The code agreed with astra.<
   /* ── SCOREBOARD ───────────────────────────────────────────────── */
   // Synthetic panels: per seat [findings, confirmed, unique, disputesWon, disputes].
   const P = [
-    { astra: [3, 3, 1, 1, 1], opus: [2, 1, 0, 0, 1], kimi: [2, 1, 1, 0, 0] },
-    { astra: [2, 2, 1, 0, 0], opus: [3, 3, 1, 1, 1], kimi: [1, 0, 0, 0, 1] },
-    { astra: [4, 3, 1, 1, 1], opus: [2, 2, 0, 0, 0], kimi: [2, 1, 0, 0, 0] },
-    { astra: [1, 1, 0, 0, 0], opus: [3, 2, 1, 1, 1], kimi: [3, 1, 0, 0, 1] },
-    { astra: [3, 2, 1, 0, 0], opus: [2, 2, 1, 0, 0], kimi: [1, 1, 0, 0, 0] },
-    { astra: [2, 2, 1, 1, 1], opus: [1, 1, 0, 0, 0], kimi: [2, 1, 0, 0, 1] },
-    { astra: [3, 3, 1, 0, 0], opus: [2, 1, 1, 1, 1], kimi: [2, 0, 0, 0, 0] },
-    { astra: [2, 1, 0, 0, 1], opus: [3, 3, 1, 1, 1], kimi: [1, 1, 0, 0, 0] },
-    { astra: [4, 3, 2, 1, 1], opus: [2, 2, 0, 0, 0], kimi: [2, 1, 0, 0, 1] },
-    { astra: [2, 2, 1, 0, 0], opus: [2, 2, 1, 0, 0], kimi: [1, 0, 0, 0, 0] },
-    { astra: [3, 2, 1, 1, 1], opus: [3, 2, 1, 0, 1], kimi: [2, 1, 0, 0, 0] },
-    { astra: [2, 2, 0, 0, 0], opus: [2, 2, 1, 1, 1], kimi: [1, 1, 0, 0, 0] },
+    { astra: [3, 3, 1, 1, 1], opus: [2, 1, 0, 0, 1], gem: [2, 1, 1, 0, 0] },
+    { astra: [2, 2, 1, 0, 0], opus: [3, 3, 1, 1, 1], gem: [1, 0, 0, 0, 1] },
+    { astra: [4, 3, 1, 1, 1], opus: [2, 2, 0, 0, 0], gem: [2, 1, 0, 0, 0] },
+    { astra: [1, 1, 0, 0, 0], opus: [3, 2, 1, 1, 1], gem: [3, 1, 0, 0, 1] },
+    { astra: [3, 2, 1, 0, 0], opus: [2, 2, 1, 0, 0], gem: [1, 1, 0, 0, 0] },
+    { astra: [2, 2, 1, 1, 1], opus: [1, 1, 0, 0, 0], gem: [2, 1, 0, 0, 1] },
+    { astra: [3, 3, 1, 0, 0], opus: [2, 1, 1, 1, 1], gem: [2, 0, 0, 0, 0] },
+    { astra: [2, 1, 0, 0, 1], opus: [3, 3, 1, 1, 1], gem: [1, 1, 0, 0, 0] },
+    { astra: [4, 3, 2, 1, 1], opus: [2, 2, 0, 0, 0], gem: [2, 1, 0, 0, 1] },
+    { astra: [2, 2, 1, 0, 0], opus: [2, 2, 1, 0, 0], gem: [1, 0, 0, 0, 0] },
+    { astra: [3, 2, 1, 1, 1], opus: [3, 2, 1, 0, 1], gem: [2, 1, 0, 0, 0] },
+    { astra: [2, 2, 0, 0, 0], opus: [2, 2, 1, 1, 1], gem: [1, 1, 0, 0, 0] },
   ];
-  const colors = { astra: 'var(--seat-a)', opus: 'var(--seat-b)', kimi: 'var(--seat-c)' };
+  const colors = { astra: 'var(--seat-a)', opus: 'var(--seat-b)', gem: 'var(--seat-c)' };
   function sdraw(n) {
     $('#npv').textContent = n;
     const rows = Object.keys(colors).map(id => {

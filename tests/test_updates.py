@@ -56,7 +56,7 @@ class WillUpdate(unittest.TestCase):
     """will_update says which tools update_all would run an update command for (the start notice)."""
 
     def test_it_agrees_with_what_update_all_does(self):
-        tools = {"a": {"update": ["a-up"], "runtime": "pi"}, "b": {"update": ["b-up"], "runtime": "kimi"},
+        tools = {"a": {"update": ["a-up"], "runtime": "pi"}, "b": {"update": ["b-up"], "runtime": "codex"},
                  "self": {"update": ["s-up"], "self_updating": True}, "none": {"version": ["n", "-v"]},
                  "nolock": {"update": ["x-up"]}}
         config = cfg(tools, interval=1)
@@ -82,7 +82,7 @@ class WillUpdate(unittest.TestCase):
             self.assertIn("a", out)
 
     def test_names_in_order(self):
-        config = cfg({"a": {"update": ["a-up"], "runtime": "pi"}, "z": {"update": ["z-up"], "runtime": "kimi"},
+        config = cfg({"a": {"update": ["a-up"], "runtime": "pi"}, "z": {"update": ["z-up"], "runtime": "codex"},
                       "m": {}})
         self.assertEqual(updates.will_update_names(config, {}, NOW), ["a", "z"])
 
@@ -158,6 +158,14 @@ class Updates(unittest.TestCase):
         self.assertIsNone(out["foo"]["runtime"])
         self.assertEqual(run.ran(["foo", "up"]), [])
         self.assertEqual(seen[0].result, "skipped-no-lock")
+
+    def test_a_tool_of_a_removed_runtime_updates_with_no_lock(self):
+        # Not "set tools.kimi.runtime": the config refuses that value.
+        run = FakeRun(updates={("kimi", "up"): (0, 0, False)}, versions={("kimi", "-v"): ["1.0", "1.1"]})
+        out = updates.update_all(cfg({"kimi": {"update": ["kimi", "up"], "version": ["kimi", "-v"]}}),
+                                 self.state, NOW, run=run)
+        self.assertEqual(out["kimi"]["result"], "updated")
+        self.assertIsNone(out["kimi"]["runtime"])
 
     def test_explicit_runtime_key_maps_lock(self):
         run = FakeRun(updates={("foo", "up"): (0, 0, False)}, versions={("foo", "-v"): ["1.0", "1.1"]})
@@ -264,7 +272,7 @@ class Updates(unittest.TestCase):
 
     def test_on_done_called_per_tool_as_it_finishes(self):
         tools = {"slow": {"update": ["slowinst", "x"], "version": ["vs"], "runtime": "pi"},
-                 "fast": {"update": ["fastinst", "x"], "version": ["vf"], "runtime": "kimi"}}
+                 "fast": {"update": ["fastinst", "x"], "version": ["vf"], "runtime": "codex"}}
         run = FakeRun(updates={("slowinst", "x"): (0, 0.5, False), ("fastinst", "x"): (0, 0.05, False)},
                       versions={("vs",): ["1"], ("vf",): ["1"]})
         main = threading.current_thread()
@@ -300,7 +308,7 @@ class Updates(unittest.TestCase):
 
     def test_on_done_raising_is_recorded_and_never_escapes(self):
         tools = {"a": {"update": ["ainst", "x"], "version": ["va"], "runtime": "pi"},
-                 "b": {"update": ["binst", "x"], "version": ["vb"], "runtime": "kimi"}}
+                 "b": {"update": ["binst", "x"], "version": ["vb"], "runtime": "codex"}}
         run = FakeRun(updates={("ainst", "x"): (0, 0, False), ("binst", "x"): (0, 0.2, False)},
                       versions={("va",): ["1", "2"], ("vb",): ["1", "2"]})
         seen = []

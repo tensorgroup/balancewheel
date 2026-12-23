@@ -437,7 +437,7 @@ class CliTests(unittest.TestCase):
     def test_help_lists_guard_subcommands(self):
         out = self.bw("--help").stdout
         self.assertIn("guard review", out)
-        self.assertIn("guard install", out)
+        self.assertIn("guard uninstall agy", out)
 
 
 class EndFixWaveReview(unittest.TestCase):

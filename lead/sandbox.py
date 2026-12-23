@@ -1,4 +1,4 @@
-"""sandbox.py — bw sandbox: OS-level containment for leads that have none of their own (pi, Kimi).
+"""sandbox.py — bw sandbox: OS-level containment for leads that have none of their own (pi).
 
 A lead may write its worktree, the git data it needs to commit, its runtime's own state, and
 its checkpoint dir — nothing else. Git control files stay write-denied, because a hook or
@@ -40,10 +40,10 @@ RuntimeGrants = namedtuple("RuntimeGrants", "read write env private_home deny_wr
 # deny_write: paths inside `write` that stay read-only; rewrite: paths inside a deny_write that the runtime
 # writes again (its own state, not code), always inside `write`, so they cannot widen the grants.
 # own_signals: a process may signal only itself and its direct children (OWN_SIGNALS), so a lead's command
-# cannot kill or stop the guard's hook process, which agy and Kimi read as "allow" (measured 2026-12-05).
+# cannot kill or stop the guard's hook process, which agy reads as "allow" (measured 2026-12-05).
 # deny_node: dirs inside `write` whose node is write-denied (no rename or removal), so the denies on the
 # names inside them cannot be got around by renaming the dir.
-# deny_keychain: no keychain service and no read of ~/Library/Keychains (a runtime whose login is a file).
+# deny_keychain: no keychain service and no read of ~/Library/Keychains (a runtime whose login is a file; none today).
 RuntimeGrants.__new__.__defaults__ = ((), (), False, (), False)
 KEYCHAIN_SERVICES = ("com.apple.SecurityServer", "com.apple.securityd", "com.apple.securityd.xpc")
 
@@ -82,6 +82,7 @@ CANVAS_CONTROL_PORTS = [6768, 15721]
 DEFAULT_COCKPIT_PORT = 8765
 # The secrets every lead profile denies. A lead pushes and installs, so its git credential store and
 # package registry tokens stay readable to it: the seats' longer list is seats.grants.SEAT_SECRET_READS.
+# Kimi Code's login stays on it after bw dropped that runtime: a user may still have the file.
 SECRET_READS = [".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".docker/config.json",
                 ".codex/auth.json", ".claude/.credentials.json", ".kimi-code/credentials", ".pi/agent/auth.json",
                 ".gemini/oauth_creds.json", ".config/gcloud",
@@ -172,7 +173,7 @@ def bw_reads(root=BW_ROOT, which=shutil.which):
 
 
 # Folders under the home folder that many tools share: a Python whose root is one of them (or holds one) gets no
-# read grant, because the grant would cover bw's state dir, Kimi homes, and other apps' data.
+# read grant, because the grant would cover bw's state dir, runtime homes, and other apps' data.
 SHARED_ROOTS = (".local", ".config", ".cache", "Library")
 
 
@@ -297,7 +298,7 @@ def lead_grants(project, runtime, state_dir):
     rules += [("deny", "literal", os.path.join(state, n)) for n in PANEL_READS_FILES]
     # Seatbelt checks a rename against the renamed path only, not the names inside it: a lead could move a
     # writable dir out, change a denied name inside it, and move it back (reproduced 2026-12-05 on
-    # ~/.kimi-code and on a worktree). So the node of every write root, and of every dir between a root
+    # a runtime's home and on a worktree). So the node of every write root, and of every dir between a root
     # and a denied path, cannot be renamed or removed. A literal rule matches the node only: names inside
     # stay writable.
     # A rewrite path is not a root here: the runtime makes it, and it holds only the runtime's own state

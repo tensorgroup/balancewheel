@@ -23,7 +23,7 @@ Read each line of the output with the line shapes in step 8 of the bw-setup skil
 
 Then check each lead runtime in the config, in both directions. A write inside the worktree must land. A write to the main checkout must be refused, also through a symlink.
 
-- A pi or kimi lead: run `bw sandbox verify <runtime>`. The attack checks the inside write and the protected paths.
+- A pi lead: run `bw sandbox verify <runtime>`. The attack checks the inside write and the protected paths.
 - A guarded pi lead: also run `bw guard verify pi`.
 - Each command must print a line that starts with `bw: recorded a`. Any other output: show the output to the human. Then stop.
 - A Claude Code, Codex, or agy lead: no bw command checks it, because it contains itself. Give the human the manual check below.

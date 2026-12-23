@@ -7,7 +7,6 @@ row follows on every path (lead/runs.py); a refusal before that point writes no 
 the CLI's own status, 124 on the wall-clock cap, 75 when bw refuses or cannot start the seat.
 """
 import argparse
-import contextlib
 import os
 import shutil
 import socket
@@ -23,7 +22,7 @@ from lead.guard.review import safe
 from lead.paths import load_config, state_dir
 from lead.projects import resolve_project
 from metrics import store
-from seats import adapters, caps, grants, kimiconf, live, login, readdirs, seed, sessions, verify
+from seats import adapters, caps, grants, live, readdirs, sessions, verify
 from seats import brief as seat_brief
 
 SeatResult = namedtuple("SeatResult",
@@ -183,7 +182,6 @@ class _Run:
         self.read_dirs = []
         self.runtime = self.s["runtime"]
         self.adapter = adapters.SEAT_ADAPTERS[self.runtime]
-        self.seed = ({}, None)  # (files, error) from verify.seed_texts, read once in locked()
         self.base = {"seat": seat, "requested": standin_for or seat, "stand_in_for": standin_for,
                      "runtime": self.runtime, "model": self.s["model"]}
         self.run_id = None
@@ -251,11 +249,7 @@ class _Run:
                 # The home and its code dirs exist before any seat key reads the hook manifests
                 # (verify.seat_home makes them; it raises OSError on a tampered home).
                 safe_home(self.state, self.seat)
-                # One read of the seeded texts per run: the key check and home() use this snapshot.
-                self.seed = verify.seed_texts(self.config, self.seat, self.state)
-                error = self.seed[1]
-                why = (f"sandbox: {safe(verify.config_reason({'runtime': self.runtime, 'seed': f'error: {error}'}))}"
-                       if error else self.unverified())  # before the attack-token skip: no stale seed runs
+                why = self.unverified()
             except (Tampered, OSError) as e:
                 return self.refuse(f"sandbox: seat home tampered: {safe(e)}")
             return self.refuse(why) if why else self.target()
@@ -266,9 +260,8 @@ class _Run:
         """The refusal reason when the seat has no pass on its current key, else None."""
         if self.opts["attack"] and verify.check_token(self.state, self.seat, self.now()):
             return None
-        key = verify.seat_key(self.config, self.state, self.seat, self.run, seed=self.seed)  # read once
-        # run_seat checked the login just before (login_missing); check_run checks it again under the lock
-        if verify._status(self.state, self.seat, key, login_checked=True)[0] is not None:
+        key = verify.seat_key(self.config, self.state, self.seat, self.run)  # read once
+        if verify._status(self.state, self.seat, key)[0] is not None:
             return None
         if key.get("runtime_version") == "unreadable":
             return f"unverified: {self.runtime} version unreadable"
@@ -295,41 +288,13 @@ class _Run:
             return self.refuse("busy", wt)
 
     def home(self, project):
-        """Step 5: the seat home and the scratch dir, removed at the end. A seat with its own login holds
-        that login's lock EXCLUSIVE from the credential check through the CLI's exit (S4, n3): runs in
-        two worktrees share the seat home's credentials/, so one run at a time per seat. A run waits up
-        to login.LOCK_WAIT_S for another run, the attack, or `bw seat login`, then is refused as busy."""
-        if not self.adapter.own_login:
-            return self._home(project)
-        held = contextlib.ExitStack()
-        try:
-            taken = held.enter_context(login.lock(self.state, self.seat, exclusive=True))
-        except OSError as e:  # a link, a FIFO, or a dir at the lock: a refusal, never a crash
-            return self.refuse(f"sandbox: seat home tampered: {safe(e)}", project.worktree)
-        with held:
-            if not taken:
-                return self.refuse(f"busy: the seat login was in use for over {login.LOCK_WAIT_S} s (another "
-                                   "kimi run, bw seat verify, or bw seat login)", project.worktree)
-            return self._home(project)
-
-    def _home(self, project):
+        """Step 5: the seat home and the scratch dir, removed at the end."""
         wt = project.worktree
         try:
             home = safe_home(self.state, self.seat)
             _link_credentials(home, self.adapter.credentials())
-            try:
-                seed.write_seeds(self.state, self.seat, home, self.seed[0])  # the texts the key was read from
-            except Tampered:
-                raise
-            except OSError as e:  # a failed write (no space, EXDEV), not a tampered home
-                return self.refuse(f"sandbox: seat seed: {safe(e.strerror or e)}", wt)
             adapters.make_code_dirs(self.runtime, home)  # again: an attack run skips the seat key
             adapters.scrub_dirs(self.runtime, home)  # nothing a run left to run as code persists
-            if self.adapter.own_login:  # S8: exactly the one login file the seeded config names
-                login.check_run(self.state, self.seat, home,
-                                kimiconf.credential_id(self.seed[0]["config.toml"], self.s["model"]))
-        except login.NoLogin:
-            return self.refuse(login.hint(self.seat), wt)
         except (Tampered, OSError) as e:
             return self.refuse(f"sandbox: seat home tampered: {safe(e)}", wt)
         try:
@@ -471,9 +436,9 @@ def run_seat(config, state, seat, prompt, *, target=None, brief=False, brief_fil
     if why:
         refused = attempt.refuse("usage cap")
         return stand_in(why) if can_stand_in else refused
-    missing = adapters.login_missing(config, state, seat, os.environ)
+    missing = adapters.login_missing(config, seat, os.environ)
     if missing:
-        return attempt.refuse(f"sandbox: {missing}" if missing.startswith(login.TAMPERED) else missing)
+        return attempt.refuse(missing)
     result = attempt.locked()
     if result.ran and result.reason == "usage cap" and can_stand_in:
         # The original ran and has its own row: no extra `ran: false` row for it.
@@ -489,7 +454,7 @@ HOME_PLACEHOLDER = "{home}"  # in an exec argv: the seat home
 
 # Seat CLI flags that take a value: the word after one is a value, not a flag position.
 VALUE_FLAGS = {"-m", "--model", "-c", "--thinking", "--output-format", "--mode", "--permission-mode", "--session",
-               "--resume", "--conversation", "-S", "--setting-sources", "--system-prompt", "--append-system-prompt"}
+               "--resume", "--conversation", "--setting-sources", "--system-prompt", "--append-system-prompt"}
 
 
 def _flag_groups(flags):

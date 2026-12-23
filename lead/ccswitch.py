@@ -91,6 +91,7 @@ ROLLUP_COLUMNS = ("date", "app_type", "model", "request_count", "success_count",
                   "output_tokens", "cache_read_tokens", "cache_creation_tokens", "total_cost_usd")
 PRICING_COLUMNS = ("model_id", "input_cost_per_million", "output_cost_per_million")
 
+# cc-switch's own source names. kimi_session stays: its database keeps the user's older Kimi Code rows.
 DATA_SOURCE_TOOL = {"session_log": "claude", "codex_session": "codex", "gemini_session": "gemini",
                     "pi_session": "pi", "kimi_session": "kimi", "agy_session": "agy"}
 

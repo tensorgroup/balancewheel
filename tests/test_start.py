@@ -26,7 +26,7 @@ GITENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_
           "GIT_COMMITTER_EMAIL": "t@t"}
 NOW = 1_800_000_000.0
 PI_UPDATE = ["brew", "upgrade", "pi"]
-KIMI_UPDATE = ["uv", "tool", "upgrade", "kimi"]
+AGY_UPDATE = ["uv", "tool", "upgrade", "agy"]
 CODEX_UPDATE = ["npm", "i", "-g", "codex"]
 CREATE = ["orca", "terminal", "create"]
 
@@ -40,7 +40,7 @@ class FakeRun:
     def __init__(self, orca="stopped", create_rc=0, open_rc=0, ghostty_rc=0):
         self.orca, self.create_rc, self.open_rc, self.ghostty_rc = orca, create_rc, open_rc, ghostty_rc
         self.ghostty_err = "Ghostty got an error"
-        self.versions = {"pi": "pi 1.0", "kimi": "kimi 1.0", "codex": "codex 1.0"}
+        self.versions = {"pi": "pi 1.0", "agy": "agy 1.0", "codex": "codex 1.0"}
         self.updates = {}  # tuple(argv) -> (name, new_version, sleep_s, rc)
         self.calls = []  # (argv, start, end)
         self.lock = threading.Lock()
@@ -118,10 +118,11 @@ class StartBase(unittest.TestCase):
             "plans": {"pp": {"billing": "plan", "quota": "probe"}, "pk": {"billing": "plan", "quota": "probe"},
                       "pc": {"billing": "plan", "quota": "statusline"}, "ps": {"billing": "metered", "quota": "none"}},
             "leads": {"lp": {"runtime": "pi", "model": "m", "plan": "pp"},
-                      "lk": {"runtime": "kimi", "model": "k", "plan": "pk"},
+                      "lk": {"runtime": "agy", "model": "k", "plan": "pk", "autonomy": "bypass",
+                             "autonomy_source": "config"},
                       "lc": {"runtime": "codex", "model": "c", "plan": "pc"}},
             "seats": {"s1": {"runtime": "codex", "model": "x", "roles": ["review"], "plan": "ps"}},
-            "tools": {"pi": {"update": PI_UPDATE}, "kimi": {"update": KIMI_UPDATE},
+            "tools": {"pi": {"update": PI_UPDATE}, "agy": {"update": AGY_UPDATE},
                       "codex": {"update": CODEX_UPDATE}},
             "profiles": {"p": {"lead_order": ["lp", "lk"], "checkpoints": {"review": {"seats": ["s1"]}}}},
             "default_profile": "p", "projects": {},
@@ -736,7 +737,7 @@ class StartCase(StartBase):
         # any runtime: the dry run says so for a lead that gets no install, and with claude_pane false
         check = ("bw start: would check the live pane's source before the lead starts "
                  "(an unsafe bw checkout uninstalls the pane)\n")
-        for runtime in ("pi", "kimi", "codex", "agy"):
+        for runtime in ("pi", "codex", "agy"):
             with self.subTest(runtime=runtime):
                 out = self.dry_run(lead_runtime=runtime)
                 self.assertIn(check, out)
@@ -772,8 +773,8 @@ class StartCase(StartBase):
             for argv in run.argvs():
                 self.assertTrue(argv[0] == "git" or argv == ["orca", "status", "--json"], argv)
             self.assertFalse(os.path.exists(self.state), "dry run wrote to the state dir")
-            for tool in ("pi", "kimi", "codex", "orca", "mystery"):
-                self.assertIn(f"bw start: would update {tool}:" if tool in ("pi", "kimi", "codex")
+            for tool in ("pi", "agy", "codex", "orca", "mystery"):
+                self.assertIn(f"bw start: would update {tool}:" if tool in ("pi", "agy", "codex")
                               else f"bw start: {tool}:", out)
             self.assertIn("would update pi: brew upgrade pi · lock runtime-pi · installer brew", out)
             self.assertIn("would update codex: npm i -g codex · lock runtime-codex · installer npm", out)
@@ -794,14 +795,14 @@ class StartCase(StartBase):
         run = FakeRun()
         code, out = self.start(run, update=False)
         self.assertEqual(code, 0, out)
-        self.assertEqual([c for c in run.argvs() if tuple(c) in {tuple(PI_UPDATE), tuple(KIMI_UPDATE)}], [])
+        self.assertEqual([c for c in run.argvs() if tuple(c) in {tuple(PI_UPDATE), tuple(AGY_UPDATE)}], [])
         self.assertTrue(any("lead_containment.sh" in c[0][0] for c in self.attacks(run)))
         self.assertIn("bw start: pi sandbox: passed", out)
 
     def test_reverify_of_fast_tool_starts_before_slowest_update_ends(self):
         run = FakeRun()
         run.updates[tuple(PI_UPDATE)] = ("pi", "pi 1.1", 0.0, 0)
-        run.updates[tuple(KIMI_UPDATE)] = ("kimi", "kimi 1.0", 0.0, 0)
+        run.updates[tuple(AGY_UPDATE)] = ("agy", "agy 1.0", 0.0, 0)
         run.updates[tuple(CODEX_UPDATE)] = ("codex", "codex 2.0", 1.0, 0)
         code, out = self.start(run)
         self.assertEqual(code, 0, out)
@@ -839,7 +840,7 @@ class StartCase(StartBase):
         code, out = self.start(run, verify=False)
         self.assertEqual(code, 0, out)
         self.assertIn("bw start: pi sandbox: not tested (--no-verify)", out)
-        self.assertIn("bw start: kimi sandbox: not tested (--no-verify)", out)
+        self.assertIn("bw start: agy sandbox: not tested (--no-verify)", out)
         self.assertEqual(self.attacks(run), [])
 
     def test_start_runs_the_guard_eval_when_its_key_changed(self):
@@ -966,20 +967,20 @@ class StartCase(StartBase):
             self.assertNotIn("guard eval", out)
 
     def test_runtime_no_tool_maps_to_prints_no_update_lock_once(self):
-        del self.config["tools"]["kimi"]
+        del self.config["tools"]["agy"]
         run = FakeRun()
         code, out = self.start(run, verify=False)
         self.assertEqual(out.count("no tool in your config updates"), 1)
-        self.assertIn("bw start: not updated: no tool in your config updates kimi ", out)
+        self.assertIn("bw start: not updated: no tool in your config updates agy ", out)
         self.assertNotIn("updates pi", out)
-        self.assertIn("bw start: kimi sandbox: not tested (--no-verify)", out)
+        self.assertIn("bw start: agy sandbox: not tested (--no-verify)", out)
 
     def test_start_writes_the_registry_with_versions_from_start_json(self):
         run = FakeRun()
         code, out = self.start(run, verify=False)
         with open(os.path.join(self.state, "registry.json")) as f:
             reg = json.load(f)
-        self.assertEqual({t["name"] for t in reg["tools"]}, {"pi", "kimi", "codex"})
+        self.assertEqual({t["name"] for t in reg["tools"]}, {"pi", "agy", "codex"})
         self.assertEqual({t["name"]: t["version"] for t in reg["tools"]},
                          {n: e["after"] for n, e in self.start_json()["tools"].items()})
         self.assertIn("bw start: registry: ", out)
@@ -1126,7 +1127,7 @@ class StartCase(StartBase):
         self.assertEqual(doc["project"], str(self.repo))
         self.assertEqual(doc["tools"]["pi"]["result"], "updated")
         self.assertEqual(doc["tools"]["pi"]["last_update_at"], NOW)
-        self.assertEqual(set(doc["tools"]), {"pi", "kimi", "codex"})
+        self.assertEqual(set(doc["tools"]), {"pi", "agy", "codex"})
         self.assertIn({"runtime": "pi", "kind": "containment", "state": "pending", "reason": "--no-verify"},
                       doc["verify"])
 
@@ -1180,14 +1181,14 @@ class StartCase(StartBase):
     def test_updates_say_what_will_take_time_then_each_tool_in_plain_words(self):
         run = FakeRun()
         run.updates[tuple(PI_UPDATE)] = ("pi", "pi 1.1", 0.0, 0)
-        run.updates[tuple(KIMI_UPDATE)] = ("kimi", "kimi 1.0", 0.0, 7)
+        run.updates[tuple(AGY_UPDATE)] = ("agy", "agy 1.0", 0.0, 7)
         code, out = self.tty_start(run)
         lines = out.splitlines()
-        self.assertIn("  … updating pi, kimi, codex. This can take a minute.", lines)
+        self.assertIn("  … updating pi, agy, codex. This can take a minute.", lines)
         self.assertIn("  ✓ pi: updated pi 1.0 → pi 1.1", lines)
-        self.assertIn("  ✗ kimi: update failed (exit 7: boom)", lines)
+        self.assertIn("  ✗ agy: update failed (exit 7: boom)", lines)
         self.assertIn("  ✗ codex: update failed (exit 127: npm: not found)", lines)
-        self.assertLess(lines.index("  … updating pi, kimi, codex. This can take a minute."), lines.index("  ✓ pi: updated pi 1.0 → pi 1.1"))
+        self.assertLess(lines.index("  … updating pi, agy, codex. This can take a minute."), lines.index("  ✓ pi: updated pi 1.0 → pi 1.1"))
 
     def test_a_config_with_no_update_commands_gets_one_line(self):
         self.config["tools"] = {}
@@ -1224,19 +1225,19 @@ class StartCase(StartBase):
         argvs = [c[0] if isinstance(c, tuple) else c for c in run.calls]
         attacked = [a for a in argvs if a and a[0].endswith(".sh")]
         self.assertTrue(attacked, run.calls)
-        self.assertFalse([a for a in attacked if "kimi" in a[a.index("--") + 1:]], attacked)  # kimi waits for the background
-        self.assertIn("kimi sandbox: checking in the background; the lead's session gets the result",
+        self.assertFalse([a for a in attacked if "agy" in a[a.index("--") + 1:]], attacked)  # agy waits for the background
+        self.assertIn("agy sandbox: checking in the background; the lead's session gets the result",
                       " ".join(out.split()))
         self.bg.assert_called_once()
-        self.assertEqual(self.bg.call_args[0][2], ["kimi"])
-        self.assertIn("lead checks (kimi): running in the background", " ".join(out.split()))
+        self.assertEqual(self.bg.call_args[0][2], ["agy"])
+        self.assertIn("lead checks (agy): running in the background", " ".join(out.split()))
         lines = [ln.strip() for ln in out.splitlines()]
         self.assertLess(lines.index("Checks"), lines.index("Quota"))  # Quota still prints after Checks
 
     def test_plain_lines_keep_checks_before_quota(self):
         code, out = self.start(FakeRun())
         lines = out.splitlines()
-        check = next(i for i, ln in enumerate(lines) if "kimi sandbox: checking in the background" in ln)
+        check = next(i for i, ln in enumerate(lines) if "agy sandbox: checking in the background" in ln)
         quota = next(i for i, ln in enumerate(lines) if ln.startswith("bw start: quota "))
         self.assertLess(check, quota, out)
 
@@ -1245,14 +1246,14 @@ class StartCase(StartBase):
         view = Path(start.startview.path(self.state, runner_key(self.repo)))
         text = view.read_text()
         self.assertIn("- Lead: lp", text)
-        self.assertIn("- kimi sandbox: checking in the background", text)
+        self.assertIn("- agy sandbox: checking in the background", text)
         self.assertIn("- Quota pp:", text)
         self.assertIsNotNone(start.startview.take_unread(self.state, runner_key(self.repo)))
 
     def test_start_json_names_the_background_checks(self):
         self.start(FakeRun())
         items = json.loads((Path(self.state) / "start.json").read_text())["verify"]
-        self.assertIn({"runtime": "kimi", "kind": "containment", "state": "background", "reason": ""}, items)
+        self.assertIn({"runtime": "agy", "kind": "containment", "state": "background", "reason": ""}, items)
 
     def test_a_lead_that_changes_after_the_checks_gets_its_runtime_checked_in_front(self):
         real = start._quota_and_lead
@@ -1268,7 +1269,7 @@ class StartCase(StartBase):
         with mock.patch.object(start, "_quota_and_lead", ql):
             code, out = self.start(run)
         attacked = [c[0] for c in run.calls if c[0] and c[0][0].endswith(".sh")]
-        self.assertTrue([a for a in attacked if "kimi" in " ".join(a)], attacked)  # kimi moved to the front
+        self.assertTrue([a for a in attacked if "agy" in " ".join(a)], attacked)  # agy moved to the front
         self.bg.assert_not_called()  # nothing left for the background
         self.assertIn("Lead: lk", (Path(start.startview.path(self.state, runner_key(self.repo)))).read_text())
 
@@ -1276,7 +1277,7 @@ class StartCase(StartBase):
         self.bg.return_value = False
         self.start(FakeRun())
         text = Path(start.startview.path(self.state, runner_key(self.repo))).read_text()
-        self.assertIn("kimi checks: not run: another background check was running", text)
+        self.assertIn("agy checks: not run: another background check was running", text)
 
     def test_no_background_with_no_verify(self):
         code, out = self.start(FakeRun(), verify=False)
@@ -1464,7 +1465,7 @@ class StartCase(StartBase):
         self.assertNotIn("starting here", out.getvalue())
 
     def test_a_wait_from_a_runtime_with_no_update_tool_does_not_open_checks_above_updates(self):
-        del self.config["tools"]["kimi"]  # kimi has no update tool: its check starts at once
+        del self.config["tools"]["agy"]  # agy has no update tool: its check starts at once
         run = FakeRun()
         run.updates[tuple(PI_UPDATE)] = ("pi", "pi 1.1", 0.3, 0)
         code, out = self.tty_start(run)
@@ -1553,7 +1554,7 @@ class StartCase(StartBase):
         start.start(self.config, self.state, str(self.repo), run=Watching(), out=buf, bw_path=self.bw, env=self.env, now=NOW)
         self.assertTrue(at_attack)
         self.assertIn("Please wait.", at_attack[0])
-        self.assertIn("updating pi, kimi, codex. This can take a minute.", at_attack[0])
+        self.assertIn("updating pi, agy, codex. This can take a minute.", at_attack[0])
 
     def test_a_path_inside_the_same_worktree_counts(self):
         sub = self.repo / "pkg"

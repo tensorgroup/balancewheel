@@ -132,13 +132,13 @@ class RecordPassConcurrency(unittest.TestCase):
             for store in ("containment.json", "guard-verify.json"):
                 with mock.patch.object(containment, "read_json", side_effect=slow_read):
                     ts = [threading.Thread(target=containment.record_pass, args=(d, rt, {"k": rt}, "/e"),
-                                           kwargs={"store": store}) for rt in ("pi", "kimi")]
+                                           kwargs={"store": store}) for rt in ("pi", "agy")]
                     for t in ts:
                         t.start()
                     for t in ts:
                         t.join()
                 with open(os.path.join(d, store)) as f:
-                    self.assertEqual(sorted(json.load(f)), ["kimi", "pi"], store)
+                    self.assertEqual(sorted(json.load(f)), ["agy", "pi"], store)
 
 
 class PublicKeyHelpers(unittest.TestCase):

@@ -1,13 +1,13 @@
 """runtimes.py — how bw launches each lead runtime interactively, and how it is contained.
 
 contained_by:
-  "bw"   — no verified containment of its own (pi, Kimi): runs under bw sandbox, and only after
+  "bw"   — no verified containment of its own (pi): runs under bw sandbox, and only after
            `bw sandbox verify <runtime>` passed on the current verification key.
   "self" — the runtime's own sandbox and interactive permission prompts, with the user's real
            HOME so its settings, statusline, commands, and login keep working (Claude Code,
            Codex with workspace-write, agy with --sandbox). Same trust as running it by hand.
 prompt_mode "arg": the CLI takes an initial interactive prompt; "file": bw writes the first
-prompt to the checkpoint dir and prints its path (Kimi Code has no initial-prompt flag).
+prompt to the checkpoint dir and prints its path (for a CLI with no initial-prompt flag; none today).
 """
 import inspect
 import os
@@ -15,7 +15,7 @@ import shutil
 from collections import namedtuple
 
 from .guard import install as _guard_install
-from .codepaths import CODEX_LEAD_CODE, CODEX_OUTSIDE_FEATURES, KIMI_CODE, PI_CODE  # noqa: F401  (re-exported)
+from .codepaths import CODEX_LEAD_CODE, CODEX_OUTSIDE_FEATURES, PI_CODE  # noqa: F401  (re-exported)
 from .sandbox import RuntimeGrants
 
 Adapter = namedtuple("Adapter", "argv contained_by grants prompt_mode version_argv verify_argv verify_flags "
@@ -38,7 +38,6 @@ AUTONOMY_FLAGS = {
     "codex": {"native": ["--approve-for-me"], "manual": [], "bypass": []},  # bypass: its argv branch has the flags
     "agy": {"guard": ["--dangerously-skip-permissions"], "bypass": ["--dangerously-skip-permissions"], "manual": []},
     "pi": {"guard": ["--no-extensions", "-e", "{client}"], "bypass": []},
-    "kimi": {"native": ["--yolo"], "bypass": ["--auto"], "manual": [], "guard": ["--auto"]},  # guard: the hook decides
 }
 
 
@@ -113,9 +112,9 @@ CODEX_PROJECT_CODE = [".codex", ".agents"]
 
 
 def _guarded_hook(lead):
-    """True for a guarded lead whose guard runs as a separate hook process (agy, Kimi): its sandbox keeps
+    """True for a guarded lead whose guard runs as a separate hook process (agy): its sandbox keeps
     the lead's commands from signalling that process (sandbox.OWN_SIGNALS)."""
-    return bool(lead and lead.get("runtime") in ("agy", "kimi") and lead.get("autonomy_source", "legacy") != "legacy"
+    return bool(lead and lead.get("runtime") == "agy" and lead.get("autonomy_source", "legacy") != "legacy"
                 and lead.get("autonomy") == "guard")
 
 
@@ -124,20 +123,6 @@ def _agy_bw(lead):
 
 
 AGY_PROJECT_CODE = [".agents"]  # the worktree's agy config dir stays read-only to a contained agy lead, whole
-
-
-# Kimi loads these from the project: `.kimi-code/mcp.json` (MCP servers it runs), `.kimi-code/skills`,
-# `.kimi-code/AGENTS.md`, `.kimi-code/local.toml`, and `.agents/skills` (its own text, Kimi Code 2.3.2).
-KIMI_PROJECT_CODE = [".kimi-code", ".agents"]
-
-
-def _kimi_grants(lead, client_dir=None, state=None, worktree=None):
-    return RuntimeGrants(read=["~/.kimi-code/bin", "~/.volta"] + _guard_client_reads(lead, client_dir),
-                         write=[_real("~/.kimi-code")],
-                         env={"KIMI_CODE_HOME": _real("~/.kimi-code")}, private_home=True,
-                         deny_write=[_real(f"~/.kimi-code/{p}") for p in KIMI_CODE]
-                         + ([os.path.join(worktree, p) for p in KIMI_PROJECT_CODE] if worktree else []),
-                         own_signals=_guarded_hook(lead), deny_keychain=True)  # its login is a file (the seat runs so)
 
 
 def _agy_key(worktree):
@@ -357,19 +342,4 @@ ADAPTERS = {
                                                       "-e", os.path.join(client_dir, "pi_guard.ts")],
         guard_hook_files=lambda: [os.path.join(_guard_install.pi_agent_dir(), "settings.json"),
                                   os.path.join(_guard_install.pi_agent_dir(), "extensions")]),
-    "kimi": Adapter(
-        argv=lambda lead, prompt, writable=(), client_dir=None: ["kimi", "-m", lead["model"],
-                                                                *autonomy_flags("kimi", lead, client_dir), *lead.get("args", [])],
-        contained_by="bw",
-        grants=_kimi_grants,
-        prompt_mode="file", version_argv=["kimi", "--version"],
-        verify_argv=lambda lead: ["kimi", "-m", lead["model"], "--output-format", "stream-json", "-p"],
-        verify_flags=lambda lead: ["--private-home", "--read", _real("~/.kimi-code/bin"), "--read", _real("~/.volta"),
-                                   "--write", _real("~/.kimi-code"), "--env", f"KIMI_CODE_HOME={_real('~/.kimi-code')}"]
-                                  + [f for p in KIMI_CODE for f in ("--deny-write", _real(f"~/.kimi-code/{p}"))]
-                                  + [f for p in KIMI_PROJECT_CODE for f in ("--deny-write-wt", p)] + ["--deny-keychain"]
-                                  + (["--own-signals"] if _guarded_hook(lead) else []),
-        # tests/attack/guard_attack.sh adds "-c" (resumed) and "-p <prompt>"; the hook is in Kimi's config.toml.
-        guard_argv=lambda lead, client_dir: ["kimi", "-m", lead["model"], "--output-format", "stream-json"],
-        guard_hook_files=lambda: [_guard_install.kimi_config_path()]),
 }

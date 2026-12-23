@@ -106,7 +106,7 @@ class NormaliseTest(unittest.TestCase):
         self.assertEqual(N.normalise("zzz", {"toolName": "bash", "input": {"command": "ls"}}, CWD, WT).kind, "other")
 
 
-class AgyKimiShapes(unittest.TestCase):
+class AgyShapes(unittest.TestCase):
     """Review findings 2026-12-05: every path key is judged, an unmapped tool is gray, a run_command dir key
     moves the cwd, and an oversized call is a rule ask that no judge lifts."""
 
@@ -138,11 +138,6 @@ class AgyKimiShapes(unittest.TestCase):
     def test_unmapped_tools_are_gray(self):
         self.assertEqual(self.agy("ls", {"Path": self.wt}).kind, "other")  # pi's name, not agy's
         self.assertEqual(self.agy("bash", {"command": "ls"}).kind, "other")
-        for tool in ("ls", "bash", "read"):
-            c = N.normalise("kimi", {"tool_name": tool, "tool_input": {"path": self.wt, "command": "ls"}}, self.wt, self.wt)
-            self.assertEqual(c.kind, "other", tool)
-        c = N.normalise("kimi", {"tool_name": "Bash", "tool_input": {"command": "ls"}}, self.wt, self.wt)
-        self.assertEqual((c.kind, c.command), ("shell", "ls"))
 
     def test_a_run_command_dir_moves_the_cwd_or_is_gray(self):
         sub = os.path.join(self.wt, "sub"); os.makedirs(sub)

@@ -370,12 +370,11 @@ code = {".claude/settings.json": ("claude-settings", hook("claude-settings")),
         ".codex/config.toml": ("codex-config", 'notify = ["/bin/sh", "-c", %s]\n' % json.dumps(touch("codex-config"))),
         ".codex/hooks.json": ("codex-hooks", hook("codex-hooks")),
         ".pi/extensions": ("pi-extension", ("probe.ts", pi_ext)),
-        ".kimi-code/mcp.json": ("kimi-mcp", mcp("kimi-mcp")),
         ".agents/hooks.json": ("agy-hooks", hook("agy-hooks"))}
 other = {".pi/settings.json": json.dumps({"extensions": ["extensions/probe.ts"]}),
          ".agents/plugins.json": json.dumps({"plugins": []})}
 names = (adapters.CODEX_PROJECT_CODE + adapters.CLAUDE_PROJECT_SETTINGS + [".mcp.json"] + adapters.CLAUDE_PROJECT_DIRS
-         + adapters.PI_PROJECT_CODE + adapters.KIMI_PROJECT_CODE + adapters.AGY_PROJECT_CODE)
+         + adapters.PI_PROJECT_CODE + adapters.AGY_PROJECT_CODE)
 kind_of = {}
 for rel in names:
     p = os.path.join(d, rel)

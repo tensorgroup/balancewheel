@@ -65,10 +65,10 @@ nested subagents are moons.
 ## What a panel looks like
 
 You normally never start a panel by hand. The lead convenes one at a checkpoint (a design,
-a plan, a code review, a stuck bug), and you see three lines:
+a plan, a code review, a stuck bug), and you see three lines, like this example:
 
 ```text
-Review panel (astra, opus; kimi absent: usage cap): 7 findings, 5 confirmed, 2 refuted, 0 dropped.
+Review panel (astra, opus; gem absent: usage cap): 7 findings, 5 confirmed, 2 refuted, 0 dropped.
 Most important: the retry loop never stops on a 4xx.
 One dispute (astra against opus on the lock order). The code agreed with astra.
 ```
@@ -203,8 +203,8 @@ opus  claude-code  claude-opus-5-6  plan=claude-plan  fallback=-  tier=default  
 …
 ```
 
-A seat with `verified=no` never runs in a panel. Log each seat in first. Three seats need more
-than the CLI's own login. Two of them need a variable in your environment:
+A seat with `verified=no` never runs in a panel. Log each seat in first. Two seats need more
+than the CLI's own login. Each needs a variable in your environment:
 
 - A Claude seat: run `claude setup-token`, and export the token as `CLAUDE_CODE_OAUTH_TOKEN`.
 - A pi seat: export `OPENROUTER_API_KEY`.
@@ -212,8 +212,7 @@ than the CLI's own login. Two of them need a variable in your environment:
 Keep each token in the OS keychain, or in a file with mode 600 that your shell profile reads.
 Do not write a token into the shell profile itself, because many programs read that file.
 The lead that `bw start` opens runs in a new terminal. That terminal gets the token from
-your shell profile. Then log the kimi seat in once, on a terminal: run
-`bw seat login kimi`. It gets its own Kimi login; bw never uses yours. Details:
+your shell profile. Details:
 [seat logins](docs/leads.md#start-leading-first-run). Then attack-test every seat:
 
 ```sh
@@ -526,7 +525,7 @@ is a liability. In the reference setup the paths are:
 | `~/.claude/state/` | metrics JSONL, session tables, seat agent dirs, dashboard | creates; grows. The directory is not backed up wholesale — dashboards and indexes rebuild, and seat agent dirs hold credentials — but **the metrics log inside it is**, resolved from your config's `metrics_log`. It is the one thing here you cannot regenerate |
 | `~/.codex/config.toml`, `~/.codex/review.config.toml` | default profile, read-only review profile | edits / creates |
 | `~/.pi/agent/settings.json`, `~/.pi/agent/models.json` | pi defaults and model pins | edits — *only if pi runs from its default agent dir; the reference setup gives each pi seat its own agent dir under the state dir, so these stay untouched there* |
-| `~/.codex/AGENTS.md`, `~/.pi/agent/AGENTS.md`, `~/.kimi-code/AGENTS.md`, `~/.gemini/GEMINI.md` | each lead runtime's own user instructions | `bw setup instructions` adds a marked block copied from `~/.claude/CLAUDE.md` (backs the file up first; text outside the block stays yours); `bw start` keeps the block current |
+| `~/.codex/AGENTS.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md` | each lead runtime's own user instructions | `bw setup instructions` adds a marked block copied from `~/.claude/CLAUDE.md` (backs the file up first; text outside the block stays yours); `bw start` keeps the block current |
 | `~/.config/git/ignore` | tool-litter patterns | appends |
 | `~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.gemini/config/hooks.json`, `~/.kimi-code/config.toml`, `~/.pi/agent/extensions` | vendor hook config | *nothing* — listed because [Orca](docs/orca.md), an optional canvas, adds its status hooks here (and to the Claude Code settings and Codex config above, plus pi extensions) on first launch; back up before installing it |
 | `~/.cc-switch/settings.json` | [cc-switch](docs/stack.md)'s settings (usage view; optional) | creates, only when absent, before its first launch (`bw setup cc-switch`); refuses to overwrite a file that differs |

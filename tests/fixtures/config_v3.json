@@ -11,7 +11,6 @@
     "lead-cx": {"runtime": "codex", "model": "vendor/model-b", "plan": "plan-b"},
     "lead-agy": {"runtime": "agy", "model": "vendor/model-d", "plan": "plan-c"},
     "lead-pi": {"runtime": "pi", "model": "router/vendor/model-c", "plan": "metered"},
-    "lead-kimi": {"runtime": "kimi", "model": "vendor/model-e", "plan": "plan-c"},
     "lead-bypass": {"runtime": "claude-code", "model": "vendor/model-a", "plan": "plan-a", "autonomy": "bypass"}
   },
   "seats": {

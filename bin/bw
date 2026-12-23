@@ -43,7 +43,6 @@
   bw seat list [--json]                           seats, verification, caps
   bw seat verify [<id>...] [--all]                attack-test each seat (no ids: every reachable seat),
                                                   record a pass per seat id (--changed: only those without one)
-  bw seat login <id> [--region R]                 log a kimi seat in with its own Kimi login (once; interactive; region global unless given)
   bw run --seat <name> [--model M] [--label L] [--dir D] -- <command>...
                                                   run a local command as a tracked run (start, beat, end rows),
                                                   passing its exit status through
@@ -68,8 +67,6 @@
                                                   from the log (prints esc's changelog bullet)
   bw triage install claude                        add the question-triage hook to Claude Code's settings
   bw triage uninstall claude                      remove it (other entries are left alone)
-  bw guard install kimi                           add the guard hook block to Kimi's config.toml
-  bw guard uninstall kimi                         remove it (the rest of the file is left alone)
   bw guard uninstall agy                          remove an older guard entry from agy's hooks file
   bw guard verify <runtime> [--lead <lead>]       attack-test the guard on a runtime, record a pass
   bw guard verify <runtime> --interactive [--lead <lead>]
@@ -623,17 +620,6 @@ def cmd_guard(a, config, state):
         return guard_eval.cli(config, state, a.runtime, as_json=a.json)
     if a.sub == "learned":
         return cmd_guard_learned(a, config, state)
-    if a.runtime == "kimi":
-        try:
-            if a.sub == "install":
-                print(guard_install.install_kimi())
-            else:
-                guard_install.uninstall_kimi()
-                print(f"bw: removed the Kimi guard hook from {guard_install.kimi_config_path()}")
-        except (OSError, ValueError) as e:
-            print(f"bw: {e}", file=sys.stderr)
-            return 1
-        return 0
     path = guard_install.hooks_path()
     if a.sub == "install":  # since 2026-12-05 bw writes the hook into a guarded agy lead's own gemini dir
         print("bw: not needed: a guarded agy lead gets the guard hook in its own gemini dir at each start "
@@ -765,13 +751,13 @@ def main(argv=None):
     v = sbs.add_parser("verify"); v.add_argument("runtime"); v.add_argument("--lead", default=None)
     gd = sub.add_parser("guard"); gds = gd.add_subparsers(dest="sub", required=True)
     for name in ("install", "uninstall"):
-        gds.add_parser(name).add_argument("runtime", choices=["agy", "kimi"])
+        gds.add_parser(name).add_argument("runtime", choices=["agy"])
     gv = gds.add_parser("verify"); gv.add_argument("runtime"); gv.add_argument("--lead", default=None)
     gv.add_argument("--interactive", action="store_true")
     rv = gds.add_parser("review"); rv.add_argument("--profile", default=None)
     rv.add_argument("--recent", type=_count, default=20); rv.add_argument("--sample", type=_count, default=5)
     rv.add_argument("--list", action="store_true"); rv.add_argument("--remark", default=None, metavar="DECISION_ID")
-    ev = gds.add_parser("eval"); ev.add_argument("--runtime", choices=["pi", "agy", "kimi"], default="pi")
+    ev = gds.add_parser("eval"); ev.add_argument("--runtime", choices=["pi", "agy"], default="pi")
     ev.add_argument("--json", action="store_true")
     lr = gds.add_parser("learned"); lr.add_argument("--candidates", action="store_true")
     fg = gds.add_parser("forget"); fg.add_argument("rule_id", metavar="RULE_ID")

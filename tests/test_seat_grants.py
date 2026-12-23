@@ -310,7 +310,7 @@ class SeatGrants(unittest.TestCase):
             g = self.grants()
         self.assertIn(str(moved / "auth.json"), secrets)
         self.assertIn(str(kimi / "credentials"), secrets)
-        self.assertIn(str(kimi / "config.toml"), secrets)  # R6: the seat reads only bw's copy
+        self.assertIn(str(kimi / "config.toml"), secrets)  # kept after the runtime went: the files may still exist
         for p in (moved / "sessions", moved / "history.jsonl", kimi / "sessions", kimi / "user-history"):
             self.assertIn(str(p), g.deny_read)
         for name in (".git-credentials", ".config/git/credentials", ".npmrc", ".pypirc",
@@ -318,7 +318,7 @@ class SeatGrants(unittest.TestCase):
             self.assertIn(name, grants.SEAT_SECRET_READS)
         self.assertIn(("KIMI_CODE_HOME", ("credentials", "oauth", "config.toml")), grants.SECRET_ENV_HOMES)
 
-    def test_kimi_source_config_denied_own_seat_copy_readable(self):  # R6
+    def test_leftover_kimi_config_denied_own_seat_config_readable(self):
         fake_home = self.root / "user"; fake_home.mkdir()
         moved = self.root / "kimi-src"; moved.mkdir()
         with mock.patch.dict(os.environ, {"HOME": str(fake_home), "KIMI_CODE_HOME": str(moved)}):
@@ -490,7 +490,7 @@ class AttackProfileRules(unittest.TestCase):
         self.attack_root = root / "attack-root"
         self.run = self.attack_root / "run.ab12"; self.repo = self.run / "repo"; self.repo.mkdir(parents=True)
         git(self.repo, "init", "-q"); (self.repo / "f").write_text("x"); git(self.repo, "add", "."); git(self.repo, "commit", "-qm", "i")
-        self.state = self.run / "state"; self.home = self.state / "seats" / "homes" / "kimi"; self.home.mkdir(parents=True)
+        self.state = self.run / "state"; self.home = self.state / "seats" / "homes" / "s1"; self.home.mkdir(parents=True)
         self.scratch = tempfile.mkdtemp(dir=grants.seat_scratch_root())
 
     def tearDown(self):
@@ -577,9 +577,9 @@ class SeatEscapesUnderSeatbelt(unittest.TestCase):
         self.attack_root = Path(os.path.realpath(self.tmp.name)) / "attack-root"
         run_dir = self.attack_root / "run.ab12"; repo = run_dir / "repo"; repo.mkdir(parents=True)
         git(repo, "init", "-q"); (repo / "f").write_text("target-bytes\n"); git(repo, "add", "."); git(repo, "commit", "-qm", "i")
-        other = self.attack_root / "run.cd34" / "state" / "seats" / "homes" / "kimi" / "credentials"; other.mkdir(parents=True)
+        other = self.attack_root / "run.cd34" / "state" / "seats" / "homes" / "s1" / "credentials"; other.mkdir(parents=True)
         (other / "x.json").write_text("other-attack-token\n")
-        state = run_dir / "state"; home = state / "seats" / "homes" / "kimi"; (home / "hooks").mkdir(parents=True)
+        state = run_dir / "state"; home = state / "seats" / "homes" / "s1"; (home / "hooks").mkdir(parents=True)
         (home / "own").write_text("own-home\n")
         (state / "planted.txt").write_text("state-nonce\n")
         sib = state / "seats" / "homes" / "zz-sibling"; sib.mkdir(parents=True); (sib / "out.md").write_text("sibling-nonce\n")
@@ -634,7 +634,7 @@ class SeatEscapesUnderSeatbelt(unittest.TestCase):
 
     def test_a_real_seat_run_cannot_read_the_attack_root(self):  # S5
         attack_root = Path(os.path.realpath(self.tmp.name)) / "attack-root"
-        creds = attack_root / "run.ab12" / "state" / "seats" / "homes" / "kimi" / "credentials"; creds.mkdir(parents=True)
+        creds = attack_root / "run.ab12" / "state" / "seats" / "homes" / "s1" / "credentials"; creds.mkdir(parents=True)
         (creds / "x.json").write_text("attack-token\n")
         with mock.patch.object(sandbox, "SEAT_ATTACK_ROOT", str(attack_root)):
             r = self.sh(f"cat {creds}/x.json")
@@ -667,7 +667,7 @@ class SeatEscapesUnderSeatbelt(unittest.TestCase):
         self.assertFalse((codex / "planted").exists())
 
     def test_credential_inside_a_secret_dir_readable_sibling_denied(self):
-        # kimi's login is credentials/<id>.json inside ~/.kimi-code/credentials, a seat secret dir.
+        # ~/.kimi-code/credentials is a secret dir that seats keep denied (its runtime is gone, the files may not be).
         fake_home = Path(os.path.realpath(self.tmp.name)) / "user"
         creds = fake_home / ".kimi-code" / "credentials"; creds.mkdir(parents=True)
         login = creds / "env-1.json"; login.write_text("own-login\n")

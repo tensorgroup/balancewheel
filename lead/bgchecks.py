@@ -3,7 +3,7 @@
 `bw start` checks the chosen lead's own runtime in front, because no lead may start on a key that
 nobody attacked. It sends every other lead runtime here: one detached child
 
-    python3 -m lead.bgchecks --worktree-key K --runtime pi [--runtime kimi ...]
+    python3 -m lead.bgchecks --worktree-key K --runtime pi [--runtime agy ...]
 
 re-verifies each (`lead.verify.reverify`, skipping a key whose model declined the attack twice in the
 last hours), runs the guard eval where one is due, writes the results to the lead's `start.md`

@@ -32,8 +32,35 @@ class SchemaV3(unittest.TestCase):
         self.assertEqual(load_obj(o)["seats"]["alpha"]["deep_effort"], "max")
         o["seats"]["alpha"]["deep_effort"] = "ultra"
         self.rejects(o, "seats.alpha.deep_effort", "not valid for codex")
-        o["seats"]["alpha"].update(runtime="kimi", effort="high", deep_effort="max")
-        self.rejects(o, "seats.alpha.deep_effort", "not accepted for runtime kimi")
+
+    def test_a_removed_runtime_stops_with_the_key_to_delete(self):
+        # One line, not "must be one of": the user's file was right for an older bw.
+        gone = "bw no longer supports Kimi Code (runtime kimi); delete "
+        old = {"runtime": "kimi", "model": "vendor/model-e"}
+
+        def stops(change, line):
+            o = v3(); change(o)
+            with self.assertRaises(cfg.ConfigError) as e:
+                load_obj(o)
+            self.assertTrue(str(e.exception).endswith(line), str(e.exception))
+            self.assertNotIn("\n", str(e.exception))
+            self.assertNotIn("must be one of", str(e.exception))
+        stops(lambda o: o["seats"].update(k3=dict(old, roles=["review"], plan="plan-c")),
+              f"seats.k3.runtime: {gone}seats.k3, and its name in each profile and fallback")
+        stops(lambda o: o["seats"].update(k3=dict(old, roles=["review"], plan="plan-c", enabled=False)),
+              f"seats.k3.runtime: {gone}seats.k3, and its name in each profile and fallback")
+        stops(lambda o: o["leads"].update(k3=dict(old, plan="plan-c")),
+              f"leads.k3.runtime: {gone}leads.k3, and its name in each profile")
+        stops(lambda o: o.update(tools={"k": {"update": ["x"], "runtime": "kimi"}}), f"tools.k.runtime: {gone}tools.k")
+        stops(lambda o: o.update(instructions={"targets": {"kimi": "/x/AGENTS.md"}}),
+              f"instructions.targets.kimi: {gone}instructions.targets.kimi")
+        stops(lambda o: o.update(local={"seats": [{"name": "mine", "match": "x", "runtime": "kimi"}]}),
+              f"local.seats[0].runtime: {gone}local.seats[0].runtime")
+        stops(lambda o: o["guard"].update(models={"kimi": "vendor/j"}), f"guard.models.kimi: {gone}guard.models.kimi")
+        o = v3(); o["tools"] = {"kimi": {"update": ["x"]}}  # a tool to update, with no runtime: still fine
+        self.assertIn("kimi", load_obj(o)["tools"])
+        o = v3(); o["seats"]["alpha"]["runtime"] = "mystery"  # any other name keeps the list
+        self.rejects(o, "seats.alpha.runtime: must be one of")
 
     def test_lead_share(self):
         self.assertEqual(load_obj(v3())["profiles"]["careful"]["lead_share"], [])
@@ -56,7 +83,7 @@ class SchemaV3(unittest.TestCase):
     def test_defaults_per_runtime_and_source(self):
         c = cfg.load_config(str(V3))
         self.assertEqual(c["schema_version"], 3)
-        want = {"lead-cc": "native", "lead-cx": "native", "lead-agy": "guard", "lead-pi": "guard", "lead-kimi": "manual"}
+        want = {"lead-cc": "native", "lead-cx": "native", "lead-agy": "guard", "lead-pi": "guard"}
         for name, autonomy in want.items():
             self.assertEqual(c["leads"][name]["autonomy"], autonomy, name)
             self.assertEqual(c["leads"][name]["autonomy_source"], "default", name)
@@ -377,7 +404,7 @@ class PlanOrcaAndProbeKeys(unittest.TestCase):
         pl = c["plans"]
         self.assertEqual({n: p["orca_provider"] for n, p in pl.items()}, {n: None for n in pl})
         self.assertEqual(pl["chatgpt-plan"]["quota"], "none")
-        self.assertEqual(pl["kimi-plan"]["quota"], "none")
+        self.assertNotIn("kimi-plan", pl)
         self.assertEqual(pl["claude-plan"]["quota"], "statusline")
         self.assertEqual((pl["google-plan"]["quota"], pl["google-plan"]["probe"]), ("probe", "agy"))
         self.assertEqual(pl["openrouter"]["probe"], "openrouter")

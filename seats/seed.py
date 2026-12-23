@@ -1,5 +1,5 @@
-"""Writing a seat's seeded files (kimi's generated config.toml) into its home before a run, and the
-no-follow file helpers the seat login uses (`open_dir`, `read_regular`, `remove_at`).
+"""Writing the files bw seeds into a private home before a run (the contained Codex and agy leads,
+lead/codexhome.py and lead/agyhome.py), and the no-follow file helpers (`open_dir`, `remove_at`).
 
 Each file is staged in `<state>/seats/staging/<seat>` (mode 0700, bw-only: the seat sandbox reads no
 part of bw's state and writes only its home), then renamed over the name in the home. Both dirs are
@@ -8,7 +8,6 @@ is replaced by a new inode, and a link, a dir, or a FIFO there is refused (Tampe
 and the home are both under the state root, so the rename stays on one filesystem; an EXDEV rename
 fails and leaves no staged file.
 """
-import errno
 import fcntl
 import os
 import re
@@ -24,11 +23,6 @@ _STAGED = re.compile(r"^\..+\.[0-9a-f]{16}\.tmp$")  # _write_one's staged names
 def _tampered(name):
     from seats.verify import Tampered  # late: verify may import this module
     return Tampered(name)
-
-
-class Unsafe(OSError):
-    """A file bw will not read as a credential: a link, not a regular file, a second link, another
-    owner, or too big. The message names the reason only, never the bytes."""
 
 
 def _child_dir(fd, name, make=True):
@@ -72,43 +66,6 @@ def open_dir(state, parts, make=True) -> int:
 def _open_staging(state, seat):
     """A dir fd on `<state>/seats/staging/<seat>`, through a dir-fd chain from the state root."""
     return open_dir(state, STAGING + (seat,))
-
-
-def read_regular(dir_fd, name, limit, mode=None):
-    """(bytes, fstat) of `name` under `dir_fd`: one regular file of this user's, with one link, at
-    most `limit` bytes, opened with O_NOFOLLOW and O_NONBLOCK (a FIFO never blocks). `mode`: set on
-    the open file. Raises FileNotFoundError when absent, Unsafe otherwise."""
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=dir_fd)
-    except FileNotFoundError:
-        raise
-    except OSError as exc:
-        raise Unsafe(f"{name} is a link" if exc.errno == errno.ELOOP else f"{name} cannot be opened") from None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise Unsafe(f"{name} is not a regular file")
-        if st.st_nlink != 1:
-            raise Unsafe(f"{name} has more than one link")
-        if st.st_uid != os.getuid():
-            raise Unsafe(f"{name} is not owned by this user")
-        if st.st_size > limit:
-            raise Unsafe(f"{name} is over {limit} bytes")
-        chunks, left = [], limit + 1
-        while left > 0:
-            chunk = os.read(fd, left)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            left -= len(chunk)
-        data = b"".join(chunks)
-        if len(data) > limit:
-            raise Unsafe(f"{name} is over {limit} bytes")
-        if mode is not None:
-            os.fchmod(fd, mode)
-        return data, st
-    finally:
-        os.close(fd)
 
 
 def _open_owned_dir(parent_fd, name):

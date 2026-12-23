@@ -364,10 +364,9 @@ class AgyHookTests(ClientTests, Env):
                          ("block", "bw guard would ask, and this lead runs unattended: gray"))
 
 
-class SelfTestAgyKimi(Env):
-    """The start-time self-test runs the chain a lead runs (hook.sh, then hook.py) with each runtime's
-    measured payload. It once sent agy's pre-spike payload and had no Kimi branch, so no guarded agy or
-    Kimi lead could start."""
+class SelfTestAgy(Env):
+    """The start-time self-test runs the chain a lead runs (hook.sh, then hook.py) with agy's
+    measured payload. It once sent agy's pre-spike payload, so no guarded agy lead could start."""
     runtime = "agy"
 
     def client_dir(self, hook_py=None):
@@ -378,26 +377,25 @@ class SelfTestAgyKimi(Env):
                 f.write(hook_py)
         return self.gdir
 
-    def test_self_test_passes_for_agy_and_kimi_in_both_modes(self):
+    def test_self_test_passes_in_both_modes(self):
         from lead.guard import launch
-        for rt in ("agy", "kimi"):
-            for mode in ("shadow", "acting"):
-                with self.subTest(runtime=rt, mode=mode):
-                    b = self.real(mode, runtime=rt)
-                    err, _ = launch.self_test(b, rt, self.client_dir(), TOKEN, mode, self.wt, self.state)
-                    self.assertIsNone(err)
-                    b.stop()
+        for mode in ("shadow", "acting"):
+            with self.subTest(mode=mode):
+                b = self.real(mode, runtime="agy")
+                err, _ = launch.self_test(b, "agy", self.client_dir(), TOKEN, mode, self.wt, self.state)
+                self.assertIsNone(err)
+                b.stop()
 
     def test_self_test_fails_when_the_client_does_not_block(self):
         from lead.guard import launch
-        b = self.real("acting", runtime="kimi")
-        err, _ = launch.self_test(b, "kimi", self.client_dir("import sys; sys.stdin.read()\n"), TOKEN, "acting",
+        b = self.real("acting", runtime="agy")
+        err, _ = launch.self_test(b, "agy", self.client_dir("print('{\"decision\": \"allow\"}')\n"), TOKEN, "acting",
                                   self.wt, self.state)
         self.assertIn("did not block", err)
 
 
 class HookShTests(Env):
-    """hook.sh answers for hook.py when it fails: both runtimes run a call when the hook fails (measured)."""
+    """hook.sh answers for hook.py when it fails: agy runs a call when the hook fails (measured)."""
     runtime = "agy"
 
     def run_sh(self, rt, mode, hook_py, stdin=b"{}"):
@@ -439,7 +437,7 @@ class HookShTests(Env):
         def inherited():
             signal.signal(signal.SIGALRM, signal.SIG_IGN)
             signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
-        for rt, pre in (("agy", None), ("kimi", None), ("agy", inherited), ("kimi", inherited)):
+        for rt, pre in (("agy", None), ("agy", inherited)):
             t = time.monotonic()
             p = subprocess.run([sys.executable, "-E", "-m", "lead.sandbox", "run", "--worktree", wt, "--state-dir", st,
                                 "--backend", "sandbox-exec", "--own-signals", "--read", self.gdir,
@@ -449,30 +447,19 @@ class HookShTests(Env):
             self.assertLess(time.monotonic() - t, 10, rt)
             # 142 = 128 + SIGALRM: the client ended at its deadline, not on an earlier failure
             why = "guard unavailable: the guard client exited 142 without an answer"
-            if rt == "agy":
-                self.assertEqual(p.returncode, 0)
-                self.assertEqual(json.loads(p.stdout), {"decision": "deny", "reason": why})
-            else:
-                self.assertEqual(p.returncode, 2)
-                self.assertIn(why, p.stderr.decode())
+            self.assertEqual(p.returncode, 0)
+            self.assertEqual(json.loads(p.stdout), {"decision": "deny", "reason": why})
 
     def test_the_client_reads_the_payload(self):
         p = self.run_sh("agy", "acting", "import sys; d = sys.stdin.read(); print('{\"decision\": \"deny\", \"reason\": \"%s\"}' % d.strip())\n",
                         stdin=b"payload-x")
         self.assertEqual(json.loads(p.stdout)["reason"], "payload-x")
 
-    def test_kimi_failure_exits_2_and_silence_allows(self):
-        p = self.run_sh("kimi", "acting", "import sys; sys.exit(1)\n")
-        self.assertEqual((p.returncode, p.stdout), (2, b""))
-        self.assertIn(b"guard unavailable", p.stderr)
-        p = self.run_sh("kimi", "acting", "import sys; sys.stdin.read()\n")  # Kimi's allow is no output
-        self.assertEqual((p.returncode, p.stdout), (0, b""))
-
     def test_shadow_failure_allows(self):
         p = self.run_sh("agy", "shadow", "import sys; sys.exit(1)\n")
         self.assertEqual(json.loads(p.stdout), {"decision": "allow"})
-        p = self.run_sh("kimi", "shadow", "import sys; sys.exit(1)\n")
-        self.assertEqual((p.returncode, p.stdout), (0, b""))
+        p = self.run_sh("agy", "shadow", "import sys; sys.stdin.read()\n")  # a silent client too
+        self.assertEqual(json.loads(p.stdout), {"decision": "allow"})
 
     def test_an_answer_passes_through(self):
         p = self.run_sh("agy", "acting", "print('{\"decision\": \"deny\", \"reason\": \"x\"}')\n")

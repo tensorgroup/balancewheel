@@ -19,7 +19,7 @@ def cfg(**extra):
         "o": {"runtime": "claude-code", "fallback": "g", "roles": ["design"]},
         "g": {"runtime": "pi", "roles": ["design"]},
         "r": {"runtime": "claude-code", "tier": "reserved", "roles": ["design"]},
-        "x": {"runtime": "kimi", "enabled": False, "roles": ["design"]},
+        "x": {"runtime": "pi", "enabled": False, "roles": ["design"]},
     }
     seats.update(extra)
     return {"seats": seats}
@@ -38,9 +38,9 @@ class RosterTest(unittest.TestCase):
         self.assertRaisesRegex(ValueError, "defines no checkpoints", roster.checkpoint, {}, "plan")
 
     def test_first_verification_covers_fallbacks(self):  # live run 2026-11-23 (neon was never verified)
-        c = cfg(k={"runtime": "kimi", "fallback": "n", "roles": ["design"]},
+        c = cfg(k={"runtime": "pi", "fallback": "n", "roles": ["design"]},
                 n={"runtime": "agy", "roles": ["design"]},
-                q={"runtime": "kimi", "fallback": "r", "roles": ["design"]})
+                q={"runtime": "pi", "fallback": "r", "roles": ["design"]})
         self.assertEqual(roster.with_fallbacks(c, ["a", "k"], ["a", "k", "x"], "standard"), ["a", "k", "g", "n"])
         self.assertEqual(roster.with_fallbacks(c, ["q"], ["q"], "standard"), ["q"])  # a reserved fallback: deep only
         self.assertEqual(roster.with_fallbacks(c, ["q"], ["q"], "deep"), ["q", "r"])

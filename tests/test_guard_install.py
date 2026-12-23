@@ -75,6 +75,31 @@ class Install(unittest.TestCase):
         self.assertEqual(self.load(), {"keep": {"Stop": []}})
         install.uninstall_agy(str(self.dir / "absent.json"))  # no file: fine
 
+    def test_planted_temp_links_are_never_followed(self):
+        d = os.path.dirname(self.path); os.makedirs(d); victim = os.path.join(d, "victim")
+        Path(victim).write_text("keep")
+        for pid in range(os.getpid() - 5, os.getpid() + 5):  # the old predictable names
+            os.symlink(victim, f"{self.path}.{pid}.tmp")
+        install.install_agy(self.path, ""); install.uninstall_agy(self.path)
+        self.assertEqual(Path(victim).read_text(), "keep")
+        self.assertFalse(os.path.islink(self.path))
+        st = os.path.join(d, install.STAGING)
+        self.assertEqual((os.stat(st).st_mode & 0o777, os.listdir(st)), (0o700, []))  # bw's own dir, left empty
+
+    def test_a_planted_staging_link_is_refused(self):
+        d = os.path.dirname(self.path); victim = os.path.join(d, "victim"); os.makedirs(victim)
+        os.symlink(victim, os.path.join(d, install.STAGING))
+        with self.assertRaises((ValueError, OSError)):
+            install.install_agy(self.path, "")
+        self.assertEqual(os.listdir(victim), [])
+
+    def test_a_linked_file_is_refused(self):
+        real = str(self.dir / "real.json"); Path(real).write_text("{}")
+        os.makedirs(os.path.dirname(self.path)); os.symlink(real, self.path)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            install.install_agy(self.path, "")
+        self.assertEqual(Path(real).read_text(), "{}")
+
     def test_hooks_path_env(self):
         with mock.patch.dict(os.environ, {"BW_AGY_HOOKS": "/x/h.json"}):
             self.assertEqual(install.hooks_path(), "/x/h.json")
