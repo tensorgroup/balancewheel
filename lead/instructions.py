@@ -1,7 +1,7 @@
 """instructions.py — `bw setup instructions`: one set of user instructions for every lead runtime.
 
 Each runtime reads its own user-level instructions file (Codex `~/.codex/AGENTS.md`, pi
-`~/.pi/agent/AGENTS.md`, Kimi `~/.kimi-code/AGENTS.md`, agy `~/.gemini/GEMINI.md`, Claude Code
+`~/.pi/agent/AGENTS.md`, agy `~/.gemini/GEMINI.md`, Claude Code
 `~/.claude/CLAUDE.md`), and none reads another's. This copies the user's source file (default
 `~/.claude/CLAUDE.md`) into each target as a marked block:
 
@@ -27,13 +27,11 @@ import tempfile
 import time
 
 DEFAULT_SOURCE = "~/.claude/CLAUDE.md"
-# runtime -> (the env var that moves its home, the file name, the default home). Kimi has no env var
-# here: bw's Kimi lead always runs with KIMI_CODE_HOME=~/.kimi-code (lead/runtimes.py).
+# runtime -> (the env var that moves its home, the file name, the default home).
 RUNTIME_FILES = {
     "claude-code": ("CLAUDE_CONFIG_DIR", "CLAUDE.md", "~/.claude"),
     "codex": ("CODEX_HOME", "AGENTS.md", "~/.codex"),
     "pi": ("PI_CODING_AGENT_DIR", "AGENTS.md", "~/.pi/agent"),
-    "kimi": (None, "AGENTS.md", "~/.kimi-code"),
     "agy": (None, "GEMINI.md", "~/.gemini"),
 }
 # a file that a runtime reads in place of its target: the block there would not be read

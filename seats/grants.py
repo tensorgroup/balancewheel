@@ -14,8 +14,9 @@ from lead import sandbox
 from lead.sandbox import SECRET_READS, Grants, _inside, _real, check_path, refuse_overlap
 
 # The secrets a seat never reads: every lead secret, plus the stores a lead may need and a reviewer
-# never does (registry tokens, git's credential store), agy's token file, and Kimi's oauth dir and
-# config (it holds every provider's api_key; a kimi seat reads only bw's generated copy in its own home).
+# never does (registry tokens, git's credential store), and agy's token file. The Kimi Code paths here and
+# below stay after bw dropped that runtime: a user may still have its files, and its config.toml holds
+# every provider's api_key.
 SEAT_SECRET_READS = SECRET_READS + [".kimi-code/oauth", ".kimi-code/config.toml",
                                     ".gemini/antigravity-cli/antigravity-oauth-token",
                                     ".cargo/credentials", ".cargo/credentials.toml",  # crates.io tokens
@@ -29,7 +30,7 @@ GIT_CONFIG_FILES = [".gitconfig", ".config/git/config", ".config/git/ignore", ".
 
 def secret_paths(home=None):
     """Every seat secret as a real path: SEAT_SECRET_READS under the home, plus the secrets under a
-    runtime home that CODEX_HOME or KIMI_CODE_HOME moves (the adapters honor both)."""
+    runtime home that an env var in SECRET_ENV_HOMES moves."""
     home = home or os.path.expanduser("~")
     out = [os.path.join(home, s) for s in SEAT_SECRET_READS]
     for env, names in SECRET_ENV_HOMES:
@@ -234,8 +235,8 @@ def rename_nodes(roots, code):
 
 
 def lead_store_paths(user_home):
-    """LEAD_SESSION_STORES under the home, plus the stores under a runtime home that CODEX_HOME or
-    KIMI_CODE_HOME moves (the adapters honor both), as real paths."""
+    """LEAD_SESSION_STORES under the home, plus the stores under a runtime home that an env
+    var in STORE_ENV_HOMES moves, as real paths."""
     out = [os.path.join(user_home, s) for s in LEAD_SESSION_STORES]
     for env, names in STORE_ENV_HOMES:
         moved = os.environ.get(env)
@@ -360,7 +361,7 @@ def seat_grants(target, seat_home, runtime_grants, state_dir, scratch, write_fil
     own = [home] + writes + creds
     return Grants(rules, reads, denied, [home, own_scratch] + creds, tools,
                   secret_denies(user_home, own)
-                  # A declared credential inside a secret dir (kimi's credentials/<id>.json) is read
+                  # A declared credential inside a secret dir is read
                   # again after the secret denies; its siblings stay denied.
                   + [f'(allow file-read* (literal "{check_path(c)}"))' for c in creds]
                   + ipc_denies(user_home, keychain)

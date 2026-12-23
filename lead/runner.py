@@ -46,7 +46,7 @@ import uuid
 
 from . import claude_pane, containment, desktop, guard as guardpkg, inbox as inboxmod, orca as orcamod, probes, proc, quota as quotamod, rotation, sandbox, startview, taskworktree, triage as triagemod, turns
 from .handoff import build_handoff, checkpoint_dir, open_panels_section, protocol_text, split_prompt, write_first_prompt
-from .guard import broker as brk, gate, install as guard_install, judge_model, judging, launch, trust as guard_trust
+from .guard import broker as brk, gate, judge_model, judging, launch, trust as guard_trust
 from .guard.launch import GuardUnavailable
 from .guard.review import safe
 from .locks import RuntimeLock
@@ -228,7 +228,7 @@ class Session:
         # a checkout that this lead could change loses the pane on any runtime; only a claude-code lead also
         # gets it installed or updated. run() already refused a bw inside the project.
         claude_pane.ensure(ctx.config, say=ctx.say, project=ctx.project, install=self.lead["runtime"] == "claude-code")
-        # pi/Kimi get the checkpoint dir through bw sandbox grants; self-contained runtimes whose
+        # pi gets the checkpoint dir through bw sandbox grants; self-contained runtimes whose
         # own sandbox stops at the worktree (Codex, agy) get it as an extra writable dir. The panel
         # request dir is inside it, so it needs no grant of its own.
         extra = {"system_prompt": system_prompt} if system else {}
@@ -812,8 +812,6 @@ def _guard_ready(ctx, lead_name):
         return why
     if lead["runtime"] == "agy" and not runtimes.bypass_by_bw(lead):  # unreachable today: agy guard is bw-contained
         return "a guarded agy lead runs under bw sandbox with its own gemini dir; this lead does not"
-    if lead["runtime"] == "kimi" and not guard_install.kimi_installed():
-        return "the Kimi guard hook is not installed; run `bw guard install kimi`"
     sock = os.path.join(ctx.state, "guard", ctx.project.worktree_key, "sock")
     n = len(os.fsencode(sock))
     if n > brk.MAX_PATH:

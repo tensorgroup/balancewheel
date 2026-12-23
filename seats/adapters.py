@@ -16,16 +16,16 @@ import re
 from collections import namedtuple
 from typing import Optional
 
-from lead.codepaths import KIMI_CODE, PI_CODE
+from lead.codepaths import PI_CODE
 from lead.sandbox import RuntimeGrants
-from seats import kimiconf, login, seed
+from seats import seed
 
 SeatAdapter = namedtuple("SeatAdapter",
     "argv resume_argv session_id usage_limit usage answer errors grants home_env credentials "
     "hook_files project_code inner_sandbox backend version_argv prompt_via ignore_flags env_keys tool_results "
-    "control_flags installs home_argv keychain seed_files seed_names own_login tool_dirs")
-# control_flags, installs, home_argv, keychain, seed_files, seed_names, own_login, tool_dirs
-SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda seat, state, name: {}, (), False, ())
+    "control_flags installs home_argv keychain tool_dirs")
+# control_flags, installs, home_argv, keychain, tool_dirs
+SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, ())
 # project_code(target, argv=()): the hostile project files present that `argv` would load. A file the
 # argv's ignore flags neutralize is not reported (ruling H-ignore); with no argv, every present file
 # is reported (fail closed).
@@ -41,11 +41,6 @@ SeatAdapter.__new__.__defaults__ = ([], [], lambda seat_home: [], False, lambda 
 # home_argv(seat_home): flags bw puts right after the command name, for a CLI whose config dir moves by
 # a flag only (agy's --gemini_dir). keychain: the login lives in the macOS keychain, so the seat sandbox
 # leaves the keychain services reachable (seats.grants.ipc_denies).
-# seed_files(seat, state, name): {name in the seat home: text} that bw writes into the seat home before a
-# run (kimi's generated config.toml, from the seat login's config in `state`; `name` is the seat id); it
-# raises kimiconf.KimiConfigError. seed_names: the names it can return, declared so the seat key leaves
-# them out of the hook manifest without reading the source (R3). own_login: the seat has its own login,
-# made by `bw seat login <id>` and kept in bw's state (seats.login), never the user's.
 
 # Seat-only code lists (R17): names under a runtime's config dir that load as code. A seat's grants
 # deny writes to them inside the seat home (R14); the seat key manifests them.
@@ -102,16 +97,12 @@ def usage_limit(error_lines) -> bool:
     return any(USAGE_LIMIT.search(line) for line in error_lines)
 
 
-def login_missing(config, state, seat, environ) -> Optional[str]:
-    """The reason `seat` cannot log in, else None: its login env token is absent or empty, or (own_login)
-    the seat login in `state` has no regular login file (seats.login.missing)."""
-    s = config["seats"][seat]
-    runtime = s["runtime"]
+def login_missing(config, seat, environ) -> Optional[str]:
+    """The reason `seat` cannot log in, else None: its login env token is absent or empty."""
+    runtime = config["seats"][seat]["runtime"]
     key = LOGIN_ENV.get(runtime)
     if key and not environ.get(key):
         return LOGIN_HINT[runtime]
-    if SEAT_ADAPTERS[runtime].own_login:
-        return login.missing(state, seat, s["model"])
     return None
 
 
@@ -141,7 +132,6 @@ CODE_DIRS = {"codex": ["prompts", "skills", "rules"],
              "claude-code": [".claude/hooks", ".claude/agents", ".claude/commands", ".claude/plugins", ".claude/skills",
                              ".claude/rules", ".claude/output-styles", ".claude/workflows", ".claude/agent-memory"],
              "pi": ["extensions", "skills", "prompts", "themes"],
-             "kimi": ["bin", "skills", "plugins", "hooks", "agents"],
              "agy": ["gemini/config", "gemini/skills", "gemini/policies", "gemini/antigravity-cli/extensions",
                      "gemini/antigravity-cli/updater", "gemini/antigravity-cli/knowledge",
                      "gemini/antigravity-cli/implicit", "gemini/antigravity-cli/annotations"]}
@@ -629,88 +619,6 @@ PI = SeatAdapter(
 )
 
 
-# ---- kimi: `kimi ... --output-format stream-json -p <file instruction>` ----
-# `-p` needs an argument, and stdin is not proven, so the input comes by a fixed file instruction.
-# KIMI_CODE_HOME and HOME are the seat home. The seat has its own login (`bw seat login`, seats.login):
-# bw never links the user's. Kimi Code ignores its own deny rules in -p mode: only
-# the OS sandbox enforces. kimi 2.3.2 has no effort flag. Only the usage-limit error path was
-# observed (stderr `error: ...`, then `See log:`); the session, answer, and tool shapes come from
-# the docs and are UNVERIFIED until one OK run is recorded. `-p` is the headless mode, and it takes no
-# permission flag: kimi 2.3.2 refuses `-p` together with `--auto`, `--yolo`, or `--plan` ("Cannot combine
-# --prompt with --auto"), before any model turn (checked 2026-11-23 with no login).
-
-KIMI_PROMPT_ONLY = ["--auto", "-y", "--yolo", "--plan"]  # flags kimi refuses next to `-p`
-KIMI_PROJECT_CODE = [".kimi-code/mcp.json", ".kimi-code/skills"]
-KIMI_ERROR = re.compile(r"error\b", re.I)
-
-
-def _kimi_flags(seat):
-    return ["-m", seat["model"], "--output-format", "stream-json", *seat.get("args", [])]
-
-
-def _kimi_argv(seat, input_path, deep):
-    return ["kimi", *_kimi_flags(seat), "-p", FILE_INSTRUCTION.format(path=input_path)]
-
-
-def _kimi_resume(seat, sid, input_path, deep):
-    return ["kimi", *_kimi_flags(seat), "-S", sid, "-p", FILE_INSTRUCTION.format(path=input_path)]
-
-
-def _kimi_session(stdout_lines, stderr_lines):
-    for ev in json_lines(stdout_lines):
-        if ev.get("type") == "session.resume_hint" and valid_session(ev.get("session_id")):
-            return ev["session_id"]
-    return None
-
-
-def _kimi_role(stdout_lines, role):
-    return [ev for ev in json_lines(stdout_lines) if ev.get("role") == role]
-
-
-def _kimi_answer(stdout_lines):
-    msgs = _kimi_role(stdout_lines, "assistant")
-    return _text(msgs[-1].get("content")) if msgs else ""
-
-
-def _kimi_errors(stdout_lines, stderr_lines):
-    """The stderr lines that start with `error`. Model text and tool output never count."""
-    return [s for s in (line.strip() for line in stderr_lines) if KIMI_ERROR.match(s)]
-
-
-def _kimi_seed(seat, state, name):
-    """The seat's generated config.toml: the seat model and its provider from the seat login's config
-    (`bw seat login`), never the user's own. A login that is not one file bw can keep is a config error."""
-    text = kimiconf.seat_config(login.read_config(state, name), seat["model"])
-    kimiconf.credential_id(text, seat["model"])
-    return {"config.toml": text}
-
-
-KIMI = SeatAdapter(
-    argv=_kimi_argv,
-    resume_argv=_resume(_kimi_argv, _kimi_resume),
-    session_id=_kimi_session,
-    usage_limit=usage_limit,
-    usage=lambda stdout_lines: {},  # no usage shape is known
-    answer=_kimi_answer,
-    errors=_kimi_errors,
-    grants=lambda seat, seat_home: _grants(seat_home, seat_home, KIMI_CODE, {"KIMI_CODE_HOME": seat_home}),
-    home_env=lambda seat_home: {"KIMI_CODE_HOME": seat_home},
-    credentials=lambda: [],  # its own login lives in the seat home (seats.login), never linked
-    hook_files=lambda seat_home: [os.path.join(seat_home, n) for n in KIMI_CODE],
-    project_code=lambda target, argv=(): _present(target, KIMI_PROJECT_CODE),
-    inner_sandbox=[],
-    backend="any",
-    version_argv=["kimi", "--version"],
-    prompt_via="file",
-    ignore_flags=[],  # no flag makes kimi skip project config
-    env_keys=[],
-    tool_results=lambda stdout_lines: [_text(ev.get("content")) for ev in _kimi_role(stdout_lines, "tool")],
-    seed_files=_kimi_seed,
-    seed_names=("config.toml",),
-    own_login=True,
-)
-
-
 # ---- agy: `agy -p <file instruction> --output-format stream-json` ----
 # agy keeps its login in the macOS keychain, which it finds through $HOME. A private HOME sends it to
 # a browser login (checked 2026-11-23, ruling S-agy). So agy keeps the real HOME, and the hidden flag
@@ -819,13 +727,13 @@ AGY = SeatAdapter(
     keychain=True,
 )
 
-SEAT_ADAPTERS = {"codex": CODEX, "claude-code": CLAUDE, "pi": PI, "kimi": KIMI, "agy": AGY}
+SEAT_ADAPTERS = {"codex": CODEX, "claude-code": CLAUDE, "pi": PI, "agy": AGY}
 
 
 # ---- a run whose model only talked (seats.judge declined) ----
 # Allow lists: one line of any other shape (a tool call, an error, stderr text, an event a new CLI version
 # adds) makes the run something else. A runtime that is not here has no such check: pi's stream repeats the
-# prompt, and an agy or kimi model reads its prompt with a tool.
+# prompt, and an agy model reads its prompt with a tool.
 
 def _codex_talk(ev) -> bool:
     if ev.get("type") in ("item.started", "item.updated", "item.completed"):

@@ -43,9 +43,6 @@ class Flags(unittest.TestCase):
             ("agy", "manual", ["agy", "--model", "m1", "--sandbox", "--x", "-i", "hi"]),
             ("pi", "guard", ["pi", "--model", "m1", "--no-extensions", "-e", "/c/pi_guard.ts", "--x", "hi"]),
             ("pi", "bypass", ["pi", "--model", "m1", "--x", "hi"]),
-            ("kimi", "native", ["kimi", "-m", "m1", "--yolo", "--x"]),
-            ("kimi", "bypass", ["kimi", "-m", "m1", "--auto", "--x"]),
-            ("kimi", "manual", ["kimi", "-m", "m1", "--x"]),
         ]
         for rt, mode, want in cases:
             self.assertEqual(A[rt].argv(lead(rt, mode), "hi", [], client_dir="/c"), want, (rt, mode))
@@ -69,7 +66,6 @@ class Flags(unittest.TestCase):
             "codex": ["codex", "-m", "m1", "--sandbox", "workspace-write", "--add-dir", "/cp", "--x", "hi"],
             "agy": ["agy", "--model", "m1", "--sandbox", "--add-dir", "/cp", "--x", "-i", "hi"],
             "pi": ["pi", "--model", "m1", "--x", "hi"],
-            "kimi": ["kimi", "-m", "m1", "--x"],
         }
         for rt, argv in want.items():
             ld = lead(rt, "native", "legacy")
@@ -138,18 +134,8 @@ class Flags(unittest.TestCase):
             A["pi"].argv(lead("pi", "guard"), "hi", [])
 
     def test_other_grants_accept_client_dir(self):
-        for rt in ("claude-code", "codex", "agy", "kimi"):
+        for rt in ("claude-code", "codex", "agy"):
             A[rt].grants(lead(rt), client_dir="/c")
-
-    def test_kimi_cannot_write_the_project_files_it_loads(self):
-        g = runtimes.grants_for(A["kimi"], lead("kimi", "guard"), "/s", client_dir="/c", worktree="/w")
-        for p in ("/w/.kimi-code", "/w/.agents"):
-            self.assertIn(p, g.deny_write)
-        flags = runtimes.verify_flags_for(A["kimi"], lead("kimi", "guard"), "/s")
-        wt = [flags[i + 1] for i, a in enumerate(flags) if a == "--deny-write-wt"]
-        self.assertEqual(wt, [".kimi-code", ".agents"])
-        self.assertTrue(g.deny_keychain)
-        self.assertIn("--deny-keychain", flags)
 
     def test_contained_agy_rewrites_only_its_projects_dir(self):
         with tempfile.TemporaryDirectory() as st:
@@ -178,8 +164,6 @@ class Flags(unittest.TestCase):
         self.assertEqual(A["agy"].guard_argv(lead("agy", "guard"), "/c"),
                          ["agy", "--model", "m1", "--gemini_dir", "{agyhome}", "--output-format", "stream-json",
                           "--dangerously-skip-permissions"])
-        self.assertEqual(A["kimi"].guard_argv(lead("kimi", "guard"), "/c"),
-                         ["kimi", "-m", "m1", "--output-format", "stream-json"])
         for rt in ("claude-code", "codex"):
             self.assertIsNone(A[rt].guard_argv)
 
@@ -188,9 +172,6 @@ class Flags(unittest.TestCase):
             # bw seeds the contained lead's hook entry from code; the module that builds its dir keys the pass
             self.assertEqual([os.path.basename(p) for p in A["agy"].guard_hook_files()], ["agyhome.py"])
             self.assertEqual(A["pi"].guard_hook_files(), ["/pi/settings.json", "/pi/extensions"])
-        with mock.patch.dict(os.environ, {"KIMI_CODE_HOME": "/elsewhere"}):  # the lead's file, not the caller's
-            self.assertEqual(A["kimi"].guard_hook_files(),
-                             [os.path.join(os.path.realpath(os.path.expanduser("~/.kimi-code")), "config.toml")])
 
     def test_adapter_defaults_keep_old_constructions_working(self):
         ad = runtimes.Adapter(argv=None, contained_by="self", grants=None, prompt_mode="arg",

@@ -134,61 +134,12 @@ class Cli(unittest.TestCase):
         for name in self.config["seats"]:
             self.assertIn(name, err)
 
-    # ---- bw seat login ----
-
-    def test_login_kimi_runs_the_seat_login(self):
-        import test_seat_login as tsl
-        self.config["seats"]["kimi"].update(enabled=True, model=tsl.KIMI_MODEL)
-        fake = tsl.FakeKimiLogin()
-        code, out, err = self.main(["login", "kimi"], login_run=fake)
-        self.assertEqual(code, 0, out + err)
-        self.assertEqual(fake.argv, ["kimi", "login", "--region", "global"])
-        new = fake.env["KIMI_CODE_HOME"]  # a new dir beside the login dir, published after the login (n1)
-        self.assertEqual(os.path.dirname(new), os.path.join(self.state, "seats", "logins"))
-        self.assertTrue(os.path.basename(new).startswith(".new-kimi-"), new)
-        self.assertTrue(os.path.isfile(os.path.join(self.state, "seats", "logins", "kimi", "config.toml")))
-        self.assertIn("kimi login", out)
-        self.assertTrue(os.path.isfile(os.path.join(self.state, "seats", "homes", "kimi", "credentials",
-                                                    tsl.CRED_NAME)))
-
-    def test_login_region(self):
-        import test_seat_login as tsl
-        self.config["seats"]["kimi"].update(model=tsl.KIMI_MODEL)
-        fake = tsl.FakeKimiLogin()
-        self.main(["login", "kimi", "--region", "global"], login_run=fake)
-        self.assertEqual(fake.argv, ["kimi", "login", "--region", "global"])
-        code, out, err = self.main(["login", "kimi", "--region", "mars"], login_run=fake)
-        self.assertEqual(code, 2)
-        self.assertIn("usage error", err)
-
-    def test_login_other_runtime_uses_its_own_cli_login(self):
-        def never(*a, **kw):
-            raise AssertionError("ran a login")
-        code, out, err = self.main(["login", "astra"], login_run=never)
-        self.assertEqual(code, 2)
-        self.assertIn("astra", err)
-        self.assertIn("own login", err)
-
-    def test_login_unknown_and_missing_id(self):
-        code, out, err = self.main(["login", "nope"])
-        self.assertEqual(code, 2)
-        self.assertIn("unknown seat 'nope'", err)
-        code, out, err = self.main(["login"])
-        self.assertEqual(code, 2)
-        self.assertIn("usage error", err)
-
-    def test_login_is_a_reserved_seat_name(self):
+    def test_login_is_an_ordinary_seat_name(self):  # `bw seat login` is gone
+        code, out, err = self.main(["login", "s1"])
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("unknown seat 'login'", err)
         from metrics import config as mconfig
-        self.assertIn("login", mconfig.RESERVED_SEAT_NAMES)
-
-    def test_default_login_runner_passes_the_terminal_through(self):
-        with mock.patch("seats.cli.subprocess.run") as sr:
-            sr.return_value.returncode = 0
-            self.assertEqual(cli._terminal_login(["kimi", "login"], {"A": "1"}, "/d"), 0)
-        kw = sr.call_args.kwargs
-        self.assertEqual((kw["env"], kw["cwd"]), ({"A": "1"}, "/d"))
-        for k in ("stdin", "stdout", "stderr", "capture_output"):
-            self.assertNotIn(k, kw)  # inherited: the device code and the prompts reach the user
+        self.assertNotIn("login", mconfig.RESERVED_SEAT_NAMES)
 
     def test_result_file(self):
         path = os.path.join(self.home, "result.json")

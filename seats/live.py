@@ -14,8 +14,6 @@ Event shapes, per runtime (key names only):
   one message spans several lines with the same `id` and usage, so each id counts once (its last line).
 - pi: `{"type": "message", "message": {"role": "assistant", "usage": {..., "cost": {"total"}}}}` in
   `sessions/--<dir>--/*.jsonl`, whose first line `{"type": "session", "cwd"}` names the worktree.
-- kimi: `{"type": "token_counting.measured", "tokens"}` in `<sessionDir>/agents/main/wire.jsonl`;
-  `<kimi home>/session_index.jsonl` maps each `sessionDir` to its `workDir` (newest last).
 - agy: no known session file; always `EMPTY`.
 
 With no `session_id` (or none that names a file), a session counts only when its file was written at or
@@ -62,8 +60,6 @@ def session_root(runtime: str, home: Optional[str], dir: str) -> Optional[str]:
     if runtime == "pi":
         base = home if home else os.path.join(os.path.expanduser("~"), ".pi", "agent")
         return os.path.join(base, "sessions", "--" + dir.lstrip("/").replace("/", "-") + "--")
-    if runtime == "kimi":
-        return os.path.join(home if home else _env_dir("KIMI_CODE_HOME", ".kimi-code"), "sessions")
     return None
 
 
@@ -196,38 +192,11 @@ def _codex_files(root, floor):
     return out
 
 
-def _inside(path, root):
-    try:
-        real, base = os.path.realpath(path), os.path.realpath(root)
-        return os.path.commonpath([real, base]) == base and real != base
-    except ValueError:
-        return False
-
-
-def _kimi_files(root, dir):
-    """The wire files of the index entries whose workDir is `dir` (the index sits next to `sessions/`);
-    the name is the entry's sessionId."""
-    data = _read(os.path.join(os.path.dirname(root), "session_index.jsonl"), tail=True)
-    if not data:
-        return []
-    out = []
-    for row in _rows(data):
-        sdir, sid = row.get("sessionDir"), row.get("sessionId")
-        if row.get("workDir") != dir or not isinstance(sdir, str) or not sdir:
-            continue
-        sdir = os.path.join(root, sdir)  # a relative sessionDir is taken against the sessions root
-        if _inside(sdir, root):
-            out.append((os.path.join(sdir, "agents", "main", "wire.jsonl"), sid if isinstance(sid, str) else "", None))
-    return out
-
-
-def _files(runtime, root, dir, floor):
+def _files(runtime, root, floor):
     if runtime == "codex":
         return _codex_files(root, floor)
     if runtime in ("claude-code", "pi"):
         return _jsonl_in(root)
-    if runtime == "kimi":
-        return _kimi_files(root, dir)
     return []
 
 
@@ -240,8 +209,6 @@ def _floor_day(start):
 
 
 def _names_session(runtime, name, sid):
-    if runtime == "kimi":
-        return name == sid
     stem = name[:-len(".jsonl")]
     return stem == sid or stem.endswith(("-" + sid, "_" + sid))
 
@@ -251,7 +218,7 @@ def _ran_in(runtime, first, dir):
         return _get(first, "payload", "cwd") == dir
     if runtime == "pi":
         return first.get("cwd") == dir
-    return True  # claude-code: the slug names dir; kimi: the index's workDir did
+    return True  # claude-code: the slug names dir
 
 
 def _birth(st):
@@ -285,7 +252,7 @@ def _pick(runtime, root, dir, session_id, start):
     at or after `start - 1` whose session also began then (so an older session in the same folder, such as
     the lead's own, never counts), checked newest first; files older than that are never opened."""
     by_id = valid_session(session_id)
-    files = _files(runtime, root, dir, None if by_id else _floor_day(start))
+    files = _files(runtime, root, None if by_id else _floor_day(start))
     if by_id:
         for path, name, _ in files:
             if _names_session(runtime, name, session_id) and _lstat_reg(path) and \
@@ -345,10 +312,6 @@ def _usage(runtime, rows, seat_cfg):
             c = _num(_get(u, "cost", "total"))
             if c is not None:
                 cost_sum = (cost_sum or 0) + c
-        elif runtime == "kimi":
-            ctx = _int(r.get("tokens")) if r.get("type") == "token_counting.measured" else None
-            if ctx is None:
-                continue
         seen = True
         out["ctx"] = ctx
         peak = ctx if peak is None else max(peak, ctx)

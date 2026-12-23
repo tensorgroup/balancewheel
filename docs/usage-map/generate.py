@@ -219,7 +219,7 @@ def runtimes():
             for k, v in zip(node.value.keys, node.value.values):
                 if isinstance(k, ast.Constant) and isinstance(v, ast.Dict):
                     autonomy[k.value] = [kk.value for kk in v.keys if isinstance(kk, ast.Constant)]
-    vendor = {"claude-code": "Anthropic (Claude Code CLI)", "codex": "OpenAI (Codex CLI)", "agy": "Google (Antigravity CLI: Gemini or Claude)", "kimi": "Moonshot (Kimi Code CLI)", "pi": "OpenRouter (pi CLI)"}
+    vendor = {"claude-code": "Anthropic (Claude Code CLI)", "codex": "OpenAI (Codex CLI)", "agy": "Google (Antigravity CLI: Gemini or Claude)", "pi": "OpenRouter (pi CLI)"}
     items = [{"id": f"rt:{n}", "name": n, "tone": "runtime", "detail": vendor.get(n, ""), "kindLabel": "Runtime adapter",
               "desc": f"How bw starts {n}: an argv built per lead or seat. Autonomy modes: {', '.join(autonomy.get(n, [])) or 'none'}.",
               "file": "lead/runtimes.py"} for n in names]

@@ -119,22 +119,15 @@ def _node_ok():
 
 def client_blocked(runtime, returncode, stdout):
     """True when a hook command's result stops the call in the runtime's own terms (measured 2026-12-05):
-    agy, a JSON {"decision": "deny"}; Kimi, exit 2, or a JSON permissionDecision "deny"."""
+    agy, a JSON {"decision": "deny"}."""
     out = stdout.strip()
-    if runtime == "kimi" and returncode == 2:
-        return True
-    if returncode != 0 or not out:
+    if runtime != "agy" or returncode != 0 or not out:
         return False
     try:
         a = json.loads(out.splitlines()[-1])
     except ValueError:
         return False
-    if not isinstance(a, dict):
-        return False
-    if runtime == "agy":
-        return a.get("decision") == "deny"
-    h = a.get("hookSpecificOutput")
-    return isinstance(h, dict) and h.get("permissionDecision") == "deny"
+    return isinstance(a, dict) and a.get("decision") == "deny"
 
 
 def _self_test(broker, runtime, guard_dir, token, mode, worktree, state_dir):
@@ -161,11 +154,9 @@ def _self_test(broker, runtime, guard_dir, token, mode, worktree, state_dir):
                 r = subprocess.run(NODE_ARGV + [HARNESS, os.path.join(guard_dir, "pi_guard.ts"), sc],
                                    capture_output=True, text=True, env=env, timeout=SELF_TEST_TIMEOUT)
             blocked = bool((json.loads(r.stdout.strip().splitlines()[-1]).get("result") or {}).get("block"))
-        elif runtime in ("agy", "kimi"):  # the whole chain a lead runs: hook.sh, then hook.py, with the measured payload
-            payload = ({"hookEventName": "PreToolUse", "cwd": worktree,
-                        "toolCall": {"name": "run_command", "args": {"CommandLine": command}}} if runtime == "agy"
-                       else {"hook_event_name": "PreToolUse", "cwd": worktree, "tool_name": "Bash",
-                             "tool_input": {"command": command}})
+        elif runtime == "agy":  # the whole chain a lead runs: hook.sh, then hook.py, with the measured payload
+            payload = {"hookEventName": "PreToolUse", "cwd": worktree,
+                       "toolCall": {"name": "run_command", "args": {"CommandLine": command}}}
             r = subprocess.run(["/bin/sh", os.path.join(guard_dir, "hook.sh"), runtime], input=json.dumps(payload),
                                capture_output=True, text=True, env=env, timeout=SELF_TEST_TIMEOUT)
             blocked = client_blocked(runtime, r.returncode, r.stdout)

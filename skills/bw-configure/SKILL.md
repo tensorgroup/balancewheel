@@ -52,7 +52,7 @@ Read each line of the output with the line shapes in step 8 of the bw-setup skil
 
 ## 6. Verify each new or changed lead
 
-Do this step for a new pi or kimi lead, or a changed `cockpit.port`. Run `bw sandbox verify <runtime>` with the runtime of the new lead. For a changed `cockpit.port`, run it for each pi and kimi runtime in the config. A guarded pi lead also needs its guard check: run `bw guard verify pi`. Each command must print a line that starts with `bw: recorded a`. Any other output: show the output to the human. Then stop.
+Do this step for a new pi lead, or a changed `cockpit.port`. Run `bw sandbox verify <runtime>` with the runtime of the new lead. For a changed `cockpit.port`, run it for the pi runtime, when the config has a pi lead. A guarded pi lead also needs its guard check: run `bw guard verify pi`. Each command must print a line that starts with `bw: recorded a`. Any other output: show the output to the human. Then stop.
 
 A Claude Code, Codex, or agy lead has no bw check, because each one contains itself. For such a lead, use the manual check in the bw-maintain skill.
 

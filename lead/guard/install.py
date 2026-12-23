@@ -1,7 +1,5 @@
-"""install.py — the guard's hook entries: Kimi's marked block in ~/.kimi-code/config.toml (the one guard
-file bw writes outside its own state dir, through `bw guard install kimi`), and the agy entry that
-lead/agyhome.py writes into a contained agy lead's private gemini dir at each start. `bw guard install agy`
-writes nothing now; `bw guard uninstall agy` removes an old entry from ~/.gemini/config/hooks.json.
+"""install.py — the guard's hook entry for agy. lead/agyhome.py writes it into a contained agy
+lead's private gemini dir at each start. `bw guard install agy` writes nothing now; `bw guard uninstall agy` removes an old entry from ~/.gemini/config/hooks.json.
 
 The command is inert unless bw set BW_GUARD_MODE (a hand-run runtime gets no answer without starting
 Python or touching bw's checkout). A guarded session runs hook.sh and hook.py from BW_GUARD_DIR, bw's copy
@@ -55,7 +53,7 @@ def _load(path):
 def _write(path, data):
     if os.path.islink(path):
         raise ValueError(f"{path} is a symlink; bw does not write through one")
-    _kimi_write(path, json.dumps(data, indent=2) + "\n")  # the same exclusive, no-follow temp file
+    _write_text(path, json.dumps(data, indent=2) + "\n")  # the same exclusive, no-follow temp file
 
 
 def install_agy(path, state_dir):
@@ -91,62 +89,12 @@ def other_pretooluse_entries(path):
     return sorted(k for k, v in data.items() if k != ENTRY and isinstance(v, dict) and v.get(EVENT))
 
 
-# ---- Kimi: one marked [[hooks]] block in Kimi's config.toml (Kimi runs a hook command through a shell,
-# checked 2026-12-01). The block is inert unless bw set BW_GUARD_MODE: a hand-run Kimi starts no Python.
-KIMI_BEGIN = "# >>> bw-guard (written by `bw guard install kimi`; `bw guard uninstall kimi` removes it)"
-KIMI_END = "# <<< bw-guard"
-KIMI_TIMEOUT = 60
+STAGING = ".bw-staging"
 
 
-def kimi_config_path():
-    """The config.toml a Kimi lead loads: bw runs it with KIMI_CODE_HOME=~/.kimi-code whatever the caller's
-    environment says (lead/runtimes.py), so install, readiness, and the guard key read the same file.
-    BW_KIMI_CONFIG moves it for tests only."""
-    return os.environ.get("BW_KIMI_CONFIG") or os.path.join(os.path.realpath(os.path.expanduser("~/.kimi-code")),
-                                                             "config.toml")
-
-
-def _kimi_block():
-    cmd = _runtime_command("kimi")
-    return "\n".join([KIMI_BEGIN, "[[hooks]]", 'event = "PreToolUse"', f"command = {json.dumps(cmd)}",
-                      f"timeout = {KIMI_TIMEOUT}", KIMI_END]) + "\n"
-
-
-def _kimi_read(path):
-    if os.path.islink(path):
-        raise ValueError(f"{path} is a symlink; bw does not write through one (move it, then run this again)")
-    try:
-        with open(path, newline="") as f:
-            return f.read()
-    except FileNotFoundError:
-        return ""
-
-
-def _kimi_without(text):
-    """The text with bw's block removed (every copy). Markers are whole lines; CRLF line ends are fine."""
-    out, skip = [], False
-    for line in text.splitlines(keepends=True):
-        bare = line.rstrip("\r\n")
-        if bare == KIMI_BEGIN:
-            skip = True
-            continue
-        if skip and bare == KIMI_END:
-            skip = False
-            continue
-        if not skip:
-            out.append(line)
-    if skip:
-        raise ValueError("bw's guard block in Kimi's config.toml has no end marker; fix it by hand, bw wrote nothing")
-    return "".join(out)
-
-
-STAGING = ".bw-staging"  # in KIMI_CODE: a Kimi lead may not write it, so it cannot swap a staged file
-
-
-def _kimi_write(path, text):
+def _write_text(path, text):
     """Stage in `<dir>/.bw-staging` (a new file only bw made: O_EXCL, O_NOFOLLOW, a random name), then
-    rename it into place by dir fds. A Kimi lead can write in Kimi's dir but not in the staging dir, so it
-    cannot plant a link at the temp name or swap the staged file before the rename."""
+    rename it into place by dir fds. A link planted at the temp name is refused, never followed."""
     import secrets
     import stat
     d = os.path.dirname(path) or "."
@@ -182,26 +130,3 @@ def _kimi_write(path, text):
             os.close(sfd)
     finally:
         os.close(dfd)
-
-
-def install_kimi(path=None):
-    path = path or kimi_config_path()
-    rest = _kimi_without(_kimi_read(path)).rstrip("\r\n")
-    _kimi_write(path, (rest + "\n\n" if rest else "") + _kimi_block())  # the same bytes on every reinstall
-    return (f"bw: installed the Kimi guard hook in {path}. It does nothing for a hand-run Kimi. "
-            "Run `bw guard verify kimi` before a guarded Kimi lead can act.")
-
-
-def uninstall_kimi(path=None):
-    path = path or kimi_config_path()
-    text = _kimi_read(path)
-    if KIMI_BEGIN in text:
-        _kimi_write(path, _kimi_without(text).rstrip("\r\n") + "\n")
-
-
-def kimi_installed(path=None):
-    try:
-        text = _kimi_read(path or kimi_config_path()).replace("\r\n", "\n")  # an editor may save CRLF
-        return _kimi_block() in text and _kimi_without(text).count(KIMI_BEGIN) == 0
-    except ValueError:
-        return False

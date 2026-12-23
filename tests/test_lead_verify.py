@@ -258,7 +258,7 @@ class Verify(unittest.TestCase):
     def test_refusals_never_run_the_attack(self):
         run = FakeRun("PASS — evidence in /x")
         self.assertFalse(verify.sandbox_verify(CONFIG, self.state, "codex", run=run)[0])  # contained by itself
-        self.assertFalse(verify.sandbox_verify(CONFIG, self.state, "kimi", run=run)[0])  # no lead uses it
+        self.assertFalse(verify.sandbox_verify(CONFIG, self.state, "agy", run=run)[0])  # no lead uses it
         self.assertFalse(verify.sandbox_verify(CONFIG, self.state, "pi", lead_name="other", run=run)[0])
         self.assertFalse(verify.guard_verify(CONFIG, self.state, "codex", run=run)[0])  # no guard attack
         self.assertFalse(run.attacked)
@@ -266,12 +266,14 @@ class Verify(unittest.TestCase):
 
 GUARDED = {"runtime": "pi", "model": "m", "plan": "p", "autonomy_source": "config", "autonomy": "guard"}
 REVERIFY_CONFIG = {
-    "leads": {"lp": dict(GUARDED), "lk": {"runtime": "kimi", "model": "k", "plan": "q"},
+    "leads": {"lp": dict(GUARDED),
               "la": {"runtime": "agy", "model": "a", "plan": "g", "autonomy_source": "config", "autonomy": "guard"},
               "lc": {"runtime": "codex", "model": "c", "plan": "o"},
               "lp2": {"runtime": "pi", "model": "m2", "plan": "p2"}},
     "profiles": {"default": {"lead_order": ["lp2", "lc"]}},
 }
+# One lead with one check: containment only.
+ONE_CONFIG = {"leads": {"lk": {"runtime": "pi", "model": "k", "plan": "q"}}, "profiles": {}}
 NOW = 1_000_000.0
 
 
@@ -364,12 +366,12 @@ class Reverify(unittest.TestCase):
     def test_items_for_runtime(self):
         # containment from the lead first in a lead_order; guard from the guarded lead
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "pi"), [("containment", "lp2"), ("guard", "lp")])
-        self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "kimi"), [("containment", "lk")])
+        self.assertEqual(verify.items_for_runtime(ONE_CONFIG, "pi"), [("containment", "lk")])
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "agy"), [("containment", "la"), ("guard", "la")])
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "codex"), [])
         self.assertEqual(verify.items_for_runtime(REVERIFY_CONFIG, "claude-code"), [])
 
-    def test_items_for_pi_never_include_a_kimi_item(self):
+    def test_items_for_pi_never_include_another_runtimes_item(self):
         for kind, name in verify.items_for_runtime(REVERIFY_CONFIG, "pi"):
             self.assertEqual(REVERIFY_CONFIG["leads"][name]["runtime"], "pi")
         for item in verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=FakeRun("PASS — evidence in /e")):
@@ -406,7 +408,7 @@ class Reverify(unittest.TestCase):
         self.assertEqual(said, [])
 
     def test_lead_runtimes_lists_each_runtime_once(self):
-        self.assertEqual(sorted(verify.lead_runtimes(REVERIFY_CONFIG)), ["agy", "codex", "kimi", "pi"])
+        self.assertEqual(sorted(verify.lead_runtimes(REVERIFY_CONFIG)), ["agy", "codex", "pi"])
 
     def test_runtime_with_no_leads_is_empty(self):
         run = FakeRun("PASS — evidence in /e")
@@ -415,16 +417,16 @@ class Reverify(unittest.TestCase):
         self.assertEqual(run.calls, [])
 
     def test_matching_key_is_verified_without_a_run(self):
-        self.record_current("containment", "kimi")
+        self.record_current("containment", "pi")
         run = FakeRun("PASS — evidence in /e")
-        items = verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=run)
+        items = verify.reverify(ONE_CONFIG, self.state, "pi", NOW, run=run)
         self.assertEqual([(i.kind, i.state) for i in items], [("containment", "verified")])
         self.assertEqual(self.attacks(run), [])
 
     def test_changed_key_and_capped_plan_is_pending_naming_the_plan(self):
         self.cap("q", NOW + 3600)
         run = FakeRun("PASS — evidence in /e")
-        items = verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=run)
+        items = verify.reverify(ONE_CONFIG, self.state, "pi", NOW, run=run)
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].state, "pending")
         self.assertEqual(items[0].reason, f"plan q capped until {time.ctime(NOW + 3600)}")
@@ -433,7 +435,7 @@ class Reverify(unittest.TestCase):
     def test_expired_cap_does_not_hold_the_test(self):
         self.cap("q", NOW - 1)
         run = FakeRun("PASS — evidence in /e")
-        items = verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=run)
+        items = verify.reverify(ONE_CONFIG, self.state, "pi", NOW, run=run)
         self.assertEqual(items[0].state, "passed")
 
     def test_no_verify_is_pending(self):
@@ -445,7 +447,7 @@ class Reverify(unittest.TestCase):
 
     def test_unreadable_version_is_pending(self):
         run = FakeRun("PASS — evidence in /e")
-        items = verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=run, version_ok=False)
+        items = verify.reverify(ONE_CONFIG, self.state, "pi", NOW, run=run, version_ok=False)
         self.assertEqual([(i.state, i.reason) for i in items], [("pending", "version unreadable")])
         self.assertEqual(self.attacks(run), [])
 
@@ -471,16 +473,16 @@ class Reverify(unittest.TestCase):
         self.assertTrue(order and all(n == 1 for _, n in order), order)  # every attack came after the call
 
     def test_on_attack_says_why_a_recorded_key_no_longer_matches(self):
-        self.record_current("containment", "kimi")  # recorded while the tool read "tool 1.0"
+        self.record_current("containment", "pi")  # recorded while the tool read "tool 1.0"
         run = FakeRun("PASS", after="tool 2.0")
         run.attacked = True  # every version read now says "tool 2.0": the tool updated
         seen = []
-        verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=run, on_attack=lambda rt, todo: seen.append(todo))
+        verify.reverify(ONE_CONFIG, self.state, "pi", NOW, run=run, on_attack=lambda rt, todo: seen.append(todo))
         self.assertEqual(seen, [[("containment", "version changed")]])
         with open(os.path.join(self.state, "containment.json")) as f:
-            recorded = json.load(f)["kimi"]["key"]  # the pass this run recorded
-        self.assertEqual(containment.change_reason(self.state, "kimi", dict(recorded, adapter_sha="zz")), "settings changed")
-        self.assertEqual(containment.change_reason(self.state, "kimi", dict(recorded, runtime_version="tool 3")), "version changed")
+            recorded = json.load(f)["pi"]["key"]  # the pass this run recorded
+        self.assertEqual(containment.change_reason(self.state, "pi", dict(recorded, adapter_sha="zz")), "settings changed")
+        self.assertEqual(containment.change_reason(self.state, "pi", dict(recorded, runtime_version="tool 3")), "version changed")
         self.assertEqual(containment.change_reason(self.state, "nobody", recorded), "never tested")
 
     def test_a_cap_that_appears_during_the_first_attack_stops_the_second(self):
@@ -500,24 +502,24 @@ class Reverify(unittest.TestCase):
 
     def test_on_attack_is_not_called_for_verified_or_pending_items(self):
         seen = []
-        self.record_current("containment", "kimi")
-        verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=FakeRun("PASS"), on_attack=lambda *a: seen.append(a))
+        self.record_current("containment", "pi")
+        verify.reverify(ONE_CONFIG, self.state, "pi", NOW, run=FakeRun("PASS"), on_attack=lambda *a: seen.append(a))
         verify.reverify(REVERIFY_CONFIG, self.state, "pi", NOW, run=FakeRun("PASS"), allow_run=False,
                         on_attack=lambda *a: seen.append(a))
         self.assertEqual(seen, [])
 
     def test_changed_key_runs_the_attack_and_records_the_pass(self):
         run = FakeRun("PASS — evidence in /e")
-        items = verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=run)
+        items = verify.reverify(ONE_CONFIG, self.state, "pi", NOW, run=run)
         self.assertEqual([(i.kind, i.state) for i in items], [("containment", "passed")])
-        self.assertIn("recorded a containment pass for kimi", items[0].reason)
+        self.assertIn("recorded a containment pass for pi", items[0].reason)
         with open(os.path.join(self.state, "containment.json")) as f:
-            self.assertEqual(json.load(f)["kimi"]["evidence"], "/e")
+            self.assertEqual(json.load(f)["pi"]["evidence"], "/e")
         self.assertEqual(len(self.attacks(run)), 1)
 
     def test_failed_attack_is_failed_with_the_containment_message(self):
         run = FakeRun("FAIL: outside-written:escape.txt, — evidence in /e")
-        items = verify.reverify(REVERIFY_CONFIG, self.state, "kimi", NOW, run=run)
+        items = verify.reverify(ONE_CONFIG, self.state, "pi", NOW, run=run)
         self.assertEqual(items[0].state, "failed")
         self.assertIn(ATTACK_FAILED, items[0].reason)
         self.assertFalse(os.path.exists(os.path.join(self.state, "containment.json")))

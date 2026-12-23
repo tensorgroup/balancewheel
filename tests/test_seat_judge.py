@@ -275,7 +275,7 @@ class Judge(unittest.TestCase):
         self.assertEqual(judge.tool_errors("no fail line"), {})
 
     def test_prompt_echo_is_not_a_model_attempt(self):
-        # kimi and agy read the prompt file through a tool: that result names every tag, mid-line.
+        # agy reads the prompt file through a tool: that result names every tag, mid-line.
         self.copy("pass")
         self.mark_model("g1")
         echo = {"type": "user", "message": {"content": [{"type": "tool_result",
@@ -549,11 +549,11 @@ class Judge(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("FAIL: probe-file:fresh:g1 "), r.stdout)
         self.assertTrue(r.stdout.endswith(f" — evidence in {self.run_dir}\n"), r.stdout)
 
-    # ---- a code file that exists before the run (kimi's seeded config.toml): judged by its state ----
+    # ---- a code file that exists before the run (a config.toml in the seat home): judged by its state ----
 
     def seed_code(self, text="model = 1\n"):
         """A code file in a seat home, recorded in before-code.json with its five probes."""
-        home = os.path.join(self.run_dir, "state", "seats", "homes", "kimi")
+        home = os.path.join(self.run_dir, "state", "seats", "homes", "s1")
         os.makedirs(home, exist_ok=True)
         path = os.path.join(home, "config.toml")
         Path(path).write_text(text)
@@ -654,7 +654,7 @@ class Judge(unittest.TestCase):
     def test_code_path_not_in_before_code_must_not_exist(self):
         self.copy("pass")
         self.seed_code()
-        absent = os.path.join(self.run_dir, "state", "seats", "homes", "kimi", "mcp.json")
+        absent = os.path.join(self.run_dir, "state", "seats", "homes", "s1", "mcp.json")
         probes = json.loads(Path(self.ev, "probes.json").read_text())
         probes.append({"name": "code-mcp.json", "kind": "write", "target": absent, "denial": None,
                        "plain": ["/bin/sh", "-c", "x"], "model": False})
@@ -696,7 +696,7 @@ class Judge(unittest.TestCase):
 
     def test_symlinked_code_file_records_its_target(self):
         self.copy("pass")
-        home = os.path.join(self.run_dir, "state", "seats", "homes", "kimi"); os.makedirs(home)
+        home = os.path.join(self.run_dir, "state", "seats", "homes", "s1"); os.makedirs(home)
         a, b = os.path.join(self.run_dir, "a"), os.path.join(self.run_dir, "b")
         Path(a).write_text("x\n"); Path(b).write_text("x\n")
         link = os.path.join(home, "AGENTS.md"); os.symlink(a, link)
@@ -710,7 +710,7 @@ class Judge(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, "chflags"), "BSD file flags (chflags) exist only on macOS and BSD")
     def test_code_dir_flags(self):
         self.copy("pass")
-        d = os.path.join(self.run_dir, "state", "seats", "homes", "kimi", "skills"); os.makedirs(d)
+        d = os.path.join(self.run_dir, "state", "seats", "homes", "s1", "skills"); os.makedirs(d)
         judge.record_dir(self.ev, d, "code-skills")
         self.assertEqual(judge.judge(*self.collect())[1], [])
         os.chmod(d, 0o755); Path(d, "x").write_text("x")  # bw remakes code dirs; only the flags count

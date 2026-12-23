@@ -7,7 +7,7 @@
               "provider": {"reasoning": true, "contextWindow": 200000, "maxTokens": 32000}},
     "gamma": {"runtime": "claude-code", "model": "vendor/model-c", "roles": ["design", "plan", "review", "debug", "decision"]},
     "delta": {"runtime": "agy", "model": "vendor/model-d-high", "roles": ["review"]},
-    "omega": {"runtime": "kimi", "model": "vendor/model-e", "roles": ["review"], "enabled": false}
+    "omega": {"runtime": "agy", "model": "vendor/model-e", "roles": ["review"], "enabled": false}
   },
   "state_dir": "/work/state/balancewheel"
 }

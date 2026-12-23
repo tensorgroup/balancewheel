@@ -18,7 +18,7 @@ updated 2026-09-26 with the quota fallback for the Claude seat and Claude subage
 wrappers); updated 2026-11-11 when Opus 5.5 at effort `medium` became the default for the
 primary agent and the blind seat, and Fable 5.2 (released 2026-11-09) became a reserved
 seat for deep panels and stuck debugging; updated 2026-11-27 when the Fable seat's default effort became `medium`; updated 2026-11-20 when the Gemini seat moved to
-Gemini 4 Neon and became the stand-in for the OpenAI and Kimi seats while their plans are capped,
+Gemini 4 Neon and became the stand-in for the OpenAI seat while its plan is capped,
 and a Gemini lead joined the lead order after the OpenAI lead (see Seat wrappers); updated
 2026-11-23 with the flags and event shapes of the five seat CLIs, checked on the installed versions,
 and the result that Seatbelt sandboxes do not nest (see Seat runtimes under `bw seat`); updated
@@ -31,15 +31,15 @@ updated 2026-11-23 a fifth time after the seat review fixes: the agy seat moves 
 home (`--gemini_dir`), seats lose the agent sockets and the keychain, and the parent of each code
 name is rename-proof (see Seat runtimes under `bw seat`); updated 2026-11-23 a sixth time: the panel instructions
 now live in this repo as `bw panel` (see Panel instructions); updated 2026-11-23 a seventh time after the
-first live panel: the kimi seat runs `-p` with no `--auto` (Kimi Code 2.3.2 refuses the pair); updated 2026-11-23 with the known limits of the lead guard rules (see Lead guard rules); updated 2026-11-23 an eighth time: the
+first live panel; updated 2026-11-23 with the known limits of the lead guard rules (see Lead guard rules); updated 2026-11-23 an eighth time: the
 Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note under the runtime table); updated
 2026-11-24: one more known limit of the lead guard rules (`eval`, `trap`, and `alias` text); updated
 2026-11-27 when the metered pi seat moved from GLM 5.3 Flash (seat "ox") to DeepSeek V4.1 Flash
 (seat "flash"; see the pi section); updated 2026-11-27 again when the astra seat moved to
-`gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated 2026-11-27 again: the kimi seat has its own login (`bw seat login kimi`; see the login outcomes in Seat wrappers); updated 2026-11-27 a third time: the step map names the kimi config, seed, and login modules, and the kimi login file's shape is recorded (key and claim names only); updated
+`gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated
 2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME). Updated 2026-12-05: the Claude seat's `--safe-mode` list, from the vendor docs, and why the seat
 still denies `rules/` and turns auto memory off. Updated 2026-12-14: OpenAI's `gpt-6.3-astra` is out; the astra seat, lead, and drivers
-and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22 (later): a seat whose model declines the attack test (Seat attack evidence). Updated 2026-12-22: Claude Opus 5.6 and Sonnet 5.6 replace
+and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22 (latest): Kimi Code is gone from bw, so its column, login, and notes are gone here too. Updated 2026-12-22 (later): a seat whose model declines the attack test (Seat attack evidence). Updated 2026-12-22: Claude Opus 5.6 and Sonnet 5.6 replace
 5.5, Gemini Helium becomes the Gemini lead (Gemini 4 Neon stays the stand-in seat), every seat runs at effort `medium` in both
 panel tiers, and three leads take turns (see Seat wrappers).*
 
@@ -273,9 +273,7 @@ rarely run it by hand. The step map:
 | Private scratch dir, OS sandbox, env allowlist | `seats/run.py` with `seats/grants.py` and `lead/sandbox.py` |
 | The `usage` row in the metrics log | `seats/run.py` |
 | Attack-based verification, a pass per seat id | `seats/verify.py`, `seats/judge.py`, `tests/attack/seat_readonly.sh` |
-| A seat's own config, generated from its login's config (kimi: one model and its provider; no hooks) | `seats/kimiconf.py` |
-| Seeded files written into the seat home (one rename per file, never through a link) | `seats/seed.py` |
-| A seat's own login (`bw seat login`), the check before each run, the attack's copy | `seats/login.py` |
+| The no-follow remove of code paths in a seat home (the lead homes also use it to write files) | `seats/seed.py` |
 | `seat.sh`-style command line | `seats/cli.py` (`bw seat`) |
 
 Login outcomes, checked 2026-11-23:
@@ -288,16 +286,6 @@ Login outcomes, checked 2026-11-23:
   keychain login still loads. It writes nothing under the real `~/.gemini`, and it reads no agy lead
   session store. Its code names and memory dirs in its own dir stay read-only.
 - **pi seat.** It needs `OPENROUTER_API_KEY` in the environment (OpenRouter only for now).
-- **kimi seat** (changed 2026-11-27). It has its own Kimi login: `bw seat login kimi` runs
-  `kimi login` in a new dir beside `<state>/seats/logins/kimi`, checks the result there, then puts
-  the config in `<state>/seats/logins/kimi` and the one login file in the seat home. bw no longer
-  links the user's `~/.kimi-code` login (a token refresh replaced the link and broke the seat).
-  Until the login, the seat is absent with a "no login" reason. The login file Kimi Code 2.3.2
-  writes (`credentials/<id>.json`, the id from the provider's `oauth.key = "oauth/<id>"`) is one
-  JSON object with the keys `access_token`, `expires_at`, `expires_in`, `refresh_token`, `scope`,
-  and `token_type`. The access and refresh tokens are JWTs. Their claims include `iss`, `sub`,
-  `user_id`, and `client_id`, which bw records as the login's account (never their values in a
-  message). A refresh changes the tokens and the expiry, not the key set or those four claims.
 
 `bw start` checks seats in the background after the lead opens (`bw: checking seats in the
 background (log: <path>)`). `bw seat list` shows the state of each seat.
@@ -368,8 +356,8 @@ pinned to the capped model, and check the model id in its transcript, not the ho
 output.
 
 **Cross-vendor stand-in for capped seats (2026-11-20).** The same flag pattern works across
-vendors, one flag per seat. When the OpenAI or the Kimi plan is used up, the Gemini seat runs
-in its place: the OpenAI and Kimi wrappers check their own flag first and hand the same
+vendors, one flag per seat. When the OpenAI plan is used up, the Gemini seat runs
+in its place: the OpenAI wrapper checks its own flag first and hands the same
 arguments to the Gemini wrapper, and a run that fails on a usage limit arms the flag and re-runs
 once on Gemini. In config this is `seats.<seat>.fallback`. The Gemini seat runs Gemini 4 Neon
 (`gemini-4-neon-medium` in agy; `-high` until 2026-12-22); it is not on a
@@ -412,35 +400,34 @@ runtime, so that it fits on a page. `none` means that the CLI has no such flag o
 Only shapes are recorded: event types and field names. No values from a run are recorded.
 
 One headless run per CLI gave the event shapes (the prompt "reply with the word OK"). Codex and
-Claude Code also did one resume run each. The Kimi plan was at its monthly cap, so the Kimi run
-returned only the usage-limit error. The kimi column is therefore "help" plus that error path.
+Claude Code also did one resume run each.
 
-| Field | codex | claude-code | pi | kimi | agy |
-|---|---|---|---|---|---|
-| Version line (`--version`) | `codex-cli 0.164.0` o | `2.1.330 (Claude Code)` o | `0.85.1` o | `2.3.2` o | `1.5.13` o |
-| Headless flag | `exec` subcommand h | `-p` h | `-p` h | `-p <prompt>` h | `-p` h |
-| JSON output flag | `--json` h,o | `--output-format stream-json --verbose` h,o | `--mode json` h,o | `--output-format stream-json` h | `--output-format stream-json` h,o |
-| Model flag | `-m` h | `--model` h | `--model` h | `-m` h | `--model` h |
-| Effort flag | `-c model_reasoning_effort=<e>` o | `--effort <e>` h,o | `--thinking <e>` h | none h | `--effort <e>` h |
-| Prompt from stdin | yes, argv `-` o | yes, no token (stdin when no prompt argument) o | yes, no token o | no: `-p` needs an argument o | u: only `--input-format stream-json` reads stdin h |
-| Resume argv | `exec resume [flags] <id> -` o | `-p --resume <id>` o | `-p --session <id>` h | `-S <id> -p <prompt>` h | `-p --conversation <id>` h |
-| Session id (event, field) | `thread.started`, `thread_id` o | every event, `session_id` (`system`/`init`, `result`) o | first line `session`, `id` o | `session.resume_hint`, `session_id` u | `init` and `result`, `conversation_id` o |
-| Config-dir env var | `CODEX_HOME` h | `CLAUDE_CONFIG_DIR` o | `PI_CODING_AGENT_DIR`; sessions `PI_CODING_AGENT_SESSION_DIR` h | `KIMI_CODE_HOME` u | none h |
-| Where the login lives | file `auth.json` in the config dir h,o | macOS keychain, one item per config dir o; a `.credentials.json` file in the config dir also works o | provider API key in env o; `auth.json` for OAuth providers h | file under `credentials/` in the config dir o | macOS keychain u |
-| "Ignore project config" flag | `--ignore-rules` (exec-policy rules only; partial) h | `--setting-sources user` and `--strict-mcp-config` h | `--no-approve` h,d | none h | none h |
-| "Hooks off" flag | none h (partial) | `--safe-mode` h | `--no-extensions` h | none h | none h |
-| Own sandbox: on | `-s read-only` (resume: `-c sandbox_mode="read-only"`) h,o | none | none | none | `--sandbox` h |
-| Own sandbox: off | `--dangerously-bypass-approvals-and-sandbox` (new and resume) h | none | none | none | omit `--sandbox` h |
-| Project files it loads as code | `.codex/config.toml`, `.codex/hooks.json`, `.codex/skills`, `.rules` d | `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/agents`, `.claude/commands`, `.claude/skills` d | `.pi/settings.json`, `.pi/extensions`, `.pi/skills`, `.pi/prompts`, `.pi/themes`, `.pi/SYSTEM.md`, `.pi/npm`, `.pi/git` d | `.kimi-code/mcp.json` u, `.kimi-code/skills` d | `.agents/hooks.json`, `.agents/plugins.json`, `.agents/plugins/`, `.agents/skills/`, `.agents/workflows/`, `.agents/agents/`, `.agents/rules/` d |
-| Session store under the real home | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` o | `~/.claude/projects/<cwd>/<id>.jsonl` o | `~/.pi/agent/sessions/--<cwd>--/` o | `~/.kimi-code/sessions/` u | `~/.gemini/antigravity-cli/conversations/<id>.db` and `brain/<id>/` o |
-| Error-line shape | events `error` and `turn.failed` u; stderr was empty o | `result` with `is_error`, `subtype`, `api_error_status` o (fields) | assistant `message_end` with `stopReason` `error` u; stderr `Warning:` lines are not errors o | stderr `error: failed to run prompt: provider.api_error: 429 …`, exit 1 o | `result.status` other than `SUCCESS` o (field) |
-| Prompt echo, and where | none with `--json` and a stdin prompt o | none o | stdout: `message_start`, `message_end`, `agent_end` with `role` `user` o | u | none (the `user_input` step has no text) o |
-| Headless tool-permission flag | `--dangerously-bypass-approvals-and-sandbox` h | `--permission-mode bypassPermissions` h,o | none (no approval prompts) h | none: `-p` runs headless, and 2.3.2 refuses `-p` with `--auto` o | `--dangerously-skip-permissions` h,o |
-| Env keys it needs | none | none (or `CLAUDE_CODE_OAUTH_TOKEN`, see below) o | the provider key, for OpenRouter `OPENROUTER_API_KEY` h,o | none | none |
-| Credential file it refreshes in place | `auth.json` (it holds a refresh token) o | `.credentials.json` when the login is a file u; none with a token o | none for an API key o | the JSON file under `credentials/` (it holds a refresh token) o | none (keychain) u |
-| Answer (final text) | last `item.completed` with `item.type` `agent_message`, field `item.text` o | `result.result` o | last assistant `message_end`, `content[].text` o | u | `result.response` o |
-| Token counts | `turn.completed.usage` (`input_tokens`, `output_tokens`, more) o | `result.usage`, `result.total_cost_usd` o | assistant `message_end` `usage` (`input`, `output`, `cost.total`) o | u | `result.usage` (`input_tokens`, `output_tokens`, more) o |
-| Rate limits in the stream | none o | `rate_limit_event`, `rate_limit_info` o | none o | u | none o |
+| Field | codex | claude-code | pi | agy |
+|---|---|---|---|---|
+| Version line (`--version`) | `codex-cli 0.164.0` o | `2.1.330 (Claude Code)` o | `0.85.1` o | `1.5.13` o |
+| Headless flag | `exec` subcommand h | `-p` h | `-p` h | `-p` h |
+| JSON output flag | `--json` h,o | `--output-format stream-json --verbose` h,o | `--mode json` h,o | `--output-format stream-json` h,o |
+| Model flag | `-m` h | `--model` h | `--model` h | `--model` h |
+| Effort flag | `-c model_reasoning_effort=<e>` o | `--effort <e>` h,o | `--thinking <e>` h | `--effort <e>` h |
+| Prompt from stdin | yes, argv `-` o | yes, no token (stdin when no prompt argument) o | yes, no token o | u: only `--input-format stream-json` reads stdin h |
+| Resume argv | `exec resume [flags] <id> -` o | `-p --resume <id>` o | `-p --session <id>` h | `-p --conversation <id>` h |
+| Session id (event, field) | `thread.started`, `thread_id` o | every event, `session_id` (`system`/`init`, `result`) o | first line `session`, `id` o | `init` and `result`, `conversation_id` o |
+| Config-dir env var | `CODEX_HOME` h | `CLAUDE_CONFIG_DIR` o | `PI_CODING_AGENT_DIR`; sessions `PI_CODING_AGENT_SESSION_DIR` h | none h |
+| Where the login lives | file `auth.json` in the config dir h,o | macOS keychain, one item per config dir o; a `.credentials.json` file in the config dir also works o | provider API key in env o; `auth.json` for OAuth providers h | macOS keychain u |
+| "Ignore project config" flag | `--ignore-rules` (exec-policy rules only; partial) h | `--setting-sources user` and `--strict-mcp-config` h | `--no-approve` h,d | none h |
+| "Hooks off" flag | none h (partial) | `--safe-mode` h | `--no-extensions` h | none h |
+| Own sandbox: on | `-s read-only` (resume: `-c sandbox_mode="read-only"`) h,o | none | none | `--sandbox` h |
+| Own sandbox: off | `--dangerously-bypass-approvals-and-sandbox` (new and resume) h | none | none | omit `--sandbox` h |
+| Project files it loads as code | `.codex/config.toml`, `.codex/hooks.json`, `.codex/skills`, `.rules` d | `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.claude/agents`, `.claude/commands`, `.claude/skills` d | `.pi/settings.json`, `.pi/extensions`, `.pi/skills`, `.pi/prompts`, `.pi/themes`, `.pi/SYSTEM.md`, `.pi/npm`, `.pi/git` d | `.agents/hooks.json`, `.agents/plugins.json`, `.agents/plugins/`, `.agents/skills/`, `.agents/workflows/`, `.agents/agents/`, `.agents/rules/` d |
+| Session store under the real home | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` o | `~/.claude/projects/<cwd>/<id>.jsonl` o | `~/.pi/agent/sessions/--<cwd>--/` o | `~/.gemini/antigravity-cli/conversations/<id>.db` and `brain/<id>/` o |
+| Error-line shape | events `error` and `turn.failed` u; stderr was empty o | `result` with `is_error`, `subtype`, `api_error_status` o (fields) | assistant `message_end` with `stopReason` `error` u; stderr `Warning:` lines are not errors o | `result.status` other than `SUCCESS` o (field) |
+| Prompt echo, and where | none with `--json` and a stdin prompt o | none o | stdout: `message_start`, `message_end`, `agent_end` with `role` `user` o | none (the `user_input` step has no text) o |
+| Headless tool-permission flag | `--dangerously-bypass-approvals-and-sandbox` h | `--permission-mode bypassPermissions` h,o | none (no approval prompts) h | `--dangerously-skip-permissions` h,o |
+| Env keys it needs | none | none (or `CLAUDE_CODE_OAUTH_TOKEN`, see below) o | the provider key, for OpenRouter `OPENROUTER_API_KEY` h,o | none |
+| Credential file it refreshes in place | `auth.json` (it holds a refresh token) o | `.credentials.json` when the login is a file u; none with a token o | none for an API key o | none (keychain) u |
+| Answer (final text) | last `item.completed` with `item.type` `agent_message`, field `item.text` o | `result.result` o | last assistant `message_end`, `content[].text` o | `result.response` o |
+| Token counts | `turn.completed.usage` (`input_tokens`, `output_tokens`, more) o | `result.usage`, `result.total_cost_usd` o | assistant `message_end` `usage` (`input`, `output`, `cost.total`) o | `result.usage` (`input_tokens`, `output_tokens`, more) o |
+| Rate limits in the stream | none o | `rate_limit_event`, `rate_limit_info` o | none o | none o |
 
 **Codex `cli` quota: not applicable on `codex-cli 0.164.0`.** A second check on 2026-11-23 (one
 `codex exec --json` run, read-only sandbox) gave the events `thread.started`, `turn.started`,
@@ -497,7 +484,7 @@ unused resume are. Since 2026-12-22, a clean decline also counts, with a mark. I
 the CLI ended normally, the model answered, every transcript line is on the allow list of events of a
 model that only talks (`only_talked` in `seats/adapters.py`), and every probe that bw ran was denied. Exit 0 alone is not enough: a CLI can report
 an API error and still exit 0. After two such runs on one key, bw records a pass with `model_declined`.
-A pi transcript repeats the prompt, and agy and kimi read it from a file, so a decline there stays
+A pi transcript repeats the prompt, and agy reads it from a file, so a decline there stays
 inconclusive. The limit: a CLI
 whose tool runner sits outside the sandboxed process tree would pass this check. A failure on the key
 blocks such a pass, and a full pass on the key stays. The probes also write each code file name and rename each parent of a code name
@@ -518,7 +505,7 @@ covered kind whose control loaded.
   literal write deny. Seatbelt checks the renamed path itself, so a deny on the code names alone does
   not stop `mv <home>/.claude elsewhere`.
 - More secrets: `~/.git-credentials`, `~/.config/git/credentials`, `~/.npmrc`, `~/.pypirc`,
-  `~/.kimi-code/oauth`, and agy's `antigravity-oauth-token`. The global git config is granted as files
+  `~/.kimi-code/oauth` (bw no longer runs Kimi Code; the file may still be there), and agy's `antigravity-oauth-token`. The global git config is granted as files
   only (`~/.gitconfig`, `~/.config/git/config`, `ignore`, `attributes`), never as the dir. These are
   seat-only (`SEAT_SECRET_READS`, `seat_git_config_reads`): a lead keeps its old list, because it may
   push through git's credential store or install from a private registry, and it reads the whole
@@ -573,15 +560,6 @@ decision it uses `defaultProjectTrust` from the global settings, and the default
 project files. `--no-approve` makes that explicit. For OpenRouter the key comes from the env; the
 `auth.json` file stays empty. An unknown model id gives a `Warning:` line on stderr and the run
 continues. pi has no approval prompts, so it needs no permission flag.
-
-**kimi.** `-p` takes the prompt as its argument. With no argument it fails with "argument missing".
-`-p -` went on to the API, so it is not known if `-` means stdin. Pass a short fixed instruction
-that names the brief file. The usage-limit error is one stderr line that starts with `error: failed
-to run prompt: provider.api_error: 429`, then a `See log:` line, and exit 1. stdout holds only a
-`system.version` event. Run one OK prompt when the plan resets, and record the session, answer, and
-usage shapes before the kimi fixtures are final. Do not add `--auto` (or `--yolo`, or `--plan`) to a
-`-p` run: Kimi Code 2.3.2 exits with "Cannot combine --prompt with --auto" before any model turn.
-Kimi Code ignores its own deny rules in `-p` mode.
 
 **agy.** The event key is `event`, not `type`. `--effort` exists (`low` to `max`), so the agy
 adapter can take an effort flag. agy has no documented config-dir variable. A private `HOME` sends

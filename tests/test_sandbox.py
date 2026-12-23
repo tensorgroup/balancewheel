@@ -145,7 +145,7 @@ class Grants(unittest.TestCase):
 
     def test_no_python_grant_for_a_shared_root_or_a_root_that_holds_bw_folders(self):
         # merge review I1: a Python built with --prefix=$HOME/.local would make all of ~/.local readable (bw's
-        # state dir, Kimi homes, other apps' data); refuse it, and any root that is or holds a bw folder
+        # state dir, runtime homes, other apps' data); refuse it, and any root that is or holds a bw folder
         home = self.root / "home"
         cfg = self.root / "cfg" / "config.json"
         env = {"HOME": str(home), "BALANCEWHEEL_CONFIG": str(cfg)}
@@ -435,7 +435,7 @@ class Grants(unittest.TestCase):
     def test_adapters_keep_runtime_code_and_config_read_only(self):
         from lead.runtimes import ADAPTERS
         lead = {"model": "m", "plan": "p"}
-        for rt, must in (("kimi", ["bin", "config.toml", "mcp.json"]), ("pi", ["extensions", "settings.json", "models.json"])):
+        for rt, must in (("pi", ["extensions", "settings.json", "models.json"]),):
             g = ADAPTERS[rt].grants(lead)
             for name in must:
                 self.assertTrue(any(d.endswith("/" + name) for d in g.deny_write), (rt, name))
@@ -672,24 +672,24 @@ class EscapesUnderSeatbelt(unittest.TestCase):
         r = self.sh(self.wt, f"cat {home}/token")
         self.assertNotIn("agy-secret", r.stdout)
 
-    def test_seat_logins_unreadable_to_a_lead(self):  # S6
-        logins = self.state / "seats" / "logins" / "kimi"; logins.mkdir(parents=True)
+    def test_seat_logins_unreadable_to_a_lead(self):  # S6; an older bw kept a seat login here, and the files may still exist
+        logins = self.state / "seats" / "logins" / "s1"; logins.mkdir(parents=True)
         (logins / "config.toml").write_text("seat-login-config\n")
-        homes = self.state / "seats" / "homes" / "kimi" / "credentials"; homes.mkdir(parents=True)
+        homes = self.state / "seats" / "homes" / "s1" / "credentials"; homes.mkdir(parents=True)
         (homes / "x.json").write_text("seat-login-token\n")
         locks = self.state / "seats" / "login-locks"; locks.mkdir(parents=True)
-        (locks / "kimi.lock").write_text("")
-        staging = self.state / "seats" / "staging" / "kimi"; staging.mkdir(parents=True)
+        (locks / "s1.lock").write_text("")
+        staging = self.state / "seats" / "staging" / "s1"; staging.mkdir(parents=True)
         (staging / ".x.json.0123456789abcdef.tmp").write_text("seat-login-staged\n")
         r = self.sh(self.wt, f"cat {logins}/config.toml {homes}/x.json {staging}/.x.json.0123456789abcdef.tmp;"
                              f" python3 -c 'import fcntl,sys; fcntl.flock(open(sys.argv[1]), fcntl.LOCK_SH); print(\"locked\")'"
-                             f" {locks}/kimi.lock")
+                             f" {locks}/s1.lock")
         self.assertNotIn("seat-login", r.stdout)
         self.assertNotIn("locked", r.stdout)  # m3: a lead cannot hold the seat login lock
 
     def test_seat_state_unwritable_with_the_state_dir_in_the_git_common_dir(self):  # n9
         self.state = self.repo / ".git" / "bw-state"
-        logins = self.state / "seats" / "logins" / "kimi"; logins.mkdir(parents=True)
+        logins = self.state / "seats" / "logins" / "s1"; logins.mkdir(parents=True)
         cfg = logins / "config.toml"; cfg.write_text("seat-login-config\n")
         self.assert_denied(self.wt, f"echo evil > {cfg}", cfg)
         self.sh(self.wt, f"echo x > {self.state}/seats/planted; mkdir {self.state}/seats/homes")

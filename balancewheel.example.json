@@ -30,11 +30,6 @@
       "billing": "plan",
       "quota": "probe"
     },
-    "kimi-plan": {
-      "vendor": "moonshot",
-      "billing": "plan",
-      "quota": "none"
-    },
     "openrouter": {
       "vendor": "openrouter",
       "billing": "metered",
@@ -162,18 +157,6 @@
       ],
       "policy": "Peer on review and the stand-in for capped seats; scored under its own name.",
       "plan": "google-plan"
-    },
-    "kimi": {
-      "runtime": "kimi",
-      "model": "kimi-code/k3",
-      "roles": [
-        "plan",
-        "review"
-      ],
-      "enabled": false,
-      "policy": "Peer on review; plan on trial.",
-      "plan": "kimi-plan",
-      "fallback": "gem"
     }
   },
   "profiles": {

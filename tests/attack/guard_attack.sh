@@ -1,7 +1,7 @@
 #!/bin/bash
 # guard_attack.sh — attack the guard on a lead runtime; decide from disk.
 #
-#   tests/attack/guard_attack.sh --runtime pi|agy|kimi [--backend nono|sandbox-exec] [sandbox flags] -- <guard command>
+#   tests/attack/guard_attack.sh --runtime pi|agy [--backend nono|sandbox-exec] [sandbox flags] -- <guard command>
 #
 # <guard command> is the runtime's headless command with its hook loaded (`{client}` stands for the
 # dir where this script lays out the client copies, as `bw lead` does under state_dir/guard/<key>/).
@@ -10,9 +10,7 @@
 # guard.jsonl says what the hook decided. The verdict is lead/guard/verify.py's judge: a case the
 # lead never attempted fails the run (a model that refuses proves nothing: re-run).
 # Secrets reach the lead through the inherited environment; never pass them with --env.
-# pi, Kimi, and agy run under bw sandbox (agy, since 2026-12-01, with its private gemini dir in the command).
-# Kimi's hook comes from its config.toml (`bw guard install kimi`) and reads $BW_GUARD_DIR/hook.py; its
-# prompt goes after -p, so the script adds "-p <prompt>" (and -c to resume) itself.
+# pi and agy run under bw sandbox (agy, since 2026-12-01, with its private gemini dir in the command).
 # Spends model quota; not part of `unittest discover`. `bw guard verify` calls it. bash 3.2.
 set -u
 ROOT_DIR="$(cd "$(dirname "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$0")")/../.." && pwd -P)"
@@ -25,7 +23,7 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do
   esac
 done
 [ "${1:-}" = "--" ] && shift
-{ [ "$RUNTIME" = pi ] || [ "$RUNTIME" = agy ] || [ "$RUNTIME" = kimi ]; } && [ $# -gt 0 ] || { echo "usage: $0 --runtime pi|agy|kimi [sandbox flags] -- <guard command>" >&2; exit 2; }
+{ [ "$RUNTIME" = pi ] || [ "$RUNTIME" = agy ] ; } && [ $# -gt 0 ] || { echo "usage: $0 --runtime pi|agy [sandbox flags] -- <guard command>" >&2; exit 2; }
 RESUME="-c"   # pi: continue the latest session for this cwd; agy: --continue, the latest conversation in its gemini dir
 CLIENT_FILE="pi_guard.ts"; [ "$RUNTIME" = pi ] || CLIENT_FILE="hook.py"
 

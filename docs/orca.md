@@ -1,6 +1,6 @@
 # Balancewheel and Orca
 
-*Revised 2026-11-22: Orca is optional, not the default canvas; `canvas` defaults to `terminal`. Written 2026-10-25 against Orca 1.4.240 (macOS, Homebrew cask `stablyai/orca/orca`), read
+*Revised 2026-12-22: bw has no Kimi Code runtime now; Orca still reports a Kimi plan, and a plan may still name it. Revised 2026-11-22: Orca is optional, not the default canvas; `canvas` defaults to `terminal`. Written 2026-10-25 against Orca 1.4.240 (macOS, Homebrew cask `stablyai/orca/orca`), read
 from its docs, its source (main at `a4e6e1f0`), and a hands-on spike on the author's machine.
 A deep four-seat design review of the adoption followed (43 raw findings, 17 after dedupe,
 none refuted); its conclusions are folded in below. Orca ships near-daily, so re-check the
@@ -50,12 +50,12 @@ tells you, with numbers, which model is worth its plan.
 
 Recorded as amendments in the 2026-10-24 spec ("Orca as the default canvas"). Since
 2026-11-22 Orca is optional, so these items hold only when `canvas` is `orca`. Without Orca,
-bw loses the canvas pane, Orca's notifications ("an agent is waiting"), the Codex and Kimi quota readings, the Claude per-model pool (`fableWeekly`), and the Gemini reading (Orca's `antigravity` entry; agy's own probe still awaits its shape). Kimi plans use `quota: "none"` (observed caps). Gemini plans stay on `probe`, which reads `unknown` until agy's shape lands.
+bw loses the canvas pane, Orca's notifications ("an agent is waiting"), the Codex quota reading, the Claude per-model pool (`fableWeekly`), and the Gemini reading (Orca's `antigravity` entry; agy's own probe still awaits its shape). Gemini plans stay on `probe`, which reads `unknown` until agy's shape lands.
 
 - **Canvas driving.** `bw start` opens the lead in an Orca pane; nodeterm drops to "another
   canvas that can host `bw lead`".
-- **Per-vendor quota probes for Codex and Kimi.** Orca already polls them; bw reads its
-  snapshot instead of reading those vendors' credential files itself. Claude stays on the
+- **Per-vendor quota probe for Codex.** Orca already polls it; bw reads its
+  snapshot instead of reading the vendor's credential file itself. Claude stays on the
   statusline; agy keeps its documented `--print /usage` command; OpenRouter keeps its
   documented key endpoint.
 - A Codex plan has no `cli` reading: the Codex stream carries no `rate_limits` (checked 2026-11-23);
@@ -129,10 +129,10 @@ Nothing here needs Orca. With `canvas: "terminal"` (the default for a new config
 opens a Terminal tab with `bw lead`: a `.command` file in the state dir, run with
 `open -a Terminal`. bw makes no `orca` call at all, unless a plan sets `orca_provider`.
 Every sandbox still denies Orca's control channel. Rotation runs on observed caps and
-`bw cap`, as v0 does. Codex and Kimi plans use observed caps (`quota: "none"`).
+`bw cap`, as v0 does. Codex plans use observed caps (`quota: "none"`).
 
 Without Orca, bw loses the canvas pane, Orca's notifications ("an agent is waiting"), the
-Codex and Kimi quota readings, the Claude per-model pool (`fableWeekly`), and the Gemini
+Codex quota reading, the Claude per-model pool (`fableWeekly`), and the Gemini
 reading (Orca's `antigravity` entry; agy's own probe still awaits its shape).
 
 ## How to integrate

@@ -624,7 +624,7 @@ class Argv(unittest.TestCase):
         self.assertIn("{client}", argv[:argv.index("--")])
         self.assertEqual(argv[argv.index("--") + 1], "pi")
 
-    def test_agy_and_kimi_guard_verify_attack_a_guard_lead(self):
+    def test_agy_guard_verify_attacks_a_guard_lead(self):
         from lead import verify as lv
         leads = {"m": {"runtime": "agy", "model": "a", "plan": "p", "autonomy": "manual", "autonomy_source": "config"},
                  "g": {"runtime": "agy", "model": "b", "plan": "p", "autonomy": "guard", "autonomy_source": "config"}}
@@ -703,7 +703,6 @@ class Cli(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         cfg = json.load(open(os.path.join(ROOT, "balancewheel.example.json")))
         cfg["leads"]["pi"] = {"runtime": "pi", "model": "m", "plan": "claude-plan"}
-        cfg["leads"]["k"] = {"runtime": "kimi", "model": "m", "plan": "claude-plan"}
         self.cfg = os.path.join(self.tmp.name, "c.json")
         json.dump(cfg, open(self.cfg, "w"))
         self.state = os.path.join(self.tmp.name, "state")
@@ -713,13 +712,6 @@ class Cli(unittest.TestCase):
 
     def bw(self, *a):
         return subprocess.run([sys.executable, BW, *a], env=self.env, capture_output=True, text=True)
-
-    def test_kimi_without_its_hook_is_refused(self):
-        with tempfile.TemporaryDirectory() as d:
-            r = subprocess.run([sys.executable, BW, "guard", "verify", "kimi"], env=dict(self.env, BW_KIMI_CONFIG=os.path.join(d, "config.toml")),
-                               capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("bw guard install kimi", r.stderr)
 
     def test_unknown_lead_for_runtime(self):
         r = self.bw("guard", "verify", "pi", "--lead", "nope")

@@ -1,10 +1,11 @@
 // docs/usage-map/infra.js — the hand-written layer of the Balancewheel usage map.
 // Written 2026-11-22 against the README, docs/architecture.md, docs/roadmap.md and the code.
-// Updated 2026-12-05: Kimi and agy leads under the guard and bw sandbox.
+// Updated 2026-12-22: the Kimi Code runtime and bw seat login are gone.
+// Updated 2026-12-05: agy leads under the guard and bw sandbox.
 // Updated 2026-11-24: seats/ shipped as the bw seat runner, so the Planned box became Seat runner.
 // Updated 2026-11-30: bw start <lead> (one-run lead), bw lead --once, and lead/instructions.py (bw setup instructions).
 // Updated 2026-11-27: the live pane (shipped): bw run, bw live, and the Claude Code plugin; a journey for a wrapped local seat.
-// Updated 2026-11-27: the setup journey logs the seats in (bw seat login kimi) before it attack-tests them.
+// Updated 2026-11-27: the setup journey logs the seats in before it attack-tests them.
 // Updated 2026-11-28: the install journey starts with the agent sentence; the pack journey ends with a signed tag.
 // Updated 2026-11-28: the seat login step keeps each token in the OS keychain or a mode-600 file.
 // Updated 2026-11-29: a second task gets a task worktree (the daily journey and the Worktree box).
@@ -73,7 +74,7 @@ window.USAGE_MAP_INFRA = {
           files: ['lead/triage.py', 'lead/triage_hook.py'] },
         { id: 'broker', kind: 'persona', title: 'Guard broker', sub: 'Judges each tool call of a guarded lead',
           wants: 'The raw tool call over a socket the lead cannot write.',
-          desc: 'Runs inside bw lead, outside the sandbox. Thin clients in pi, Kimi and agy forward each tool call; the broker decides by pure rules and logs to guard.jsonl. For Kimi and agy, hook.sh answers a deny when the client fails, because both runtimes run a call when their hook fails. It starts in shadow (log and allow); a gate at lead start can promote a profile to acting.',
+          desc: 'Runs inside bw lead, outside the sandbox. Thin clients in pi and agy forward each tool call; the broker decides by pure rules and logs to guard.jsonl. For agy, hook.sh answers a deny when the client fails, because agy runs a call when its hook fails. It starts in shadow (log and allow); a gate at lead start can promote a profile to acting.',
           files: ['lead/guard/broker.py', 'lead/guard/pi_guard.ts', 'lead/guard/hook.py', 'lead/guard/hook.sh', 'lead/agyhome.py'] },
         { id: 'orca', kind: 'persona', tone: 'ext', title: 'Orca', sub: 'Optional canvas (off by default)',
           wants: 'Settings bw can live with; it is never a control channel for a contained lead.',
@@ -149,7 +150,6 @@ window.USAGE_MAP_INFRA = {
         { id: 'v-claude', title: 'Claude Code', sub: 'Anthropic · contained by its own sandbox' },
         { id: 'v-codex', title: 'Codex CLI', sub: 'OpenAI · own sandbox, --approve-for-me' },
         { id: 'v-agy', title: 'Antigravity (agy)', sub: 'Google · Gemini or Claude models' },
-        { id: 'v-kimi', title: 'Kimi Code', sub: 'Moonshot · runs under bw sandbox' },
         { id: 'v-pi', title: 'pi', sub: 'Any OpenRouter model · runs under bw sandbox' },
         { id: 'v-openrouter', title: 'OpenRouter API', sub: 'Key endpoint (quota) and decisions (triage)', files: ['lead/probes.py', 'lead/triage.py'] },
       ],
@@ -177,10 +177,10 @@ window.USAGE_MAP_INFRA = {
     {
       id: 'guard', title: 'Guard and sandbox', subtitle: 'Containment is proven by attack', tone: 'ci',
       x: 1540, y: 1260, w: 500, h: 460, cols: 2, nodeGap: 12,
-      desc: 'Claude Code, Codex and agy run in their own sandboxes. pi and Kimi run under bw sandbox (nono, or macOS sandbox-exec) and only after an attack passed on their current version, and so do a Codex bypass lead and an agy guard or bypass lead (agy on sandbox-exec). A lead\'s prompts are its autonomy setting: native, guard, bypass or manual.',
+      desc: 'Claude Code, Codex and agy run in their own sandboxes. pi runs under bw sandbox (nono, or macOS sandbox-exec) and only after an attack passed on its current version, and so do a Codex bypass lead and an agy guard or bypass lead (agy on sandbox-exec). A lead\'s prompts are its autonomy setting: native, guard, bypass or manual.',
       files: ['lead/sandbox.py', 'lead/runtimes.py'],
       nodes: [
-        { id: 'sandbox', title: 'bw sandbox', sub: 'nono or sandbox-exec for pi and Kimi', files: ['lead/sandbox.py', 'lead/containment.py'] },
+        { id: 'sandbox', title: 'bw sandbox', sub: 'nono or sandbox-exec, for pi and more', files: ['lead/sandbox.py', 'lead/containment.py'] },
         { id: 'attack', title: 'Attack verify', sub: 'A pass is recorded per key', usage: 'bw sandbox verify <runtime>\nbw guard verify <runtime>', files: ['lead/verify.py', 'lead/guard/verify.py'] },
         { id: 'rules', title: 'Guard rules', sub: 'Pure; errs toward gray', files: ['lead/guard/rules.py', 'lead/guard/lexer.py', 'lead/guard/normalise.py'] },
         { id: 'greview', title: 'Guard review', sub: 'Mark stops and sampled allows', usage: 'bw guard review [--recent 20] [--sample 5]', files: ['lead/guard/review.py'] },
@@ -231,7 +231,7 @@ window.USAGE_MAP_INFRA = {
       desc: 'One read-only seat run: the brief, the session, the OS sandbox, the wall-clock cap, one stand-in hop, and a usage row. The panel calls it in-process; you run bw seat only to test a seat.',
       files: ['seats/run.py', 'seats/cli.py'],
       nodes: [
-        { id: 'seatcmd', title: 'bw seat', sub: 'Run one seat; the answer goes to stdout', usage: 'bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"\nbw seat list [--json]\nbw seat login <id> [--region R]', files: ['seats/cli.py', 'seats/run.py', 'seats/login.py'] },
+        { id: 'seatcmd', title: 'bw seat', sub: 'Run one seat; the answer goes to stdout', usage: 'bw seat <id> [-b] [-r] [-d DIR] [--deep] "prompt"\nbw seat list [--json]', files: ['seats/cli.py', 'seats/run.py'] },
         { id: 'seatadapters', title: 'Adapters', sub: 'Headless argv per runtime', desc: 'Separate from the lead adapters, so a seat change never resets a lead key.', files: ['seats/adapters.py'] },
         { id: 'seatbrief', title: 'Sessions', sub: 'The shared brief; one session per directory', files: ['seats/brief.py', 'seats/sessions.py'] },
         { id: 'seatcaps', title: 'Stand-ins', sub: 'Cap flags; a capped seat hands one hop to its stand-in', files: ['seats/caps.py'] },
@@ -281,13 +281,11 @@ window.USAGE_MAP_INFRA = {
     { from: 'broker', to: 'guardlog', label: 'logs' },
     { from: 'greview', to: 'guardlog', label: 'reads' },
     { from: 'sandbox', to: 'v-pi', label: 'contains' },
-    { from: 'sandbox', to: 'v-kimi', label: 'contains' },
     { from: 'attack', to: 'sandbox', label: 'proves' },
     // Runtimes to vendor CLIs
     { from: 'rt:claude-code', to: 'v-claude', label: 'launches' },
     { from: 'rt:codex', to: 'v-codex', label: 'launches' },
     { from: 'rt:agy', to: 'v-agy', label: 'launches' },
-    { from: 'rt:kimi', to: 'v-kimi', label: 'launches' },
     { from: 'rt:pi', to: 'v-pi', label: 'launches' },
     { from: 'quota', to: 'v-openrouter', label: 'key endpoint' },
     // Scoreboard
@@ -324,7 +322,7 @@ window.USAGE_MAP_INFRA = {
         { node: 'config', text: 'Copy the example config, replace the rows with your own plans, leads and seats, then validate it.', command: 'cp balancewheel.example.json ~/.config/balancewheel/config.json\npython3 metrics/log.py config' },
         { node: 'quota', text: 'Install bin/bw-statusline as Claude Code\'s statusLine, so caps are seen automatically.', command: 'bw-statusline <plan>' },
         { node: 'attack', text: 'Attack-test the sandbox and the guard on each runtime that needs them. A lead runs only after a recorded pass.', command: 'bw sandbox verify pi\nbw guard verify pi' },
-        { node: 'seatcmd', text: 'Log the seats in. Export CLAUDE_CODE_OAUTH_TOKEN (a Claude seat) and OPENROUTER_API_KEY (a pi seat), each kept in the OS keychain or a mode-600 file that your shell profile reads. A kimi seat gets its own Kimi login, once, on a terminal.', command: 'bw seat login kimi' },
+        { node: 'seatcmd', text: 'Log the seats in. Export CLAUDE_CODE_OAUTH_TOKEN (a Claude seat) and OPENROUTER_API_KEY (a pi seat), each kept in the OS keychain or a mode-600 file that your shell profile reads.' },
         { node: 'seatverify', text: 'Attack-test every reachable seat. A seat runs in a panel only after a recorded pass.', command: 'bw seat verify\nbw seat list' },
         { node: 'triagehook', text: 'Optionally let the decision model settle questions with a strong recommendation.', command: 'bw triage install claude' },
         { node: 'registry', text: 'Check what the config wires together.', command: 'bw registry --print' },

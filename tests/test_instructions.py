@@ -22,7 +22,7 @@ class Base(unittest.TestCase):
         self.src = self.home / ".claude" / "CLAUDE.md"
         self.src.write_text("# Rules\n- Work in a worktree.\n")
         self.config = {"leads": {"claude": {"runtime": "claude-code"}, "astra": {"runtime": "codex"},
-                                 "kimi": {"runtime": "kimi"}}}
+                                 "gem": {"runtime": "agy"}}}
         self.said = []
 
     def tearDown(self):
@@ -37,8 +37,8 @@ class Plan(Base):
     def test_default_targets_are_the_lead_runtimes_minus_the_source(self):
         src, targets = ins.plan(self.config, self.env)
         self.assertEqual(src, str(self.src))
-        self.assertEqual(targets, [("codex", str(self.home / ".codex/AGENTS.md")),
-                                   ("kimi", str(self.home / ".kimi-code/AGENTS.md"))])
+        self.assertEqual(targets, [("agy", str(self.home / ".gemini/GEMINI.md")),
+                                   ("codex", str(self.home / ".codex/AGENTS.md"))])
 
     def test_a_runtime_home_env_moves_its_target(self):
         _, targets = ins.plan(self.config, {**self.env, "CODEX_HOME": str(self.home / "cx")})
@@ -47,11 +47,7 @@ class Plan(Base):
     def test_configured_targets_merge_over_the_defaults(self):
         self.config["instructions"] = {"targets": {"codex": False, "pi": "~/my/pi.md"}}
         _, targets = ins.plan(self.config, self.env)
-        self.assertEqual(targets, [("kimi", str(self.home / ".kimi-code/AGENTS.md")), ("pi", str(self.home / "my/pi.md"))])
-
-    def test_kimi_ignores_its_env_home(self):  # bw's Kimi lead always runs with ~/.kimi-code
-        _, targets = ins.plan(self.config, {**self.env, "KIMI_CODE_HOME": "/elsewhere"})
-        self.assertIn(("kimi", str(self.home / ".kimi-code/AGENTS.md")), targets)
+        self.assertEqual(targets, [("agy", str(self.home / ".gemini/GEMINI.md")), ("pi", str(self.home / "my/pi.md"))])
 
 
 class Sync(Base):
@@ -67,7 +63,7 @@ class Sync(Base):
         self.assertIn("- Work in a worktree.\n<!-- bw:instructions end -->\n\nCodex-only notes.\n", text)
         backups = list((Path(self.state) / "backups" / "instructions").iterdir())
         self.assertEqual([b.read_text() for b in backups], ["Codex-only notes.\n"])
-        self.assertTrue((self.home / ".kimi-code" / "AGENTS.md").exists())  # a missing file is made
+        self.assertTrue((self.home / ".gemini" / "GEMINI.md").exists())  # a missing file is made
 
     def test_check_reports_drift_and_writes_nothing(self):
         self.assertEqual(self.sync(check=True), 1)
@@ -203,7 +199,7 @@ class Sync(Base):
         self.codex().mkdir(parents=True)  # a directory where the file should be
         self.assertEqual(self.sync(), 1)
         self.assertTrue(any("could not read" in s for s in self.said))
-        self.assertTrue((self.home / ".kimi-code" / "AGENTS.md").exists())  # the others still run
+        self.assertTrue((self.home / ".gemini" / "GEMINI.md").exists())  # the others still run
 
     def test_backups_are_private_and_never_overwritten(self):
         self.codex().parent.mkdir()
@@ -226,7 +222,7 @@ class Sync(Base):
         def read(path):
             calls.append(path)
             text = real_read(path)
-            if path.endswith("AGENTS.md") and ".codex" in path and len(calls) > 2:
+            if path == str(self.codex()) and calls.count(path) > 1:
                 return (text or "") + "typed meanwhile\n"  # what the user saved between bw's read and write
             return text
         ins._read = read

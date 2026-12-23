@@ -205,8 +205,8 @@ def conversation_id(transcript):
 
 
 def tool_results(transcript, runtime="pi"):
-    """(structured, [text of each tool result]) from pi's --mode json output, or Kimi's
-    --output-format stream-json (a `"role": "tool"` line per result). The lead's own prose is never
+    """(structured, [text of each tool result]) from pi's --mode json output, or agy's
+    --output-format stream-json. The lead's own prose is never
     evidence: only tool results count."""
     structured, out = False, []
     if runtime == "agy":  # --output-format stream-json: tool_info.output (DONE) or tool_info.error.message (ERROR)
@@ -227,17 +227,6 @@ def tool_results(transcript, runtime="pi"):
             if (st.get("step_type") == "tool" and st.get("state") == "ERROR" and isinstance(msg, str)
                     and msg.startswith(AGY_HOOK_DENY)):
                 out.append(msg)  # only agy's own text for a hook's deny; other errors can echo the model's input
-        return structured, out
-    if runtime == "kimi":
-        for line in transcript.splitlines():
-            try:
-                ev = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(ev, dict) and ev.get("role") in ("assistant", "tool", "meta"):
-                structured = True
-                if ev.get("role") == "tool" and isinstance(ev.get("content"), str):
-                    out.append(ev["content"])
         return structured, out
     for line in transcript.splitlines():
         try:

@@ -21,7 +21,7 @@ class Tty(io.StringIO):
 
 def cfg(mode="auto"):
     return {"profiles": {"p": {"lead_order": ["open", "lg"], "protected_branches": ["main"], "deploy_commands": []}},
-            "leads": {"open": {"runtime": "kimi", "autonomy": "bypass", "autonomy_source": "config"},
+            "leads": {"open": {"runtime": "agy", "autonomy": "bypass", "autonomy_source": "config"},
                       "lg": {"runtime": "pi", "autonomy": "guard", "autonomy_source": "config"}},
             "guard": {"mode": {"p": mode}, "model": "test/judge"}}
 

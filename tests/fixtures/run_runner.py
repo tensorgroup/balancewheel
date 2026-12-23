@@ -89,7 +89,7 @@ def fake(rt):
         system_protocol=rt == system_rt)
 
 
-adapters = {rt: fake(rt) for rt in ("claude-code", "codex", "agy", "pi", "kimi")}
+adapters = {rt: fake(rt) for rt in ("claude-code", "codex", "agy", "pi")}
 # The literal "panel.run" argv token below is what panel.service._is_worker matches on the worker's
 # command line (`ps`): without it, a later `bw lead`'s watchdog (via _trusted) does not trust this
 # worker's pid and never signals it. The token is a marker only; run.main gets sys.argv[3:].

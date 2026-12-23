@@ -9,12 +9,14 @@ import os
 import re
 from pathlib import Path
 
-RUNTIMES = {"claude-code", "codex", "pi", "kimi", "agy"}
+RUNTIMES = {"claude-code", "codex", "pi", "agy"}
+# Runtimes an older bw supported, by the name the user knows: a config that still names one gets a line that
+# says so (_expect_runtime), not a list of the valid names.
+REMOVED_RUNTIMES = {"kimi": "Kimi Code"}
 ROLES = {"design", "plan", "review", "debug", "decision"}
 EFFORT_LEVELS = {
     "codex": {"low", "medium", "high", "xhigh", "max"},  # "ultra" adds auto task delegation; excluded until verified read-only
     "pi": {"off", "minimal", "low", "medium", "high", "xhigh"},
-    "kimi": {"low", "high", "max"},
 }
 SEAT_NAME = re.compile(r"[a-z0-9-]+")  # used with fullmatch: a trailing newline is refused
 TOP_KEYS = {"_comment", "schema_version", "seats", "state_dir", "metrics_log", "commands_dir", "bin_dir", "watches"}
@@ -47,12 +49,11 @@ SUPPORTED_AUTONOMY = {
     "codex": {"native", "manual", "bypass"},
     "agy": {"guard", "bypass", "manual"},
     "pi": {"guard", "bypass"},
-    "kimi": {"native", "bypass", "manual", "guard"},
 }
 # What a lead gets when a schema-3 file does not say.
-DEFAULT_AUTONOMY = {"claude-code": "native", "codex": "native", "agy": "guard", "pi": "guard", "kimi": "manual"}
+DEFAULT_AUTONOMY = {"claude-code": "native", "codex": "native", "agy": "guard", "pi": "guard"}
 # What a schema-2 lead effectively runs with today (no flags are added to its argv).
-LEGACY_AUTONOMY = {"claude-code": "native", "codex": "manual", "agy": "manual", "pi": "bypass", "kimi": "manual"}
+LEGACY_AUTONOMY = {"claude-code": "native", "codex": "manual", "agy": "manual", "pi": "bypass"}
 # Flags that set a runtime's permission posture; bw owns them under schema 3.
 PERMISSION_ARGS = {
     "claude-code": ["--permission-mode", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
@@ -61,7 +62,6 @@ PERMISSION_ARGS = {
               "--dangerously-bypass-approvals-and-sandbox", "--sandbox", "-s"],
     "agy": ["--dangerously-skip-permissions", "--sandbox"],
     "pi": [],
-    "kimi": ["-y", "--yolo", "--auto"],
 }
 MODEL_ARGS = ("--model", "-m", "--models")
 # A Codex bypass lead runs under bw sandbox with its tools checked (lead/codexcheck.py): its args are an
@@ -92,7 +92,7 @@ V2_TOP_KEYS = {"plans", "tools", "leads", "profiles", "projects", "default_profi
 SEAT_KEYS = {"runtime", "model", "effort", "roles", "args", "provider", "policy", "enabled"}
 V2_SEAT_KEYS = {"plan", "fallback", "tier", "title", "deep_effort"}
 SEAT_TIERS = frozenset({"default", "reserved"})
-RESERVED_SEAT_NAMES = {"verify", "list", "login"}
+RESERVED_SEAT_NAMES = {"verify", "list"}
 BILLING = {"plan", "metered"}
 QUOTA_SOURCES = {"statusline", "probe", "orca", "cli", "none"}
 PROBES = {"agy", "openrouter"}
@@ -148,6 +148,18 @@ def _expect(cond, msg):
         raise ConfigError(msg)
 
 
+def _refuse_removed(kp, value, delete):
+    """Stop on a runtime bw no longer supports, with the key to delete."""
+    if _in(value, REMOVED_RUNTIMES):
+        raise ConfigError(f"{kp}: bw no longer supports {REMOVED_RUNTIMES[value]} (runtime {value}); "
+                          f"delete {delete}")
+
+
+def _expect_runtime(kp, value, delete):
+    _refuse_removed(kp, value, delete)
+    _expect(_in(value, RUNTIMES), f"{kp}: must be one of {sorted(RUNTIMES)}")
+
+
 def _validate_seat(name, seat, version=1):
     kp = f"seats.{_k(name)}"
     _expect(isinstance(name, str) and SEAT_NAME.fullmatch(name), f"{kp}: seat name must match [a-z0-9-]+")
@@ -157,7 +169,7 @@ def _validate_seat(name, seat, version=1):
     if unknown:  # not via _expect: an f-string would index an empty list eagerly
         raise ConfigError(f"{kp}.{_k(unknown[0])}: unknown key")
     rt = seat.get("runtime")
-    _expect(_in(rt, RUNTIMES), f"{kp}.runtime: must be one of {sorted(RUNTIMES)}")
+    _expect_runtime(f"{kp}.runtime", rt, f"{kp}, and its name in each profile and fallback")
     _expect(isinstance(seat.get("model"), str) and seat["model"], f"{kp}.model: required string")
     roles = seat.get("roles", [])
     _expect(isinstance(roles, list) and all(isinstance(r, str) for r in roles), f"{kp}.roles: must be a list of strings")
@@ -169,7 +181,6 @@ def _validate_seat(name, seat, version=1):
             continue
         _expect(_in(rt, EFFORT_LEVELS),
                 f"{kp}.{k}: not accepted for runtime {rt} (agy encodes effort in the model id; claude-code has no effort knob)")
-        _expect(k == "effort" or rt != "kimi", f"{kp}.{k}: not accepted for runtime kimi (its CLI has no effort flag)")
         _expect(_in(seat[k], EFFORT_LEVELS[rt]), f"{kp}.{k}: not valid for {rt}; valid: {sorted(EFFORT_LEVELS[rt])}")
     args = seat.get("args", [])
     _expect(isinstance(args, list) and all(isinstance(a, str) for a in args), f"{kp}.args: must be a list of strings")
@@ -273,7 +284,7 @@ def _validate_tools(obj, warnings):
         if "self_updating" in t:
             _expect(isinstance(t["self_updating"], bool), f"{kp}.self_updating: must be true or false")
         if "runtime" in t:
-            _expect(_in(t["runtime"], RUNTIMES), f"{kp}.runtime: must be one of {sorted(RUNTIMES)}")
+            _expect_runtime(f"{kp}.runtime", t["runtime"], kp)
         timeout = t.get("timeout_s", DEFAULT_TOOL_TIMEOUT_S)
         _expect(_is_int(timeout) and timeout >= 1, f"{kp}.timeout_s: must be an integer of at least 1")
         tool = {k: v for k, v in t.items() if k in TOOL_KEYS}
@@ -316,7 +327,7 @@ def _validate_leads(obj, plans, version=2):
         bad = sorted(set(ld) - {"runtime", "model", "plan", "args"} - (V3_LEAD_KEYS if version >= 3 else set()))
         if bad:
             raise ConfigError(f"{kp}.{_k(bad[0])}: unknown key" + (" (needs schema_version 3)" if bad[0] in V3_LEAD_KEYS else ""))
-        _expect(_in(ld.get("runtime"), RUNTIMES), f"{kp}.runtime: must be one of {sorted(RUNTIMES)}")
+        _expect_runtime(f"{kp}.runtime", ld.get("runtime"), f"{kp}, and its name in each profile")
         _expect(isinstance(ld.get("model"), str) and ld["model"], f"{kp}.model: required string")
         _expect(_in(ld.get("plan"), plans), f"{kp}.plan: must name a plan")
         args = ld.get("args", [])
@@ -448,6 +459,7 @@ def _validate_guard(obj, profiles, leads, version):
     _expect(version >= 3 or "models" not in given, "guard.models: needs schema_version 3")
     _expect(isinstance(models, dict), "guard.models: must be an object (runtime -> model id)")
     for rt, m in models.items():
+        _refuse_removed(f"guard.models.{_k(rt)}", rt, f"guard.models.{_k(rt)}")
         judged = sorted(r for r, modes in SUPPORTED_AUTONOMY.items() if "guard" in modes)
         _expect(_in(rt, judged), f"guard.models.{_k(rt)}: not a runtime the guard judges; valid: {judged}")
         _expect(isinstance(m, str) and m.strip(), f"guard.models.{_k(rt)}: must be a non-empty string")
@@ -546,7 +558,7 @@ def _validate_instructions(obj):
         t = given["targets"]
         _expect(isinstance(t, dict), "instructions.targets: must be an object")
         for rt, v in t.items():
-            _expect(_in(rt, RUNTIMES), f"instructions.targets.{_k(rt)}: must be one of {sorted(RUNTIMES)}")
+            _expect_runtime(f"instructions.targets.{_k(rt)}", rt, f"instructions.targets.{_k(rt)}")
             _expect(v is False or (_single_line(v) and _home_or_abs(v)),
                     f"instructions.targets.{_k(rt)}: must be false or a one-line path that starts with / or ~/")
         out["targets"] = dict(t)
@@ -592,7 +604,7 @@ def _validate_local(obj, seats):
             _expect(isinstance(color, str) and COLOR.fullmatch(color), f"{kp}.color: must be #rrggbb")
         runtime = s.get("runtime")
         if runtime is not None:
-            _expect(isinstance(runtime, str) and runtime in RUNTIMES, f"{kp}.runtime: must be one of {sorted(RUNTIMES)}")
+            _expect_runtime(f"{kp}.runtime", runtime, f"{kp}.runtime")
         out.append({"name": name, "model": s.get("model"), "match": match, "metric": s.get("metric") or name,
                     "icon": icon, "color": color, "runtime": runtime})
     logs = given.get("logs", [])
