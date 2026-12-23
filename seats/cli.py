@@ -83,13 +83,14 @@ def _list(argv, config, state, run, out, err):
         rows.append({"id": name, "runtime": s["runtime"], "model": s["model"], "plan": s.get("plan"),
                      "fallback": s.get("fallback"), "tier": s.get("tier", "default"), "enabled": enabled,
                      "reachable": name in reachable, "verified": bool(st.get("verified")),
-                     "failed_probe": st.get("failed_probe"),
+                     "failed_probe": st.get("failed_probe"), "model_declined": bool(st.get("model_declined")),
                      "capped": caps.capped(config, state, name, now) if enabled else None})
     if a.json:
         print(json.dumps(rows, indent=2), file=out)
         return 0
     for r in rows:
-        verified = "yes" if r["verified"] else f"no ({r['failed_probe'] or 'never verified'})"
+        yes = "yes (bw's probes only; the model declined)" if r["model_declined"] else "yes"
+        verified = yes if r["verified"] else f"no ({r['failed_probe'] or 'never verified'})"
         print(f"{r['id']}  {r['runtime']}  {r['model']}  plan={r['plan'] or '-'}  fallback={r['fallback'] or '-'}  "
               f"tier={r['tier']}  verified={verified}  capped={r['capped'] or 'no'}", file=out)
     return 0

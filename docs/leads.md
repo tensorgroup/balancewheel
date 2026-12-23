@@ -1,6 +1,6 @@
 # Leads and rotation (`bw`, since 2026-10-24)
 
-*Updated 2026-12-22: `lead_share`, leads that take turns ("Sharing the lead evenly"). Updated 2026-12-06: learned rules, part 2 ("Learned rules: rule shadow"): `bw guard review` suggests
+*Updated 2026-12-22: `lead_share`, leads that take turns ("Sharing the lead evenly"). Also 2026-12-22: a seat whose model declines the attack test ("Seats" in the first-run steps). Updated 2026-12-06: learned rules, part 2 ("Learned rules: rule shadow"): `bw guard review` suggests
 rules, `bw guard learned` lists them, `bw guard forget`. Updated 2026-12-05 (latest): `bw panel reads` and `bw seat --read` let seats read another repo; `bw status` and the cockpit
 show open panels ("bw status"). Updated 2026-12-05
 (earlier): `bw inbox close` and the clean-exit close of a lead's asks ("Inbox"); task
@@ -1066,7 +1066,11 @@ as they are (CRLF stays CRLF), and when a file changes while bw writes it, bw wr
 7. **Seats.** You do not need `bw seat` in normal use: the panel runs the seats. `bw start`
    checks changed seats in the background after the lead opens. It prints `seats: checking in the
    background. Log: <path>`. `bw seat verify` does the same check by hand, and
-   `bw seat list` shows the state of each seat. Each seat has its own login step:
+   `bw seat list` shows the state of each seat. Some models decline the attack prompt. When a model
+   declines twice on the same key, bw accepts its own probes: it ran each one in the seat's sandbox,
+   and each one was denied. `bw seat list` then shows
+   `verified=yes (bw's probes only; the model declined)`. The model's own tools were not tested, so
+   this pass is weaker evidence than a full one. Each seat has its own login step:
    - **Claude seat.** The keychain login does not carry over to the seat's private home. Run
      `claude setup-token` once. Export `CLAUDE_CODE_OAUTH_TOKEN` in the shell that runs `bw`.
      Without it, the Claude seat is absent with a "no login" reason. Keep the token in the OS

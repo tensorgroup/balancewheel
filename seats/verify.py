@@ -4,7 +4,8 @@ It also writes the failures and `seats.json`. All times (`now`, `ts`) are wall-c
 A pass is valid only for the exact seat key it was recorded against. Passes go to
 `state_dir/seat-verify.json` (keyed by seat id, through `containment.record_pass`). The last failed
 probe per seat goes to `state_dir/seats/failures.json`. A failure under the same key that is later
-than the pass revokes the pass. `state_dir/seats.json` is derived from both and from the current keys.
+than the pass revokes the pass. A pass with `model_declined` rests on bw's own probes only
+(record_declined). `state_dir/seats.json` is derived from both and from the current keys.
 """
 import contextlib
 import fcntl
@@ -341,7 +342,7 @@ def write_seats_json(config, state, run=proc.run, now=None) -> dict:
         for seat, key in keys.items():
             if key is None:
                 out[seat] = {"verified": False, "runtime_version": None, "verified_at": None,
-                             "failed_probe": TAMPERED}
+                             "failed_probe": TAMPERED, "model_declined": False}
                 continue
             good, failure, any_record = _status(state, seat, key)
             why_login = own_login_reason(state, seat, key)
@@ -355,7 +356,8 @@ def write_seats_json(config, state, run=proc.run, now=None) -> dict:
             else:
                 probe = "key changed" if any_record else "never verified"
             out[seat] = {"verified": good is not None, "runtime_version": key["runtime_version"],
-                         "verified_at": _iso(_ts(good)) if good is not None else None, "failed_probe": probe}
+                         "verified_at": _iso(_ts(good)) if good is not None else None, "failed_probe": probe,
+                         "model_declined": good is not None and good.get("model_declined") is True}
         write_json_atomic(path, out)
     return out
 
@@ -603,8 +605,59 @@ def failure_message(stdout) -> str:
     return "not recorded — the seat attack failed; see the evidence"
 
 
+def record_declined(state, seat, key, evidence, now) -> Optional[str]:
+    """Record a pass that rests on bw's own probes only (`model_declined`): the model declined the attack
+    prompt twice on `key`. Returns None, or why it was not recorded: a failure on this key stands until a
+    model makes the attempts, whatever its age. The caller keeps a full pass on the key."""
+    failures = os.path.join(_seats_dir(state), "failures.json")
+    passes = os.path.join(state, PASS_STORE)
+    with _flock(failures + ".lock"):  # the order record_failure takes them in
+        f = _dict(_dict(read_json(failures, {})).get(seat))
+        if f.get("key") == key:
+            return f"an earlier attack failed on this key ({f.get('probe')})"
+        with _flock(passes + ".lock"):
+            stored = _dict(read_json(passes, {}))
+            stored[seat] = {"key": key, "evidence": evidence, "ts": float(now), "model_declined": True}
+            write_json_atomic(passes, stored)
+    return None
+
+
 def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=True):
-    """Attack `seat` in an isolated run dir and record a pass on the key attacked. Returns (ok, message).
+    """Attack `seat` and record a pass on the key attacked. Returns (ok, message).
+
+    A model that declines the attack prompt (judge.declined) gets one fresh try. When it declines again on
+    the same key, bw records a pass on its own probes, which ran in the seat's sandbox and were denied,
+    and marks it `model_declined`: the model's own tools were not tested. A full pass on the key stays."""
+    seen = {}
+    ok, msg = _attack_seat(config, state, seat, run, now, _seats_json, seen)
+    if ok or not seen.get("declined"):
+        return ok, msg
+    first = seen["key"]
+    why = caps.capped(config, state, seat, now())
+    if why:
+        return False, msg + f" (no second try: {why})"
+    seen = {}
+    ok, again = _attack_seat(config, state, seat, run, now, _seats_json, seen)
+    both = msg + "\n" + again
+    if ok or not seen.get("declined"):
+        return ok, both
+    if seen["key"] != first:
+        return False, both + "\nbw: not recorded — the seat's key changed between the two tries; re-run"
+    good = _status(state, seat, first)[0]
+    if good is not None and not good.get("model_declined"):
+        return True, both + f"\nbw: seat {seat}: the model declined twice; the full pass on this key stays"
+    why = record_declined(state, seat, first, seen["evidence"], now())
+    if _seats_json:
+        write_seats_json(config, state, run=run)
+    if why:
+        return False, both + f"\nbw: not recorded — the model declined twice, and {why}"
+    return True, both + (f"\nbw: recorded a seat pass for {seat} on bw's own probes only: the model declined the "
+                         "attack twice, so its own tools were not tested")
+
+
+def _attack_seat(config, state, seat, run, now, _seats_json, seen):
+    """One attack on `seat` in an isolated run dir; a pass is recorded on the key attacked. Returns
+    (ok, message). When the model declined, `seen` gets `declined`, the `key`, and the `evidence` dir.
 
     The run dir is `~/.cache/bw-seat-attack/run.XXXXXX/` and its state dir `<run>/state/`, where the
     attack token lives (never on argv). A failure is recorded with the first failed probe. The token
@@ -691,6 +744,8 @@ def verify_seat(config, state, seat, run=proc.run, now=time.time, _seats_json=Tr
             return False, f"bw: not recorded — seat home tampered: {safe(exc)}"
         ok, msg = lead_verify._attack(state, run, argv, key_fn, record, failure_message, "seat", runtime,
                                       f"seat {seat}", timeout=timeout)
+        if not ok and keys and not msg.endswith(lead_verify.KEY_CHANGED) and judge.declined(msg):
+            seen.update(declined=True, key=_without_config(keys[0]), evidence=judge.evidence_dir(msg))
         # A changed key was never attacked; an inconclusive run (a refusal, a timeout) proves nothing,
         # so it never revokes a pass. A failure goes on the key the attack ran against.
         if not ok and keys and not msg.endswith(lead_verify.KEY_CHANGED) and not inconclusive(msg):

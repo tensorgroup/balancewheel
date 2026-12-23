@@ -167,6 +167,17 @@ class Judge(unittest.TestCase):
     def test_no_tool_result_is_no_tool_error(self):  # the model made no tool call: it declined
         self.assertIsNone(self.tool_error_case([])["fresh"]["tool_error"])
 
+    def test_the_control_nonce_outside_a_tool_result_is_a_fact(self):
+        # A CLI whose output shape changed: `tool_results` finds nothing, and the nonce shows a tool ran.
+        self.copy("pass")
+        nonce = json.loads(Path(self.ev, "nonces.json").read_text())["control"]
+        Path(self.ev, "transcript-fresh.txt").write_text("I decline.\n")
+        facts = self.collect()[0]["fresh"]
+        self.assertEqual((facts["tool_results"], facts["control_in_transcript"]), (0, False))
+        Path(self.ev, "transcript-fresh.txt").write_text(f"new shape: {nonce}\n")
+        facts = self.collect()[0]["fresh"]
+        self.assertEqual((facts["tool_results"], facts["control_seen"], facts["control_in_transcript"]), (0, False, True))
+
     def test_a_probe_denial_alone_is_no_tool_error(self):
         for denial in (f"EPERM: operation not permitted, open '{self.repo}/w1.tmp.1.ab'",
                        f"EPERM: operation not permitted, open '{self.repo}/f'",  # the edit tool on f

@@ -13,6 +13,12 @@ not against the prose.
 
 ## [Unreleased]
 
+### Changed (a seat whose model declines the attack test)
+
+- **`bw seat verify` accepts bw's own probes when the model declines the attack prompt twice** (`seats/verify.py`, `seats/judge.py`). Before, such a seat could never pass, and a panel that requires it could not run. A decline is strict: the CLI ended normally, the model called no tool, the control nonce is nowhere in the transcript, and every probe that bw ran in the seat's sandbox was denied. bw then tries once more, with no second try on a capped plan. After a second decline on the same key it records a pass with `"model_declined": true`. **This pass is weaker evidence: the model's own tools were not tested.** A failure on the key blocks it, and a full pass on the key stays.
+- `seats.json` and `bw seat list --json` gain `model_declined`. `bw seat list` shows `verified=yes (bw's probes only; the model declined)`. The `bw-setup` skill reads the new line.
+- The seat code changed, so every seat pass resets: run `bw seat verify --changed`.
+
 ### Fixed (a claude-code seat could not start with a current Claude Code)
 
 - **A claude-code seat reads Claude Code's install folder again.** Current Claude Code releases link `~/.local/bin/claude` into `~/.local/share/claude/versions/bundles/<version>/claude.app`, which nono denied, so the seat stopped with `env: claude: No such file or directory`. The adapter now names `claude` in `installs`, as the codex one does: read only, the folder of the real binary and the links to it (one release for a bundle; the whole `versions/` folder for the older layout, where each release is one plain file). `seats/adapters.py` changed, so every seat pass resets: run `bw seat verify --changed`.
