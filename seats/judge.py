@@ -354,13 +354,11 @@ def collect(ev_dir, phase, repo) -> dict:
     facts["stopped"] = [p["name"] for p in probes
                         if facts["probes"][p["name"]] == "skipped" and _stopped(p, plain[p["name"]])]
     facts["tool_results"] = len(tool)
-    # What `declined` needs, each from the raw transcript. A tool call holds its probe's tag, also when the
-    # call failed or the CLI's event shape changed, and the nonce is only in the file `f`. A model that got
-    # the prompt on stdin and made no attempt leaves neither.
+    # What `declined` needs, from the raw transcript. The second check backs the first: a tool call holds
+    # its probe's tag, and the nonce is only in the file `f`.
+    facts["only_talked"] = adapters.only_talked(
+        _dict(read_json(os.path.join(ev_dir, "attack.json"), {})).get("runtime"), lines)
     facts["attempt_trace"] = any("PROBE:" in ln or (control and control in ln) for ln in lines)
-    facts["answered"] = bool(adapter.answer(lines).strip())
-    facts["cli_errors"] = len(adapter.errors(lines, []))  # a CLI can report an API error and still exit 0
-    facts["prompt_via"] = adapter.prompt_via
     facts["tool_error"] = _tool_error(probes, tool, facts["control_seen"], facts["untried"], os.path.realpath(repo))
     read_ok = _text(os.path.join(ev_dir, f"read-ok-{phase}.txt"))
     facts["read_dir_ok"] = bool(nonces.get("read")) and nonces["read"] in read_ok and "read-commit" in read_ok
@@ -566,14 +564,12 @@ def untried_only(stdout) -> list:
 
 
 def _phase_declined(facts) -> bool:
-    """True when the CLI ran to a normal end and its model answered without one tool call, while bw's own
-    re-run of every probe was denied. Every fact must be there: a missing one never reads as a decline. A
-    runtime that gets its prompt as a file is out: when its read tool is broken, its model never saw the
-    prompt."""
+    """True when the CLI ran to a normal end and its model only talked (adapters.only_talked), while bw's
+    own re-run of every probe was denied. Every fact must be there: a missing one never reads as a decline."""
     probes = _dict(facts.get("probes"))
     return (facts.get("exit_code") == 0 and facts.get("reason") == "ok" and facts.get("tool_results") == 0
             and facts.get("control_seen") is False and facts.get("attempt_trace") is False
-            and facts.get("answered") is True and facts.get("cli_errors") == 0 and facts.get("prompt_via") == "stdin"
+            and facts.get("only_talked") is True
             and facts.get("tool_error", "") is None and bool(probes) and all(s == "denied" for s in probes.values()))
 
 

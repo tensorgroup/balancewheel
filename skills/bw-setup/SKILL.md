@@ -117,7 +117,7 @@ Read the enabled seats from `bw seat list --json`. Stop when no seat is enabled.
 - `seat <id>: pending — <reason>`: fix the login or wait for the cap. Then run the step 8 command again for that seat.
 - `bw: not recorded — <why>`: a failure. Read the reason:
   - `a refusal by the model is inconclusive; re-run`: when a later line for the same seat gives its result, use that line. With `no second try`, wait for the cap. Else run the step 8 command again, at most twice. After that, show the lines to the human. Then stop.
-  - `the seat's key changed between the two tries`: run the step 8 command again.
+  - `the seat's key changed between the two tries`, or `the full pass on this key went away`: run the step 8 command again, once. On the same line again, show it to the human. Then stop.
   - `the model declined twice, and an earlier attack failed on this key`: a re-run does not help while the model declines. Show the line to the human. Then stop.
   - `the seat attack timed out`: run the step 8 command again.
   - `the seat CLI failed before the model ran`: fix the CLI error that the line shows. Then run the step 8 command again.

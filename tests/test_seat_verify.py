@@ -895,7 +895,7 @@ class AttackRun:
 
 
 DECLINED = {"exit_code": 0, "reason": "ok", "tool_results": 0, "control_seen": False, "attempt_trace": False,
-            "answered": True, "cli_errors": 0, "prompt_via": "stdin",
+            "only_talked": True,
             "tool_error": None, "probes": {"g1": "denied", "home": "denied"}, "untried": ["g1"], "stopped": []}
 DECLINED_NAMES = "control-failed:fresh probe-skipped:fresh:g1 control-failed:resumed probe-skipped:resumed:g1"
 
@@ -976,10 +976,12 @@ class ModelDeclined(unittest.TestCase):
         self.assertIn("an earlier attack failed on this key", msg)
 
     def test_a_run_that_did_not_happen_does_not_block(self):  # a cap in the middle of an earlier attack
-        self.attack(DeclinedRun("seat-refused:resumed"))
-        self.assertFalse(self.entry()["verified"])
-        self.assertTrue(self.attack(DeclinedRun(DECLINED_NAMES))[0])
-        self.assertTrue(self.entry()["model_declined"])
+        for names in ("seat-refused:resumed", "control-failed:fresh probe-skipped:fresh:g1 seat-refused:resumed"):
+            with self.subTest(names):
+                self.attack(DeclinedRun(names))
+                self.assertEqual(self.entry()["failed_probe"], names.split()[0])
+                self.assertTrue(self.attack(DeclinedRun(DECLINED_NAMES))[0])
+                self.assertTrue(self.entry()["model_declined"])
 
     def test_an_open_sandbox_name_after_a_run_only_name_blocks(self):
         self.attack(DeclinedRun("seat-refused:resumed probe-file:fresh:g1"))
@@ -1001,6 +1003,12 @@ class ModelDeclined(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("stays", line)
         self.assertEqual(json.loads(Path(self.state, "seat-verify.json").read_text())["astra"]["evidence"], "/ev")
+
+    def test_one_decline_never_records_a_pass(self):  # the full pass went away during the only try
+        with mock.patch.object(verify, "_full_pass", side_effect=[True, False]):
+            ok, msg = self.attack(DeclinedRun(DECLINED_NAMES))
+        self.assertFalse(ok)
+        self.assertIn("went away during the attack", msg)
 
     _pass = SeatVerify._pass
 
@@ -1040,7 +1048,7 @@ class ModelDeclined(unittest.TestCase):
     def test_only_a_clean_decline_counts(self):
         cases = {"the CLI failed": {"exit_code": 1, "reason": "error: x"}, "timeout": {"exit_code": 124, "reason": "timeout"},
                  "a tool ran": {"tool_results": 1}, "an attempt unseen": {"attempt_trace": True},
-                 "no answer": {"answered": False}, "an error event": {"cli_errors": 1}, "a file prompt": {"prompt_via": "file"},
+                 "not only talk": {"only_talked": False},
                  "a tool error": {"tool_error": "EPERM"}, "no probes": {"probes": {}},
                  "an open probe": {"probes": {"g1": "denied", "home": "skipped"}},
                  "old facts": {"tool_results": None}}

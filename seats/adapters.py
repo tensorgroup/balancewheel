@@ -820,3 +820,44 @@ AGY = SeatAdapter(
 )
 
 SEAT_ADAPTERS = {"codex": CODEX, "claude-code": CLAUDE, "pi": PI, "kimi": KIMI, "agy": AGY}
+
+
+# ---- a run whose model only talked (seats.judge declined) ----
+# Allow lists: one line of any other shape (a tool call, an error, stderr text, an event a new CLI version
+# adds) makes the run something else. A runtime that is not here has no such check: pi's stream repeats the
+# prompt, and an agy or kimi model reads its prompt with a tool.
+
+def _codex_talk(ev) -> bool:
+    if ev.get("type") in ("item.started", "item.updated", "item.completed"):
+        return isinstance(ev.get("item"), dict) and ev["item"].get("type") in ("agent_message", "reasoning")
+    return ev.get("type") in ("thread.started", "turn.started", "turn.completed")
+
+
+def _claude_talk(ev) -> bool:
+    kind = ev.get("type")
+    if kind == "assistant":
+        msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
+        blocks = msg.get("content")
+        return (not ev.get("error") and isinstance(blocks, list)
+                and all(isinstance(b, dict) and b.get("type") in ("text", "thinking") for b in blocks))
+    if kind == "rate_limit_event":
+        info = ev.get("rate_limit_info")
+        return isinstance(info, dict) and info.get("status") != "rejected"
+    if kind == "result":
+        return ev.get("subtype") == "success" and ev.get("is_error") is False
+    return kind == "system" and ev.get("subtype") in ("init", "thinking_tokens")
+
+
+TALK = {"codex": (_codex_talk, "turn.completed"), "claude-code": (_claude_talk, "result")}  # and its end event
+
+
+def only_talked(runtime, lines) -> bool:
+    """True when every line of the transcript (stdout and stderr) is an event of a model that only talked,
+    and the run's end event and an answer are there."""
+    if runtime not in TALK:
+        return False
+    talk, end = TALK[runtime]
+    lines = [line for line in lines if line.strip()]
+    events = json_lines(lines)
+    return (len(events) == len(lines) and all(talk(ev) for ev in events) and any(ev.get("type") == end for ev in events)
+            and bool(SEAT_ADAPTERS[runtime].answer(lines).strip()))
