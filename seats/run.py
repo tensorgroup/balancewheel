@@ -406,6 +406,9 @@ class _Run:
         first = next((e.strip() for e in errors if e.strip()), None)
         if first is None and r.rc == 0:  # not `error:`: the CLI ran, so verify must not call it a CLI error
             return self.finish(False, "no answer", rc, new_sid, mode, wt, duration, usage, answer)
+        if (self.runtime == "pi" and first and first.startswith("404")
+                and limits.routing(limits.strictest(self.config))):  # OpenRouter's answer when `only` leaves no host
+            first = f"404 (no such model, or model_limits.hosts allows none of its hosts) {first[3:].strip()}"
         return self.finish(False, _error_reason(first or f"{self.runtime} exited {r.rc}"), rc, new_sid, mode, wt,
                            duration, usage, answer)
 

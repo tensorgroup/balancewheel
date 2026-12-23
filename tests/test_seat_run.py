@@ -779,6 +779,18 @@ class SeatRun(unittest.TestCase):
         self.assertEqual((r.ok, r.ran, r.exit_code, r.reason), (False, True, 1, "error: 401 No auth credentials found"))
         self.assertIsNone(sessions.get(self.state, "ember", self.wt, self.config["seats"]["ember"]["model"]))
 
+    def test_a_404_under_the_host_limit_names_the_key(self):
+        text = (FIX / "pi" / "error.stdout").read_text().replace("401 No auth credentials found", "404 No endpoints found")
+        self._pass("ember")
+        self.fake.queue("pi", Result(0, text, "", False))
+        r = self.seat("ember")
+        self.assertTrue(r.reason.startswith("error: 404 "), r.reason)
+        self.assertIn("model_limits.hosts", r.reason)
+        self.config["model_limits"]["hosts"] = "any"
+        self._pass("ember")
+        self.fake.queue("pi", Result(0, text, "", False))
+        self.assertEqual(self.seat("ember").reason, "error: 404 No endpoints found")
+
     def test_exit_0_with_a_usage_cap_arms_the_cap(self):
         text = (FIX / "pi" / "usage_limit.stdout").read_text()
         self._pass("ember")
