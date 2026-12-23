@@ -157,7 +157,8 @@ class TestBroker(BrokerBase):
     def test_2mib_request_refused(self):
         req = {"v": 1, "token": TOKEN, "runtime": "pi", "cwd": self.wt,
                "payload": bash("x" * (2 * 1024 * 1024))}
-        r = self.raw(json.dumps(req).encode() + b"\n")
+        with mock.patch.object(brk, "READ_DEADLINE", 5):  # the size is the subject here, not the time
+            r = self.raw(json.dumps(req).encode() + b"\n", timeout=10)
         self.assertEqual(r, {"v": 1, "error": "request too large"})
         self.assertEqual(self.decisions(), [])
 

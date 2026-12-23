@@ -9,7 +9,7 @@ The suite uses only the Python standard library. Run every command from the repo
 
 ## 1. Run the suite
 
-Run `python3 -m unittest discover -s tests -v`. To replay CI, run `BW_FUZZ_SEED=20261127 python3 -m unittest discover -s tests`. CI pins that seed on pull requests.
+Run `python3 tests/run_parallel.py`. It runs the suite in several processes and fails when a test got lost. `python3 -m unittest discover -s tests -v` runs the same tests one after the other. To replay CI, run `BW_FUZZ_SEED=20261127 python3 tests/run_parallel.py`. CI pins that seed on pull requests.
 
 ## 2. Run longer
 

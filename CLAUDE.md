@@ -17,6 +17,7 @@ There is now code (extraction started 2026-09-03; the roadmap records the amende
 Python 3.9+ standard library only; no packages to install. Run the tests from the repo root:
 
     python3 -m unittest discover -s tests -v
+    python3 tests/run_parallel.py   # the same tests in several processes; CI runs this one
 
 The suite includes seeded randomized tests (`tests/test_fuzz_*.py`). `BW_FUZZ_SEED=<n>` replays a
 run and `BW_FUZZ_ITERATIONS=<n>` sets its length (default 300). CI pins the seed to 20261127 on

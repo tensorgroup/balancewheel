@@ -18,9 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        # On macOS arm64, setup-python resolves 3.9 to the last arm64 build
-        # (3.9.13). That is enough for a syntax and stdlib check.
+        # An Intel Mac on purpose. GitHub is short of arm64 Macs (macos-latest, macos-15): on 2026-12-22 and
+        # 2026-12-23 it cancelled many of those jobs after 15 minutes without a machine. The first 8 Intel
+        # jobs all got one, 6 in seconds and 2 after 4 minutes. So the sandbox-exec tests run on Intel here, and on arm64 only on a developer's Mac.
+        os: [ubuntu-latest, macos-26-intel]
         python: ["3.9", "3.x"]
         # ubuntu-latest is Ubuntu 26.04, and actions/python-versions has no 3.9 build for it (the last
         # 3.9 builds are for 22.04 and 24.04), so setup-python fails there. Run 3.9 on 24.04 instead.
@@ -40,7 +41,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
-      - run: python3 -m unittest discover -s tests -v
+      - run: python3 tests/run_parallel.py
 
   privacy:
     if: github.event_name != 'schedule'

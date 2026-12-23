@@ -305,13 +305,13 @@ def cmd_cockpit(a, config, state):
         print(f"bw: cockpit: {why}; pass --port or set cockpit.port", file=sys.stderr)
         return 1
     url = f"http://127.0.0.1:{port}/?t={token}"
-    if a.no_open or not cockpit_server.open_url(url):
-        print(f"bw: cockpit at {url} (one-time link; Ctrl-C stops)", flush=True)
-    else:
-        print(f"bw: cockpit open at http://127.0.0.1:{port}/ (Ctrl-C stops)", flush=True)
     try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
+        if a.no_open or not cockpit_server.open_url(url):
+            print(f"bw: cockpit at {url} (one-time link; Ctrl-C stops)", flush=True)
+        else:
+            print(f"bw: cockpit open at http://127.0.0.1:{port}/ (Ctrl-C stops)", flush=True)
+        srv.serve_until_interrupt()
+    except KeyboardInterrupt:  # before or after serve_until_interrupt has its own handler in place
         pass
     finally:
         srv.server_close()
