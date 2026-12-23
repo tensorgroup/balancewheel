@@ -585,6 +585,14 @@ class SeatRun(unittest.TestCase):
         self.assertEqual(r.exit_code, 75)
         self.assertEqual(r.reason, adapters.LOGIN_HINT["claude-code"])
 
+    def test_a_model_the_projects_profile_refuses(self):
+        for p in self.config["profiles"].values():
+            p["model_limits"] = {"deny": ["*"]}
+        r = self.seat()
+        self.assertEqual(r.exit_code, 75)
+        self.assertIn("refused: profile", r.reason)
+        self.assertIn("model_limits.deny", r.reason)
+
     def test_not_a_worktree(self):
         d = os.path.join(self.tmp.name, "plain")
         os.makedirs(d)

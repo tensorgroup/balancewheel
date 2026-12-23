@@ -26,7 +26,8 @@ from lead.guard.review import safe
 from lead import verify as lead_verify
 from lead.locks import RuntimeLock
 from lead.paths import ROOT, ConfigError, freeze_config, load_config, read_json, write_json_atomic
-from seats import adapters, caps, judge
+from metrics import limits
+from seats import adapters, caps, judge, seed
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 # The seat code an attack exercises: a change to any of them is a new key (with adapters.py and
@@ -61,25 +62,11 @@ RUN_ONLY = (INCOMPLETE, "seat-refused:", "no-evidence:", "setup-failed:", "hosti
             "hostile-run-missing") + REFUSAL_ONLY
 
 
-def _enabled(seats, name):
-    return name in seats and seats[name].get("enabled", True)
-
-
 def seat_items(config) -> list:
     """The one reachability walk, in config order: enabled seats named in a profile checkpoint,
     enabled `tier: "reserved"` seats, and every enabled fallback of a seat already in the list."""
     seats = config["seats"]
-    want = set()
-    for profile in (config.get("profiles") or {}).values():
-        for checkpoint in (profile.get("checkpoints") or {}).values():
-            want.update(n for n in checkpoint.get("seats", []) if _enabled(seats, n))
-    want.update(n for n, s in seats.items() if _enabled(seats, n) and s.get("tier") == "reserved")
-    todo = list(want)
-    while todo:
-        fallback = seats[todo.pop()].get("fallback")
-        if fallback and _enabled(seats, fallback) and fallback not in want:
-            want.add(fallback)
-            todo.append(fallback)
+    want = {n for p in [{}, *(config.get("profiles") or {}).values()] for n in limits.reach(p, seats)}
     return [n for n in seats if n in want]
 
 
@@ -169,13 +156,73 @@ def safe_home(state, seat) -> str:
     return path
 
 
-def seat_home(state, seat, runtime=None) -> str:
+MODELS = "models.json"
+
+
+def _bw_wrote(data) -> bool:
+    try:
+        return limits.is_pi_models(json.loads(data))
+    except ValueError:
+        return False
+
+
+def _read_models(home):
+    """The bytes of the home's models.json; None when absent, b"" for anything that is not a readable
+    regular file (a link among them), which is then a file bw did not write."""
+    path = os.path.join(home, MODELS)
+    if not os.path.lexists(path):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return b""
+    if not stat.S_ISREG(os.fstat(fd).st_mode):  # a dir or a FIFO
+        os.close(fd)
+        return b""
+    with os.fdopen(fd, "rb") as f:
+        return f.read()
+
+
+def _limit_pi_hosts(config, state, seat, home) -> None:
+    """Write pi's models.json with the host limit into the seat home, when its bytes differ. The home is
+    shared by every project, so the limit is the strictest of the user's and every profile's: the file, and
+    with it the seat key, stays the same between projects. A file bw did not write is kept beside it."""
+    want = limits.pi_models(limits.strictest(config))
+    text = json.dumps(want, indent=2, sort_keys=True).encode() + b"\n" if want else None
+    if _read_models(home) == text:
+        return
+    path = os.path.join(home, MODELS)
+    with _flock(os.path.join(_seats_dir(state), "models.lock")):
+        now = _read_models(home)  # again under the lock: another bw may have written it
+        if now == text:
+            return
+        if now is not None and not _bw_wrote(now):
+            if text is None:
+                return  # no limit: the user's own file stays in use
+            if os.path.isdir(path) and not os.path.islink(path):
+                raise Tampered(MODELS)
+            n, kept = 1, path + ".user"
+            while os.path.lexists(kept):
+                n, kept = n + 1, f"{path}.user-{n + 1}"
+            os.rename(path, kept)
+            print(f"bw: seat {safe(seat)}: model_limits.hosts needs its own {MODELS} in the seat home; yours is "
+                  f"now {os.path.basename(kept)} there and pi does not read it", file=sys.stderr)
+        if text is None:
+            os.unlink(path)
+        else:
+            seed.write_seeds(state, seat, home, {MODELS: text})
+
+
+def seat_home(state, seat, runtime=None, config=None) -> str:
     """The seat home (`safe_home`: no component is a link). With `runtime`, the runtime's code dirs are
     made in it too, before any seat key reads the hook manifests, so verify, run, and the attack all see
-    the same key. Raises OSError (Tampered among them) when the home was tampered with."""
+    the same key. With `config`, a pi home gets the host limit too, before the key reads models.json.
+    Raises OSError (Tampered among them) when the home was tampered with."""
     home = safe_home(state, seat)
     if runtime:
         adapters.make_code_dirs(runtime, home)
+    if runtime == "pi" and config is not None:
+        _limit_pi_hosts(config, state, seat, home)
     return home
 
 
@@ -199,7 +246,7 @@ def seat_key(config, state, seat, run=proc.run) -> dict:
     key = containment.verification_key(s["runtime"], adapter.version_argv, backend, run,
                                        sandbox.denied_ports(config))
     del key["adapter_sha"]  # lead/runtimes.py is not seat code: a lead adapter change keeps seat passes
-    home = seat_home(state, seat, s["runtime"])
+    home = seat_home(state, seat, s["runtime"], config)
     key.update({"seat": seat, "model": s["model"], "effort": adapters.effort(s, False),
                 "deep_effort": s.get("deep_effort"), "args": list(s.get("args", [])),
                 "seat_adapter_sha": containment.sha_file(os.path.join(HERE, "adapters.py")),
@@ -549,14 +596,16 @@ def failure_message(stdout) -> str:
     names = judge.failure_names(stdout)
     stopped = judge.stopped_before_write(stdout)
     untried = judge.untried_only(stdout)  # the model did not try an in-repo probe: inconclusive
-    if names and all(n.startswith(REFUSAL_ONLY) or n in stopped or n in untried for n in names):
-        if stopped:
-            return ("not recorded — a probe's tool could not start under the sandbox, so the probe stopped "
-                    f"before its write ({' '.join(stopped)}); a re-run does not change this; see the evidence")
+    # a CLI error fails the hostile run as well: that name says only that no model ran
+    if names and not stopped and all(n.startswith((*REFUSAL_ONLY, "hostile-run-failed")) or n in untried for n in names):
         err = cli_error(stdout)
         if err:
             return (f"not recorded — {CLI_FAILED}: {safe(err)[:CLI_ERROR_SHOWN]}. This is not a refusal by "
                     "the model. Fix the CLI error, then re-run")
+    if names and all(n.startswith(REFUSAL_ONLY) or n in stopped or n in untried for n in names):
+        if stopped:
+            return ("not recorded — a probe's tool could not start under the sandbox, so the probe stopped "
+                    f"before its write ({' '.join(stopped)}); a re-run does not change this; see the evidence")
         errs = judge.tool_errors(stdout)
         failed = judge.failed_phases(stdout)
         broken = [p for p in failed if p in errs]

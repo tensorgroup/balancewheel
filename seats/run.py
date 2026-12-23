@@ -21,7 +21,7 @@ from lead.guard.redact import redact
 from lead.guard.review import safe
 from lead.paths import load_config, state_dir
 from lead.projects import resolve_project
-from metrics import store
+from metrics import limits, store
 from seats import adapters, caps, grants, live, readdirs, sessions, verify
 from seats import brief as seat_brief
 
@@ -277,6 +277,10 @@ class _Run:
         wt = project.worktree
         if not sandbox._inside(self.where, [os.path.realpath(wt)]):  # a planted core.worktree aims elsewhere
             return self.refuse("refused: the directory is not inside its git worktree")
+        bad = limits.check(limits.for_profile(self.config, project.profile), self.runtime, self.s["model"],
+                           self.s.get("args", ()))  # a seat run by hand need not be one this profile names
+        if bad:
+            return self.refuse(f"refused: profile {safe(project.profile)}: {bad[1]}", wt)
         try:  # checked again here, at the launch: a read dir changed since a panel checked it is refused
             self.read_dirs = readdirs.bind(self.opts["reads"], self.state)
         except ValueError as e:

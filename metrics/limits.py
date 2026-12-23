@@ -173,6 +173,36 @@ def refused_arg(runtime, args):
     return None
 
 
+def check(limits, runtime, model, args=()):
+    """(the config field, one line) when these limits refuse a seat or a lead, else None."""
+    why = refusal(limits, runtime, model) if model else None
+    if why:
+        return "model", why
+    if limits["hosts"] == limits["makers"] == "any" and not limits["deny"]:
+        return None  # no limit is active
+    arg = refused_arg(runtime, args)
+    if arg is None:
+        return None
+    return "args", (f"{arg} can pick a model or provider that model_limits did not check; remove it, or set "
+                    "model_limits.hosts and model_limits.makers to any and deny to []")
+
+
+def pi_models(limits):
+    """The models.json that holds the host limit in a pi agent dir, or None for no limit."""
+    route = routing(limits)
+    return route and {"providers": {"openrouter": {"compat": {"openRouterRouting": route}}}}
+
+
+def is_pi_models(data):
+    """True for a models.json that holds a host limit and nothing else: bw wrote it."""
+    try:
+        only = data["providers"]["openrouter"]["compat"]["openRouterRouting"]["only"]
+    except (KeyError, TypeError):
+        return False
+    return isinstance(only, list) and data == {
+        "providers": {"openrouter": {"compat": {"openRouterRouting": {"only": only}}}}}
+
+
 def reach(profile, seats):
     """The enabled seats a profile can run: its checkpoints' seats, the reserved seats, and every
     fallback of those."""

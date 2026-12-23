@@ -465,16 +465,10 @@ def _check_limits(user, profiles, seats, leads, guard, triage, warnings):
         if triaged:
             rows.append(("triage.model", "openrouter", triage["model"], [], True))
         for key, runtime, model, args, stops in rows:
-            if not model:
+            found = limitsmod.check(limits, runtime, model, args)
+            if found is None:
                 continue
-            why = limitsmod.refusal(limits, runtime, model)
-            line = f"{key + '.model' if key.startswith(('seats.', 'leads.')) else key}: {why}" if why else None
-            arg = limitsmod.refused_arg(runtime, args) if limits != {**limitsmod.DEFAULT, "hosts": "any"} else None
-            if line is None and arg is not None:
-                line = (f"{key}.args: {arg} can pick a model or provider that model_limits did not check; remove it, "
-                        "or set model_limits.hosts and model_limits.makers to any")
-            if line is None:
-                continue
+            line = (f"{key}.{found[0]}" if key.startswith(("seats.", "leads.")) else key) + f": {found[1]}"
             if stops:
                 raise ConfigError(where + line)
             warnings.append(where + line)

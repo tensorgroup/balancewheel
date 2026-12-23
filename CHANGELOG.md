@@ -18,7 +18,13 @@ not against the prose.
 - **`model_limits` (`schema_version` 3)** limits who may run an open model and who may have made it: `{"hosts": "not-china", "makers": "any", "allow": [], "deny": []}`. `hosts` is `not-china`, `us`, or `any`; `makers` is `any`, `not-china`, or `us`. `deny` holds id patterns with `*`, and `allow` holds exact ids that skip the maker check only. `profiles.<name>.model_limits` takes `hosts`, `makers`, and `deny`, and it can only be stricter.
 - **The default is on: `"hosts": "not-china"`, also for a config with no `model_limits` key and for schema 1 and 2.** A seat, judge, or triage call on OpenRouter no longer goes to a host whose parent company is based in China, or to a host that `metrics/model_origins.json` does not list. For no limit, set `"hosts": "any"`.
 - **What can stop your config after this update:** a pi seat whose model does not start with `openrouter/`, and a seat arg that picks a model, a provider, or a settings file (`--model`, `--provider`, codex `--profile` and `-c model=…`, claude-code `--settings`, agy `--gemini_dir`, and their short forms). The error names the key and the fix. A lead with the same problem gets a warning until you set `model_limits` yourself.
+- **bw writes `models.json` in each pi seat's home**, with the host limit in OpenRouter's own `only` list. A file of your own there moves to `models.json.user` once, with a line that says so, and pi no longer reads it. The limit is the strictest `hosts` of `model_limits` and of all profiles, because all projects share the seat home. `bw seat` also refuses a seat that the project's own profile forbids.
+- **Every seat pass resets once**, because the seat code changed: run `bw seat verify --changed`. A later change of `hosts`, or of the table, resets the pi seats only.
 - `metrics/limits.py` holds the checks, and `metrics/model_origins.json` holds the table, with a source for each disputed row.
+
+### Fixed (a pi seat's API error)
+
+- **A pi run that ends with an API error and exit status 0 is now a failed run** (`error: …` or `usage cap`), not an empty answer. `bw seat verify` still names the CLI error when it also fails the attack's hostile run.
 
 ### Removed (BREAKING: the Kimi Code runtime)
 
