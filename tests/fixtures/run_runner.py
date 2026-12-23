@@ -35,7 +35,7 @@ BW_CLAUDE_CMD defaults to it, and FAKE_CLAUDE_LOG to FAKE_OUT/claude-calls.jsonl
 The panel worker always runs with no first-verification wait and no verify spawn (no seat version
 command, no attack), polling fast; `bw seat` is whatever BW_PANEL_SEAT_CMD names (the tests' fake seat).
 """
-import atexit, json, os, shutil, sys, tempfile
+import atexit, json, os, shutil, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -143,6 +143,9 @@ if "--gate-refuses" in args:
     runner.gate.pin = lambda config, profile: "acting"  # only a pinned-acting profile is ever refused
 if "--fail-in-poll" in args:
     def _poll(self, ctx):
+        end = time.monotonic() + 20  # on a busy machine the fake lead may not have started yet
+        while time.monotonic() < end and not any(n.endswith(".json") for n in os.listdir(os.environ["FAKE_OUT"])):
+            time.sleep(0.05)
         raise RuntimeError("injected failure in the poll loop")
     runner.Session.poll_guard = _poll
 if "--codex-check" in args:  # fake lead/codexcheck.check: these comma-joined flags, or "FAIL:<reason>"

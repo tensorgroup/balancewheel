@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -71,6 +72,30 @@ class RunParallel(unittest.TestCase):
             self.assertIn("FAILED: tests.test_b", out)
             self.assertIn(bad[1], out)
 
+    def test_the_files_that_check_time_limits_run_last_and_alone(self):
+        names = ["test_proc", "test_a", "test_b", "test_inbox"]
+        suite = unittest.TestSuite(suite_of(n, "T", ["test_1"]) for n in names)
+        lock, now, seen = threading.Lock(), set(), []
+
+        def part(name, live, stopping=None):
+            with lock:
+                now.add(name)
+                seen.append((name, len(now)))
+            time.sleep(0.05)
+            with lock:
+                now.discard(name)
+            return 0, "Ran 1 test in 0.1s\n\nOK\n", 0.05
+        cwd, path = os.getcwd(), list(sys.path)
+        try:
+            with mock.patch.object(unittest.TestLoader, "discover", return_value=suite), \
+                    mock.patch.object(run_parallel, "run_part", part), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(run_parallel.main(["-j", "4"]), 0)
+        finally:
+            os.chdir(cwd)
+            sys.path[:] = path
+        self.assertEqual({n for n, _ in seen[:2]}, {"tests.test_a", "tests.test_b"})
+        self.assertEqual(sorted(seen[2:]), [("tests.test_inbox", 1), ("tests.test_proc", 1)])
+
     def test_ctrl_c_stops_the_running_parts_and_starts_no_more(self):
         with tempfile.TemporaryDirectory() as d:
             Path(d, "slow_part.py").write_text(
@@ -79,7 +104,7 @@ class RunParallel(unittest.TestCase):
             script = ("import collections, signal, sys\nfrom unittest import mock\nfrom tests import run_parallel as r\n"
                       "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
                       "with mock.patch.object(r, 'count_parts', return_value={'slow_part': 1}), "
-                      "mock.patch.object(r, 'order', return_value=['slow_part'] * 5):\n    sys.exit(r.main(['-j', '2']))\n")
+                      "mock.patch.object(r, 'order', return_value=['slow_part.T'] * 5):\n    sys.exit(r.main(['-j', '2']))\n")
             p = subprocess.Popen([sys.executable, "-c", script], cwd=run_parallel.ROOT, stderr=subprocess.PIPE, text=True,
                                  env=dict(os.environ, PYTHONPATH=d))
             pids = lambda: [int(n) for n in os.listdir(d) if n.isdigit()]  # noqa: E731
@@ -107,7 +132,7 @@ class RunParallel(unittest.TestCase):
                 "        p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
                 "        print('child', p.pid, flush=True)\n        time.sleep(60)\n")
             with mock.patch.dict(os.environ, {"PYTHONPATH": d}):
-                code, output, took = run_parallel.run_part("stuck_part", set(), limit=4)
+                code, output, took = run_parallel.run_part("stuck_part", set(), limit=15)
         self.assertIsNone(code)
         self.assertLess(took, 30)
         child = int(re.search(r"child (\d+)", output).group(1))
@@ -122,10 +147,19 @@ class RunParallel(unittest.TestCase):
     def test_skip_reasons_are_found(self):
         out = ("test_a (t.A.test_a) ... skipped 'needs nono'\ntest_b (t.A.test_b)\nWhat it does. ... skipped \"it's off\"\n"
                "test_c (t.A.test_c) ... ok\n")
-        self.assertEqual(run_parallel.SKIPPED.findall(out), ["needs nono", "it's off"])
+        self.assertEqual(run_parallel.skipped(out + "OK (skipped=2)\n"), ["needs nono", "it's off"])
+        more = run_parallel.skipped(out + "FAILED (failures=1, skipped=3)\n")  # one has no line of its own
+        self.assertEqual((len(more), more[:2]), (3, ["needs nono", "it's off"]))
+        self.assertEqual(run_parallel.skipped("Ran 3 tests in 0.1s\n\nOK\n"), [])
+
+    def test_a_part_that_starts_during_ctrl_c_is_stopped(self):
+        stopping = threading.Event()
+        stopping.set()
+        code, _, _ = run_parallel.run_part("tests.test_run_parallel", set(), limit=60, stopping=stopping)
+        self.assertEqual(code, -signal.SIGKILL)
 
     def test_split_and_first_name_real_files(self):
-        for module in run_parallel.FIRST:
+        for module in run_parallel.FIRST + run_parallel.ALONE:
             self.assertTrue((run_parallel.ROOT / "tests" / f"{module}.py").is_file(), module)
 
 
