@@ -324,6 +324,12 @@ class BwCockpit(unittest.TestCase):
 
 
 class ServerHardening(unittest.TestCase):
+    def test_the_bind_looks_up_no_name(self):  # the lookup can hang for 35 s on a machine with slow DNS
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError("looked up a name")):
+            srv = server._Server(0, {}, "")
+        self.addCleanup(srv.server_close)
+        self.assertEqual((srv.server_name, srv.server_port), srv.server_address[:2])
+
     def test_no_address_reuse_with_a_live_listener(self):
         self.assertFalse(server._Server.allow_reuse_address)
         for opt in ([], [socket.SO_REUSEADDR]):

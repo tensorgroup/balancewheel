@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import secrets
+import socketserver
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,6 +48,12 @@ class _Server(ThreadingHTTPServer):
         self.token_used = False
         self.token_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), _Handler)
+
+    def server_bind(self):
+        """HTTPServer.server_bind without its socket.getfqdn call: that reverse lookup of 127.0.0.1 can hang
+        on a machine with slow DNS (35 s on GitHub's Macs, 2026-12-23), and nothing here needs the name."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def exchange(self, offered):
         with self.token_lock:

@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Fixed (a slow start of the cockpit)
+
+- **`bw cockpit` no longer looks up the name of 127.0.0.1 when it starts.** On a machine with slow DNS that lookup could hang; on GitHub's Macs it took 35 seconds.
+
 ### Fixed (a codex seat whose model declines, on Codex 0.180)
 
 - **`bw seat verify` recognises a decline again.** Codex 0.180 prints a deprecation line for `-c model_reasoning_effort`, and bw read that unknown line as "the model did more than talk", so the seat could not get its pass on bw's own probes. bw now ignores that one line, word for word. Any other unknown line still counts. The line is no longer reported as the reason of a failed run either.

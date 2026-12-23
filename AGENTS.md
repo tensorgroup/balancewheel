@@ -50,6 +50,7 @@ owns the release criteria.
 Python 3.9+, standard library only. There is nothing to install and no build step.
 
 - `python3 -m unittest discover -s tests -v` runs the suite from the repo root.
+- `python3 tests/run_parallel.py` runs the same tests in several processes. CI runs this one.
 - `python3 -m unittest tests.test_store -v` runs one module while developing.
 - `python3 metrics/log.py --help` is the logger CLI (`panel`, `usage`, `watches`, `resolve`,
   `amend`, `check`, `config`).
