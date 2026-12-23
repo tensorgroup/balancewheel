@@ -385,7 +385,8 @@ class _Run:
             _write_private(self.opts["out"], answer)
         if r.timed_out:
             return self.finish(False, "timeout", TIMEOUT, new_sid, mode, wt, duration, usage, answer)
-        if r.rc == 0:
+        # Exit 0 alone is not success: pi exits 0 after an API error, with no answer.
+        if r.rc == 0 and answer.strip():
             if new_sid:
                 sessions.put(self.state, self.seat, wt, new_sid, self.s["model"], self.now())
             return self.finish(True, "ok", 0, new_sid, mode, wt, duration, usage, answer)
@@ -394,11 +395,15 @@ class _Run:
         echo = {line.strip() for line in "\n".join([self.prompt, READING_RULE, TASK_HEADING]).splitlines()
                 if line.strip()}
         errors = [e for e in self.adapter.errors(out_l, err_l) if e.strip() not in echo]
+        rc = r.rc or 1  # a failed run has a failed code
         if self.adapter.usage_limit(errors):
             caps.arm(self.state, self.seat, self.now(), self.config["rotation"]["cap_expiry_hours"])
-            return self.finish(False, "usage cap", r.rc, new_sid, mode, wt, duration, usage, answer)
-        first = next((e.strip() for e in errors if e.strip()), f"{self.runtime} exited {r.rc}")
-        return self.finish(False, _error_reason(first), r.rc, new_sid, mode, wt, duration, usage, answer)
+            return self.finish(False, "usage cap", rc, new_sid, mode, wt, duration, usage, answer)
+        first = next((e.strip() for e in errors if e.strip()), None)
+        if first is None and r.rc == 0:  # not `error:`: the CLI ran, so verify must not call it a CLI error
+            return self.finish(False, "no answer", rc, new_sid, mode, wt, duration, usage, answer)
+        return self.finish(False, _error_reason(first or f"{self.runtime} exited {r.rc}"), rc, new_sid, mode, wt,
+                           duration, usage, answer)
 
 
 def run_seat(config, state, seat, prompt, *, target=None, brief=False, brief_file=None, resume=False,

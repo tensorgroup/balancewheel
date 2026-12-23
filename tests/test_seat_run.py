@@ -763,6 +763,27 @@ class SeatRun(unittest.TestCase):
         self.assertEqual((r.reason, r.exit_code, r.ok), ("error: stream disconnected before completion", 1, False))
         self.assertIsNone(caps.read(self.state, "astra", time.time()))
 
+    def test_exit_0_with_an_api_error_is_a_failed_run(self):  # pi exits 0 after an API error
+        text = (FIX / "pi" / "error.stdout").read_text()
+        self._pass("flash")
+        self.fake.queue("pi", Result(0, text, "", False))
+        r = self.seat("flash")
+        self.assertEqual((r.ok, r.ran, r.exit_code, r.reason), (False, True, 1, "error: 401 No auth credentials found"))
+        self.assertIsNone(sessions.get(self.state, "flash", self.wt, self.config["seats"]["flash"]["model"]))
+
+    def test_exit_0_with_a_usage_cap_arms_the_cap(self):
+        text = (FIX / "pi" / "usage_limit.stdout").read_text()
+        self._pass("flash")
+        self.fake.queue("pi", Result(0, text, "", False))
+        r = self.seat("flash")
+        self.assertEqual((r.ok, r.reason), (False, "usage cap"))
+        self.assertIsNotNone(caps.read(self.state, "flash", time.time()))
+
+    def test_exit_0_with_no_answer_is_a_failed_run(self):
+        self.fake.queue("codex", Result(0, "", "", False))
+        r = self.seat()
+        self.assertEqual((r.ok, r.exit_code, r.reason), (False, 1, "no answer"))
+
     # ---- run rows ----
 
     def test_ok_run_writes_one_start_and_one_end(self):
