@@ -13,6 +13,13 @@ not against the prose.
 
 ## [Unreleased]
 
+### Added (model limits: which models, and which hosts)
+
+- **`model_limits` (`schema_version` 3)** limits who may run an open model and who may have made it: `{"hosts": "not-china", "makers": "any", "allow": [], "deny": []}`. `hosts` is `not-china`, `us`, or `any`; `makers` is `any`, `not-china`, or `us`. `deny` holds id patterns with `*`, and `allow` holds exact ids that skip the maker check only. `profiles.<name>.model_limits` takes `hosts`, `makers`, and `deny`, and it can only be stricter.
+- **The default is on: `"hosts": "not-china"`, also for a config with no `model_limits` key and for schema 1 and 2.** A seat, judge, or triage call on OpenRouter no longer goes to a host whose parent company is based in China, or to a host that `metrics/model_origins.json` does not list. For no limit, set `"hosts": "any"`.
+- **What can stop your config after this update:** a pi seat whose model does not start with `openrouter/`, and a seat arg that picks a model, a provider, or a settings file (`--model`, `--provider`, codex `--profile` and `-c model=…`, claude-code `--settings`, agy `--gemini_dir`, and their short forms). The error names the key and the fix. A lead with the same problem gets a warning until you set `model_limits` yourself.
+- `metrics/limits.py` holds the checks, and `metrics/model_origins.json` holds the table, with a source for each disputed row.
+
 ### Removed (BREAKING: the Kimi Code runtime)
 
 - **bw no longer supports the `kimi` runtime**, as a seat, a lead, or a guarded lead. The reason is the maintainer's own choice, on usage limits, speed, and data handling (`docs/stack.md`). Gone with it: `bw seat login`, `bw guard install kimi`, `bw guard uninstall kimi`, `--runtime kimi` in `bw guard eval`, `bw sandbox verify kimi`, `bw guard verify kimi`, the `kimi` seat and the `kimi-plan` plan in `balancewheel.example.json`, and `~/.kimi-code/AGENTS.md` in `setup/paths.txt`. `login` is no longer a reserved seat name.

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "seats": {
     "alpha": {"runtime": "codex", "model": "vendor/model-a", "effort": "high", "roles": ["review"]},
-    "beta":  {"runtime": "pi", "model": "router/vendor/model-b", "effort": "medium",
+    "beta":  {"runtime": "pi", "model": "openrouter/vendor/model-b", "effort": "medium",
               "roles": ["plan", "review", "decision"],
               "provider": {"reasoning": true, "contextWindow": 200000, "maxTokens": 32000}},
     "gamma": {"runtime": "claude-code", "model": "vendor/model-c", "roles": ["design", "plan", "review", "debug", "decision"]},

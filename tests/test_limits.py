@@ -1,0 +1,129 @@
+"""Tests for metrics/limits.py and metrics/model_origins.json."""
+import sys, unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "metrics"))
+import limits  # noqa: E402
+
+
+def lim(**kw):
+    return {**limits.DEFAULT, **kw}
+
+
+class Table(unittest.TestCase):
+    def test_shape(self):
+        t = limits.origins()
+        self.assertRegex(t["checked"], r"^\d{4}-\d\d-\d\d$")
+        for kind in ("hosts", "makers"):
+            self.assertEqual(set(t[kind]), {"cn", "us", "other"})
+            every = [x for v in t[kind].values() for x in v]
+            self.assertEqual(len(every), len(set(every)), "a name is in two lists")
+            for v in t[kind].values():
+                self.assertEqual(v, sorted(v))
+                self.assertTrue(v and all(x == x.lower() and "/" not in x for x in v))
+            self.assertLessEqual(set(t["notes"][kind]), set(every))
+
+    def test_china_based_groups_listed_elsewhere(self):
+        t = limits.origins()
+        for host in ("alibaba", "antdigital", "minimax", "moonshotai", "seed", "siliconflow", "tencent", "z-ai"):
+            self.assertIn(host, t["hosts"]["cn"])
+            self.assertIn(host, t["notes"]["hosts"])
+
+
+class Names(unittest.TestCase):
+    def test_canonical(self):
+        for rt, model, want in (("pi", "openrouter/Vendor/M:high", "vendor/m"), ("openrouter", "vendor/m:free", "vendor/m"),
+                                ("pi", "openrouter/openrouter/auto", "openrouter/auto"),
+                                ("openrouter", "openrouter/auto", "openrouter/auto"), ("claude-code", "opus[1m]", "opus")):
+            self.assertEqual(limits.canonical(rt, model), want)
+
+    def test_maker(self):
+        for rt, model, want in (("codex", "gpt-6", "openai"), ("claude-code", "opus", "anthropic"),
+                                ("claude-code", "claude-x-1", "anthropic"), ("claude-code", "glm-9", None),
+                                ("agy", "claude-x", "anthropic"), ("agy", "gemini-x", "google"), ("agy", "mystery", None),
+                                ("codex", "other-1", None), ("codex", "qwen/q", "qwen"),
+                                ("pi", "openrouter/~openai/gpt-latest", "openai"), ("pi", "opus", None)):
+            self.assertEqual(limits.maker(rt, model), want, (rt, model))
+
+
+class Refusal(unittest.TestCase):
+    def no(self, l, rt, model, *words):
+        got = limits.refusal(l, rt, model)
+        self.assertIsNotNone(got, (rt, model))
+        self.assertNotIn("\n", got)
+        for w in words:
+            self.assertIn(w, got)
+
+    def ok(self, l, rt, model):
+        self.assertIsNone(limits.refusal(l, rt, model))
+
+    def test_default_has_a_host_rule_only(self):
+        self.ok(lim(), "pi", "openrouter/deepseek/x")
+        self.ok(lim(), "pi", "openrouter/openrouter/auto")
+        self.no(lim(), "pi", "vendor/x", "openrouter/", "hosts")
+        self.ok(lim(hosts="any"), "pi", "vendor/x")
+
+    def test_makers(self):
+        self.no(lim(makers="not-china"), "pi", "openrouter/qwen/q", "qwen", "China")
+        self.ok(lim(makers="not-china"), "pi", "openrouter/mistralai/m")
+        self.no(lim(makers="us"), "pi", "openrouter/mistralai/m", "mistralai")
+        self.ok(lim(makers="us"), "codex", "gpt-6")
+        self.no(lim(makers="us"), "openrouter", "newco/m", "newco", "allow")
+        self.no(lim(hosts="any", makers="us"), "pi", "nvidia/deepseek-x", "openrouter/")
+
+    def test_allow_and_deny(self):
+        self.ok(lim(makers="us", allow=["newco/m"]), "pi", "openrouter/newco/m:high")
+        self.no(lim(makers="us", allow=["newco/m"], deny=["newco/*"]), "pi", "openrouter/newco/m", "deny", "newco/*")
+        self.no(lim(allow=["vendor/x"]), "pi", "vendor/x", "hosts")
+        self.no(lim(deny=["anthropic/*"]), "claude-code", "opus", "deny")
+        self.ok(lim(deny=["a.c/*"]), "openrouter", "abc/m")  # only * is special
+
+    def test_router_ids(self):
+        for l in (lim(makers="not-china"), lim(deny=["x/*"])):
+            for m in ("openrouter/auto", "@preset/mine"):
+                self.no(l, "openrouter", m, "router")
+        self.no(lim(makers="us", allow=["openrouter/auto"]), "openrouter", "openrouter/auto", "router")
+
+
+class Routing(unittest.TestCase):
+    def test_closed_lists(self):
+        t = limits.origins()["hosts"]
+        self.assertIsNone(limits.routing(lim(hosts="any")))
+        self.assertEqual(limits.routing(lim(hosts="us")), {"only": t["us"]})
+        self.assertEqual(limits.routing(lim()), {"only": sorted(t["us"] + t["other"])})
+
+    def test_provider_default_is_closed(self):
+        self.assertEqual(limits.provider({}), {"zdr": True, **limits.routing(limits.DEFAULT)})
+        self.assertEqual(limits.provider({"routing": None}), {"zdr": True})
+        self.assertEqual(limits.provider({"routing": {"only": ["a"]}}), {"zdr": True, "only": ["a"]})
+
+
+class Merge(unittest.TestCase):
+    def test_merge(self):
+        got = limits.merge(lim(deny=["a/*"], allow=["n/m"]), {"hosts": "us", "deny": ["b/*", "a/*"]})
+        self.assertEqual(got, {"hosts": "us", "makers": "any", "allow": ["n/m"], "deny": ["a/*", "b/*"]})
+
+    def test_strictest_hosts(self):
+        cfg = {"model_limits": lim(hosts="any"), "profiles": {"a": {}, "b": {"model_limits": {"hosts": "not-china"}}}}
+        self.assertEqual(limits.strictest(cfg)["hosts"], "not-china")
+        self.assertEqual(limits.for_profile(cfg, "a")["hosts"], "any")
+        self.assertEqual(limits.strictest({})["hosts"], "not-china")  # no key at all: the default
+
+
+class Args(unittest.TestCase):
+    def test_refused(self):
+        for rt, args in (("pi", ["--model", "x"]), ("pi", ["--provider=x"]), ("pi", ["-mx"]), ("codex", ["-px"]),
+                         ("codex", ["--oss"]), ("codex", ["-c", "model=x"]), ("codex", ["-cmodel_provider=x"]),
+                         ("codex", ["--config=profile=x"]), ("codex", ["-c", ' "model"=x']),
+                         ("codex", ["-c", "openai_base_url=x"]), ("claude-code", ["--settings", "f"]),
+                         ("claude-code", ["--fallback-model=x"]), ("agy", ["-model=x"]), ("agy", ["--gemini_dir", "d"])):
+            self.assertEqual(limits.refused_arg(rt, ["--ok"] + args), args[0] if args[0] not in ("-c",) else " ".join(args), (rt, args))
+
+    def test_kept(self):
+        for rt, args in (("codex", ["-c", "model_reasoning_effort=high"]), ("claude-code", ["--effort", "medium"]),
+                         ("pi", ["--thinking", "low"]), ("codex", ["--search"])):
+            self.assertIsNone(limits.refused_arg(rt, args))
+
+
+if __name__ == "__main__":
+    unittest.main()

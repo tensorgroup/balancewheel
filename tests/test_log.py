@@ -48,7 +48,7 @@ class ValidatePanel(unittest.TestCase):
 
     def test_accepts_and_fills_seats_models_and_unique(self):
         rec = logmod.validate_panel(record(), self.cfg, force=False)
-        self.assertEqual(rec["seats"], {"alpha": "vendor/model-a", "beta": "router/vendor/model-b"})
+        self.assertEqual(rec["seats"], {"alpha": "vendor/model-a", "beta": "openrouter/vendor/model-b"})
         self.assertEqual(rec["findings"]["alpha"]["unique"], 1)
         self.assertEqual(len(rec["id"]), 8)
 

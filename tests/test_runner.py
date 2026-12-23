@@ -1697,7 +1697,7 @@ class PanelRunner(RunnerCase):
         cfg["schema_version"] = 3
         cfg["seats"] = {"a": {"runtime": "codex", "model": "model-a", "roles": ["design", "review"], "fallback": "g"},
                         "o": {"runtime": "claude-code", "model": "model-o", "roles": ["design", "review"]},
-                        "g": {"runtime": "pi", "model": "router/model-g", "roles": ["design", "review"]}}
+                        "g": {"runtime": "pi", "model": "openrouter/model-g", "roles": ["design", "review"]}}
         cfg["profiles"]["p"]["checkpoints"] = {"design": {"seats": ["a", "o", "g"], "required": ["a"]}}
         cfg["panel"] = {"cap_min": 1}
         return cfg

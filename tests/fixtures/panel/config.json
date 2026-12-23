@@ -3,7 +3,7 @@
   "seats": {
     "a": {"runtime": "codex", "model": "model-a", "roles": ["design", "review"], "fallback": "g"},
     "o": {"runtime": "claude-code", "model": "model-o", "roles": ["design", "review"]},
-    "g": {"runtime": "pi", "model": "router/model-g", "roles": ["design", "review"]},
+    "g": {"runtime": "pi", "model": "openrouter/model-g", "roles": ["design", "review"]},
     "r": {"runtime": "codex", "model": "model-r", "roles": ["design"], "tier": "reserved"}
   },
   "profiles": {
