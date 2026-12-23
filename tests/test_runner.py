@@ -1,4 +1,4 @@
-import io, json, os, pty, shutil, signal, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, io, json, os, pty, select, shutil, signal, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -180,7 +180,8 @@ class Runner(RunnerCase):
     def test_all_capped_keeps_session(self):
         p = self.start(env={"FAKE_MODE_a": "sleep"})
         self.assertTrue(wait_for(lambda: self.fake("a")))
-        for plan in ("pa", "pb"):
+        # The spare plan first: between the two writes bw must not see a free lead, or it switches to it.
+        for plan in ("pb", "pa"):
             quota.record_cap(str(self.state), plan, time.time(), resets_at=time.time() + 3600)
         time.sleep(1.2)
         self.assertIsNone(p.poll())
@@ -276,10 +277,52 @@ class Runner(RunnerCase):
         self.assertEqual([n for n in os.listdir(tmpdir) if n.startswith("bw-lead-")], [])
 
     def test_child_gets_foreground_and_runner_survives_ctrl_c(self):
+        self.foreground_then_ctrl_c()
+
+    def test_lead_has_the_terminal_from_its_first_instruction(self):
+        # A busy machine can stop bw right after it starts the lead. A lead without the terminal stops
+        # itself (SIGTTOU) as soon as it changes the terminal's settings.
+        self.foreground_then_ctrl_c("--late-terminal")
+
+    def test_bw_has_the_terminal_back_when_the_lead_cannot_start(self):
+        pid, fd = pty.fork()
+        if pid == 0:  # a shell stand-in: it runs bw in this session, then says who owns the terminal
+            os.environ.update(self.env)
+            os.execv(sys.executable, [sys.executable, "-c",
+                                      "import os, runpy, sys\n"
+                                      "sys.argv = sys.argv[1:]\n"
+                                      "try: runpy.run_path(sys.argv[0], run_name='__main__')\n"
+                                      "except SystemExit: pass\n"
+                                      "print('OWNER', os.tcgetpgrp(0) == os.getpgrp(), flush=True)",
+                                      DRIVER, str(self.cfg), str(self.repo), "--missing-binary", "codex"])
+        buf, end = b"", time.time() + 30
+        while b"OWNER" not in buf and time.time() < end:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    buf += os.read(fd, 1024)
+                except OSError:
+                    break
+        time.sleep(0.2)
+        with contextlib.suppress(OSError):
+            if select.select([fd], [], [], 0)[0]:
+                buf += os.read(fd, 1024)
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        os.close(fd)
+        out = buf.decode(errors="replace")
+        self.assertIn("could not start (FileNotFoundError", out)
+        self.assertIn("OWNER True", out)
+
+    def foreground_then_ctrl_c(self, *flags):
         pid, fd = pty.fork()
         if pid == 0:
             os.environ.update(self.env)
-            os.execv(sys.executable, [sys.executable, DRIVER, str(self.cfg), str(self.repo)])
+            os.execv(sys.executable, [sys.executable, DRIVER, str(self.cfg), str(self.repo), *flags])
+        # A lead that never gets the terminal would block the reads below: the end of bw ends them.
+        stuck = threading.Timer(60, os.kill, (pid, signal.SIGKILL))
+        stuck.start()
+        self.addCleanup(stuck.cancel)
         buf = b""
         end = time.time() + 15
         while b"FAKE a started" not in buf and time.time() < end:
@@ -299,6 +342,7 @@ class Runner(RunnerCase):
             except OSError:
                 break
         _, status = os.waitpid(pid, 0)
+        stuck.cancel()
         self.assertEqual(os.waitstatus_to_exitcode(status) if hasattr(os, "waitstatus_to_exitcode") else status >> 8, 0, buf.decode(errors="replace"))
         self.assertEqual([s["end_reason"] for s in self.events("sessions")], ["exit"])
 

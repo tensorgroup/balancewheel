@@ -138,11 +138,19 @@ def holder_line(worktree, path):
 JOB_SIGNALS = (signal.SIGTTOU, signal.SIGTTIN, signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP)
 
 
-def _child_setup():
-    """In the lead, before exec: its own process group, and default job-control signals.
-    bw ignores these while it waits, and an ignored disposition survives exec — without this
+def _child_setup(tty=None):
+    """In the lead, before exec: its own process group, the terminal, and default job-control signals.
+    The lead takes the terminal itself, because bw may not run again until the lead has started, and a
+    lead without the terminal stops as soon as it changes the terminal's settings (SIGTTOU).
+    bw ignores these signals while it waits, and an ignored disposition survives exec — without this
     reset the lead could not be interrupted or suspended from the keyboard."""
     os.setpgid(0, 0)
+    if tty is not None:
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)  # a background group stops on its own tcsetpgrp
+        try:
+            os.tcsetpgrp(tty, os.getpgrp())
+        except OSError:
+            pass
     for s in JOB_SIGNALS:
         signal.signal(s, signal.SIG_DFL)
 
@@ -278,8 +286,12 @@ class Session:
                 shutil.rmtree(scratch, ignore_errors=True)
             self.cleanup = cleanup
         self.argv = argv
-        self.proc = subprocess.Popen(argv, cwd=ctx.project.worktree, env=env, pass_fds=ctx.pass_fds(),
-                                     preexec_fn=_child_setup)
+        try:
+            self.proc = subprocess.Popen(argv, cwd=ctx.project.worktree, env=env, pass_fds=ctx.pass_fds(),
+                                         preexec_fn=lambda: _child_setup(ctx.tty))
+        except BaseException:
+            ctx.take_terminal()  # the child took it before its exec failed
+            raise
         self.pgid = self.proc.pid
         if self.broker is not None:
             self.broker.serve()  # started only now: no thread of ours exists while preexec_fn runs

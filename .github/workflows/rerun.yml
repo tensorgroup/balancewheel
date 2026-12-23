@@ -1,0 +1,29 @@
+name: rerun
+
+# GitHub's Intel Macs drop some jobs (.github/scripts/rerun_dropped.py). This runs those again, up to twice.
+# It holds a token that can start runs, so it runs the code of the default branch, never that of a pull request.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3  # MAX_ATTEMPTS in the script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - run: python3 .github/scripts/rerun_dropped.py "$GITHUB_REPOSITORY" "$RUN" "$ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}

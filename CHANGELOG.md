@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Fixed (a lead that starts without the terminal)
+
+- **A lead owns the terminal from its first instruction.** bw handed the terminal over after it had started the lead. On a very busy machine the lead could run first, and a lead that changes the terminal's settings at that moment stops.
+
 ### Fixed (a slow start of the cockpit, and a lost Ctrl-C)
 
 - **`bw cockpit` no longer looks up the name of 127.0.0.1 when it starts.** On a machine with slow DNS that lookup could hang; on GitHub's Macs it took 35 seconds.

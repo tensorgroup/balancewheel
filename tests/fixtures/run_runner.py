@@ -23,6 +23,7 @@ FAKE_OUT/orca-calls.jsonl) and reports Orca's version as 9.9.9-test; without it 
 or FAIL:<reason> to refuse; the fake lead's argv then ends with `--mcp-off <flags>`.
 --system-protocol RUNTIME makes that runtime's fake adapter take the protocol as a system prompt (as Claude Code does):
 the fake's argv then ends with `--system <text>`, and its first prompt is only the handoff, if any.
+--late-terminal makes bw wait 2 s between the start of the lead and its own hand-over of the terminal.
 --prompt-file gives every fake adapter prompt_mode "file" (bw writes the first prompt for the user to paste).
 --count-exit appends one line to FAKE_OUT/on-exit.jsonl per taskworktree.on_exit call (which still runs).
 --count-refresh appends one line to FAKE_OUT/refresh-calls.jsonl per probes.refresh call (which still runs).
@@ -148,6 +149,12 @@ if "--fail-in-poll" in args:
             time.sleep(0.05)
         raise RuntimeError("injected failure in the poll loop")
     runner.Session.poll_guard = _poll
+if "--late-terminal" in args:  # bw loses the CPU right after it starts the lead
+    _give = runner.Context.give_terminal
+    def _late(self, pgid):
+        time.sleep(2)
+        _give(self, pgid)
+    runner.Context.give_terminal = _late
 if "--codex-check" in args:  # fake lead/codexcheck.check: these comma-joined flags, or "FAIL:<reason>"
     _spec = args[args.index("--codex-check") + 1]
 
