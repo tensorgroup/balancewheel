@@ -39,10 +39,10 @@ Codex `cli` quota reading is not applicable on `codex-cli 0.164.0` (see the note
 `gpt-6.2-astra` (seat, lead, and driver) and GPT-6.2 Sol became a budget driver, not a seat (see the Codex section and Driver mode); updated 2026-11-27 because a Claude Code lead now gets `lead/protocol/panel.md` as a system prompt (see Panel instructions); updated
 2026-11-28 with how to run pi under a scratch HOME (VOLTA_HOME). Updated 2026-12-05: the Claude seat's `--safe-mode` list, from the vendor docs, and why the seat
 still denies `rules/` and turns auto memory off. Updated 2026-12-14: OpenAI's `gpt-6.3-astra` is out; the astra seat, lead, and drivers
-and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22 (last): the metered pi seat moved from
+and the example config moved to it, and a trap about running `bw seat verify` inside an agent session (see the Codex section). Updated 2026-12-22 (final): the Gemini seat runs Gemini Helium, not Neon (see Seat wrappers). Updated 2026-12-22 (last): the metered pi seat moved from
 DeepSeek V4.1 Flash (seat "flash") to Muse Ember 1.1 (seat "ember"), and `models.json` holds the host limit (see the pi section).
 Updated 2026-12-22 (earlier): Kimi Code is gone from bw, so its column, login, and notes are gone here too. Updated 2026-12-22 (later): a seat whose model declines the attack test (Seat attack evidence). Updated 2026-12-22: Claude Opus 5.6 and Sonnet 5.6 replace
-5.5, Gemini Helium becomes the Gemini lead (Gemini 4 Neon stays the stand-in seat), every seat runs at effort `medium` in both
+5.5, Gemini Helium becomes the Gemini lead (Gemini 4 Neon stayed the stand-in seat until later that day), every seat runs at effort `medium` in both
 panel tiers, and three leads take turns (see Seat wrappers).*
 
 ## The cast
@@ -373,15 +373,16 @@ output.
 vendors, one flag per seat. When the OpenAI plan is used up, the Gemini seat runs
 in its place: the OpenAI wrapper checks its own flag first and hands the same
 arguments to the Gemini wrapper, and a run that fails on a usage limit arms the flag and re-runs
-once on Gemini. In config this is `seats.<seat>.fallback`. The Gemini seat runs Gemini 4 Neon
-(`gemini-4-neon-medium` in agy; `-high` until 2026-12-22); it is not on a
+once on Gemini. In config this is `seats.<seat>.fallback`. The Gemini seat runs Gemini Helium
+(`gemini-helium-medium` in agy; Gemini 4 Neon until 2026-12-22); it is not on a
 checkpoint roster by itself. The stand-in run scores under the Gemini seat's id and the capped
 seat is `absent` with reason "usage cap"; if two capped seats both stood in, keep one run.
 Traps: match the usage-limit pattern on **error lines only**, because Codex echoes the prompt on
 stderr and a review of quota code would trip a plain match; and let the attack harness bypass
 the stand-in, or an attack on a capped seat silently tests the Gemini seat instead.
-Neon keeps this seat, and Gemini Helium does not take it: Google's docs say that Neon reasons more
-deeply, and a review seat needs depth more than speed.
+Helium took this seat from Neon at the maintainer's choice, with a fresh scoreboard. Google's docs say
+that Neon reasons more deeply, so compare the confirmed findings of the two records. When the Gemini
+lead wrote the work, this seat is the lead's own model and gives no independent view.
 Three leads share the work evenly since 2026-12-22: Claude Code on Opus 5.6, Codex on
 `gpt-6.3-astra`, and agy on Gemini Helium (`gemini-helium-medium`, generally available since
 2026-12-18; Google's fast tier, the successor to Gemini 4 Hydrogen). They take turns

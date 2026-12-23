@@ -13,6 +13,10 @@ not against the prose.
 
 ## [Unreleased]
 
+### Changed (the example's Gemini seat)
+
+- **The example config's `gem` seat moves from `gemini-4-neon-medium` to `gemini-helium-medium`.** Your own config does not change. A seat whose model you change needs a new `bw seat verify`.
+
 ### Added (each vendor's models in its own CLI; reasoning for each judge)
 
 - **`model_limits.vendor_cli`** (`false` by default) keeps a Claude model in Claude Code, a Google model in agy, and an OpenAI model in Codex. With `true`, bw refuses any other runtime for them, as a seat or a lead, when it reads the config. It refuses them as the guard's judge and for triage too, because bw calls those on OpenRouter. It also refuses a router, and a pi model that is not a full `openrouter/<maker>/<model>` id of a maker bw knows, because pi completes a partial name. The rule goes by maker, so Gemma and gpt-oss are refused outside agy and Codex too. A profile can turn it on, not off.
