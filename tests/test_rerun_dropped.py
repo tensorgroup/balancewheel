@@ -18,8 +18,8 @@ LOST = "The hosted runner lost communication with the server. Anything in your w
 
 
 class RerunDropped(unittest.TestCase):
-    def run_main(self, jobs, attempt=1, log=(1, b"", "gh: HTTP 404"), flags=()):
-        """jobs: {name: (conclusion, [annotations])}. -> (exit code, output, whether it asked for a re-run)"""
+    def run_main(self, jobs, attempt=1, log=(1, b"", "gh: HTTP 404"), flags=(), now=None):
+        """jobs: {name: (conclusion, [annotations], and True when a step failed)}. -> (exit code, output, whether it asked for a re-run)"""
         posts = []
 
         def gh(*args):
@@ -32,10 +32,13 @@ class RerunDropped(unittest.TestCase):
             if "/annotations" in path:
                 messages = list(jobs.values())[int(path.split("/")[-2])][1]
                 return 0, "\n".join(map(json.dumps, messages)).encode(), ""
-            rows = [{"id": i, "name": n, "conclusion": c} for i, (n, (c, _)) in enumerate(jobs.items())]
+            if path.endswith("/runs/7"):
+                return 0, json.dumps(now or {"run_attempt": attempt, "status": "completed"}).encode(), ""
+            rows = [{"id": i, "name": n, "conclusion": j[0], "step_failed": len(j) > 2} for i, (n, j) in enumerate(jobs.items())]
             return 0, "\n".join(map(json.dumps, rows)).encode(), ""
         out = io.StringIO()
-        with mock.patch.object(rerun, "gh", gh), contextlib.redirect_stdout(out):
+        with mock.patch.object(rerun, "gh", gh), mock.patch.object(rerun, "LOG_WAIT_S", 0), \
+                contextlib.redirect_stdout(out):
             code = rerun.main(["o/r", "7", str(attempt), *flags])
         self.assertLessEqual(len(posts), 1)
         self.assertTrue(all(p == "repos/o/r/actions/runs/7/rerun-failed-jobs" for p in posts), posts)
@@ -53,6 +56,21 @@ class RerunDropped(unittest.TestCase):
             with self.subTest(bad):
                 self.assertFalse(self.run_main({"mac": bad})[2])
                 self.assertFalse(self.run_main({"mac": bad, "other": ("cancelled", [LOST])})[2])
+
+    def test_a_failed_step_wins_over_a_lost_machine(self):
+        exit_1 = "Process completed with exit code 1."
+        self.assertFalse(self.run_main({"mac": ("failure", [exit_1, LOST])})[2])
+        self.assertFalse(self.run_main({"mac": ("failure", [LOST], True)})[2])  # the step printed the message itself
+
+    def test_a_newer_attempt_is_left_alone(self):
+        for now in ({"run_attempt": 2, "status": "completed"}, {"run_attempt": 1, "status": "in_progress"}):
+            with self.subTest(now):
+                self.assertFalse(self.run_main({"mac": ("cancelled", [LOST])}, now=now)[2])
+
+    def test_a_log_that_comes_late_counts(self):
+        answers = [(1, b"", "gh: HTTP 404"), (0, b"the log", "")]
+        with mock.patch.object(rerun, "gh", lambda *a: answers.pop(0)), mock.patch.object(rerun, "LOG_WAIT_S", 0):
+            self.assertFalse(rerun.log_missing("o/r", 1))
 
     def test_a_hung_test_with_a_log_stays(self):
         self.assertFalse(self.run_main({"mac": ("cancelled", [TIMEOUT])}, log=(0, b"the log", ""))[2])
