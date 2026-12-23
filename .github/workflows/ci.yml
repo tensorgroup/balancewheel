@@ -18,7 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Not macos-latest: on 2026-12-22 and 2026-12-23 GitHub often had no machine for that label and
+        # cancelled the job after 15 minutes, while macos-15 started in seconds. Both are arm64.
+        os: [ubuntu-latest, macos-15]
         # On macOS arm64, setup-python resolves 3.9 to the last arm64 build
         # (3.9.13). That is enough for a syntax and stdlib check.
         python: ["3.9", "3.x"]
